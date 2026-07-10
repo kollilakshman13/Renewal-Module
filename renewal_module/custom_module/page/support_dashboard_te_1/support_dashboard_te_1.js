@@ -1,6 +1,6 @@
 
 frappe.pages['support-dashboard-te-1'].on_page_load = function (wrapper) {
-	new SupportDashboard(wrapper);
+	new SupportDashboardte1(wrapper);
 };
 
 // };
@@ -18,15 +18,15 @@ frappe.pages['support-dashboard-te-1'].on_page_show = function (wrapper) {
 	};
 	ensureSupportLayoutLoaded(() => {
 		loadSupportLayout(pageWrapper, () => {
-			if (!frappe.support_dashboard_page || frappe.support_dashboard_page.wrapper !== pageWrapper) {
-				frappe.support_dashboard_page = new SupportDashboard(pageWrapper);
+			if (!frappe.support_dashboard_page_te1 || frappe.support_dashboard_page_te1.wrapper !== pageWrapper) {
+				frappe.support_dashboard_page_te1 = new SupportDashboardte1(pageWrapper);
 			}
-			frappe.support_dashboard_page.render();
+			frappe.support_dashboard_page_te1.render();
 		});
 	});
 };
 
-class SupportDashboard {
+class SupportDashboardte1 {
 	constructor(wrapper) {
 		this.wrapper = wrapper;
 		this.page = frappe.ui.make_app_page({
@@ -41,7 +41,7 @@ class SupportDashboard {
 			console.error("❌ support-page-content not found");
 			return;
 		}
-		$content.empty().append(frappe.support_dashboard_page_template.body);
+		$content.empty().append(frappe.support_dashboard_page_te_template.body);
 		this.setActiveSidebar();
 		this.fetch_ticket_counts();
 		this.loadIssue();
@@ -156,21 +156,19 @@ class SupportDashboard {
 		const wrapper = this.page.wrapper[0] || this.page.wrapper;
 		wrapper.querySelectorAll('.ticket-status-card').forEach(card => {
 			card.addEventListener('click', () => {
-				let status = card.getAttribute('data-status');
+				const status = card.getAttribute('data-status');
+				let url = `/app/ticket-list?status=${encodeURIComponent(status)}`;
 
-				// For "Created" status with tech support, add issue owner filter for current user
+				// For "Created" status with tech support, use issue owner filter.
 				if (status === "Created" && this.is_tech_support && this.current_user) {
-					// Build filter for issue owner equal to current user
 					const filters = encodeURIComponent(JSON.stringify([
 						["Issue", "owner", "=", this.current_user]
 					]));
-					let url = `/app/ticketss?status=${encodeURIComponent(status)}&filters=${filters}`;
-					window.location.href = url;
+					url = `/app/ticket-list?status=${encodeURIComponent(status)}&filters=${filters}`;
 				}
-				// For other statuses, add working_agent filter for tech support agents
+				// For other statuses, tech support users should see only their assigned tickets.
 				else if (this.is_tech_support && this.current_user) {
-					let url = `/app/ticketss?status=${encodeURIComponent(status)}&working_agent=${encodeURIComponent(this.current_user)}`;
-					window.location.href = url;
+					url = `/app/ticket-list?status=${encodeURIComponent(status)}&working_agent=${encodeURIComponent(this.current_user)}`;
 				}
 
 				window.location.href = url;
@@ -226,7 +224,7 @@ class SupportDashboard {
 
 		function buildSLAUrl() {
 			const filters = buildSLAFilters();
-			let url = `/app/ticketss?filters=${filters}`;
+			let url = `/app/ticket-list?filters=${filters}`;
 			if (!frappe.user_roles.includes("System Manager")) {
 				url += `&working_agent=${encodeURIComponent(frappe.session.user)}`;
 			}
@@ -257,11 +255,11 @@ class SupportDashboard {
 					data.forEach(issue => {
 						const row = `
 							<div class="new-row">
-								<a href="/app/ticketss/${issue.name}" class="text-decoration-none">
+								<a href="/app/ticket-list/${issue.name}" class="text-decoration-none">
 									${issue.subject ? `<p class="mb-0 fw-semibold ellipsis">${issue.subject}</p>` : ''}
 								</a>	
 								<div class="d-flex justify-content-between align-items-center mb-1">
-									<a href="/app/ticketss/${issue.name}" class="text-decoration-none">
+									<a href="/app/ticket-list/${issue.name}" class="text-decoration-none">
 										<p class="mb-0 fw-semibold">${issue.name}</p>
 									</a>
 									<span class="badge1 ${getStatusClass(issue.status)}">${issue.status}</span>
@@ -371,12 +369,12 @@ class SupportDashboard {
                         <div class="new-row">
 							<div>
 								<!-- Subject -->
-								<a href="/app/task/${t.name}" class="text-decoration-none">
+								<a href="/app/tasks/${t.name}" class="text-decoration-none">
 									${t.subject ? `<p class="mb-0 fw-semibold ellipsis" title="${t.subject}">${t.subject}</p>` : ''}
 								</a>
 							</div>
                             <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
-								<a href="/app/task/${t.name}" class="text-decoration-none">
+								<a href="/app/tasks/${t.name}" class="text-decoration-none">
 									<p class="mb-0">${t.name}</p>
 								</a>
 								<span class="badge1 ${getStatusClass(t.status)}">Open</span>
@@ -407,13 +405,13 @@ class SupportDashboard {
 
 		$(".task-card-header").off("click").on("click", () => {
 			const filters = buildTaskFilters();
-			window.location.href = `/app/task?${filters}`;
-			//window.location.href = `/app/task?user=ajay.p%4064network.com&status=Open`;
+			window.location.href = `/app/tasks?${filters}`;
+			//window.location.href = `/app/tasks?user=ajay.p%4064network.com&status=Open`;
 		});
 
 		$("#task-load-more").off("click").on("click", () => {
 			const filters = buildTaskFilters();
-			window.location.href = `/app/task?${filters}`;
+			window.location.href = `/app/tasks?${filters}`;
 		});
 
 	}
@@ -452,13 +450,11 @@ class SupportDashboard {
 			}
 		};
 
-		function buildTaskFilters() {
-			let params = [];
-			// Timespan Filter (Always)
-			params.push(
-				`start_date=${encodeURIComponent(JSON.stringify(["Timespan", "today"]))}`
-			);
-			return params.join("&");
+		function buildCallFilters() {
+			const filters = [
+				["Call List", "start_date", "timespan", "today"]
+			];
+			return `filters=${encodeURIComponent(JSON.stringify(filters))}`;
 		}
 
 
@@ -485,13 +481,13 @@ class SupportDashboard {
 							const row = `
 									<div class="new-row">
 										<div>
-											<a href="/app/call-list/${t.name}" class="text-decoration-none">
+											<a href="/app/call-lists/${t.name}" class="text-decoration-none">
 											 <p class="mb-0 ellipsis fw-semibold" title="${t.subject}">${t.subject}</p>
 											</a>
 										</div>
 										
 										<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-											<a href="/app/call-list/${t.name}" class="text-decoration-none">
+											<a href="/app/call-lists/${t.name}" class="text-decoration-none">
 												<p class="mb-0 fw-semibold">${t.name}</p>
 											</a>
 											<span class="badge1 ${getStatusbadge1(t.status)}">${t.status}</span>
@@ -542,16 +538,14 @@ class SupportDashboard {
 		});*/
 
 		$(document).on("click", ".call-card-header", function () {
-			// window.location.href = `/app/call-list?start_date=%5B%22Timespan%22%2C%22today%22%5D`;
-			const filters = buildTaskFilters();
-			window.location.href = `/app/call-list?${filters}`;
+			const filters = buildCallFilters();
+			window.location.href = `/app/call-lists?${filters}`;
 		});
 
 
 		$("#call-load-more").off("click").on("click", function () {
-			// window.location.href = `/app/call-list?start_date=%5B%22Timespan%22%2C%22today%22%5D`;
-			const filters = buildTaskFilters();
-			window.location.href = `/app/call-list?${filters}`;
+			const filters = buildCallFilters();
+			window.location.href = `/app/call-lists?${filters}`;
 		});
 	}
 
@@ -568,19 +562,13 @@ class SupportDashboard {
 			return;
 		}
 
-		function buildTaskFilters() {
-			let params = [];
-			// Timespan Filter (Always)
-			params.push(
-				`custom_start_date=${encodeURIComponent(JSON.stringify(["Timespan", "today"]))}`
-			);
-			// Allocated To (Only for non-System Manager)
-			if (!frappe.user_roles.includes("System Manager")) {
-				params.push(
-					`user=${encodeURIComponent(frappe.session.user)}`
-				);
-			}
-			return params.join("&");
+		function buildAppointmentFilters() {
+			const today = frappe.datetime.get_today();
+			const filters = [
+				["Appointment", "custom_start_date", "=", today],
+				["Appointment", "status", "!=", "Completed"]
+			];
+			return `filters=${encodeURIComponent(JSON.stringify(filters))}`;
 		}
 
 		// Helper for status badge1 styling
@@ -615,12 +603,12 @@ class SupportDashboard {
 							const row = `
 									<div class="new-row">
 										<div class="mb-1">
-											<a href="/app/appointment/${a.name}" class="text-decoration-none">
+											<a href="/app/appointments/${a.name}" class="text-decoration-none">
 											${a.party ? `<p class="fw-semibold ellipsis mb-0" title="${a.party}">${a.party}</p>` : ''}
 											</a>
 										</div>
 										<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-											<a href="/app/appointment/${a.name}" class="text-decoration-none">
+											<a href="/app/appointments/${a.name}" class="text-decoration-none">
 												<p class="mb-0 fw-semibold">${a.name}</p>
 											</a>
 											<span class="badge1 ${getStatusbadge1(a.status)}">${a.status}</span>
@@ -665,14 +653,14 @@ class SupportDashboard {
 		loadAppointment(false);
 
 		$(document).on("click", ".appointment-card-header", function () {
-			const filters = buildTaskFilters();
-			window.location.href = `/app/appointment?${filters}`;
+			const filters = buildAppointmentFilters();
+			window.location.href = `/app/appointments?${filters}`;
 		});
 
 
 		$("#appointment-load-more").off("click").on("click", function () {
-			const filters = buildTaskFilters();
-			window.location.href = `/app/appointment?${filters}`;
+			const filters = buildAppointmentFilters();
+			window.location.href = `/app/appointments?${filters}`;
 		});
 	}
 
@@ -712,12 +700,12 @@ class SupportDashboard {
 
 		function buildSLAUrl() {
 			const filters = buildSLAFilters();
-			let url = `/app/ticketss?filters=${filters}`;
+			let url = `/app/ticket-list?filters=${filters}`;
 
 			// For non-admin users → append working_agent
 			if (!frappe.user_roles.includes("System Manager")) {
 				const workingAgent = encodeURIComponent(frappe.session.user);
-				url = `/app/ticketss?working_agent=${workingAgent}&filters=${filters}`;
+				url = `/app/ticket-list?working_agent=${workingAgent}&filters=${filters}`;
 			}
 
 			return url;
@@ -742,7 +730,7 @@ class SupportDashboard {
 							const row = `
 							<div class="new-row">
 								<div class="d-flex justify-content-between align-items-center mb-1">
-									<a href="/app/ticketss/${issue.name}" class="text-decoration-none">
+									<a href="/app/ticket-list/${issue.name}" class="text-decoration-none">
 										<p class="mb-0 fw-semibold text-primary">${issue.name}</p>
 									</a>
 									<span class="badge1 ${getStatusbadge1(issue.status)}">${issue.status}</span>
@@ -839,12 +827,12 @@ class SupportDashboard {
 
 		function buildSLAUrl() {
 			const filters = buildOverdueFilters();
-			let url = `/app/ticketss?filters=${filters}`;
+			let url = `/app/ticket-list?filters=${filters}`;
 
 			// For non-admin users → append working_agent
 			if (!frappe.user_roles.includes("System Manager")) {
 				const workingAgent = encodeURIComponent(frappe.session.user);
-				url = `/app/ticketss?working_agent=${workingAgent}&filters=${filters}`;
+				url = `/app/ticket-list?working_agent=${workingAgent}&filters=${filters}`;
 			}
 			return url;
 		}
@@ -868,11 +856,11 @@ class SupportDashboard {
 						issues.forEach(issue => {
 							const row = `
 									<div class="new-row">
-										<a href="/app/ticketss/${issue.name}" class="text-decoration-none">
+										<a href="/app/ticket-list/${issue.name}" class="text-decoration-none">
 											${issue.subject ? `<p class="mb-0 fw-semibold text-truncate">${issue.subject}</p>` : ''}
 										</a>
 										<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-											<a href="/app/ticketss/${issue.name}" class="text-decoration-none">
+											<a href="/app/ticket-list/${issue.name}" class="text-decoration-none">
 												<p class="mb-0 fw-semibold">${issue.name}</p>
 											</a>
 											<span class="badge1 ${getStatusbadge1(issue.status)}">${issue.status}</span>
@@ -926,7 +914,7 @@ class SupportDashboard {
 }
 
 
-frappe.support_dashboard_page_template = {
+frappe.support_dashboard_page_te_template = {
 	body: `
 		<div class="wrapper">
 			<div class="content">

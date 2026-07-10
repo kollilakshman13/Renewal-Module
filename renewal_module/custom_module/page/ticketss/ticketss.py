@@ -1370,7 +1370,7 @@ def get_permitted_appointments(issue_name=None):
         fields=[
             "name",
             "party",
-            "custom_subject",
+            "subject",
             "customer_name",
             "customer_phone_number",
             "customer_email",

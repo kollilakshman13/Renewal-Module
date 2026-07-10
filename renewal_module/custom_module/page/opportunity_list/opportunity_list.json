@@ -4,13 +4,23 @@
  "docstatus": 0,
  "doctype": "Page",
  "idx": 0,
- "modified": "2026-02-07 10:00:27.438548",
+ "modified": "2026-05-20 14:43:48.988479",
  "modified_by": "Administrator",
  "module": "Custom Module",
  "name": "opportunity-list",
  "owner": "Administrator",
  "page_name": "opportunity-list",
- "roles": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  }
+ ],
  "script": null,
  "standard": "Yes",
  "style": null,

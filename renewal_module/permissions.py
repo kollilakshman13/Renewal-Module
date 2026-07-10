@@ -1,6 +1,53 @@
 
 import frappe
 
+def _has_docshare_access(doc, user: str) -> bool:
+    if not doc or not user:
+        return False
+
+    doctype = getattr(doc, "doctype", None)
+    name = getattr(doc, "name", None)
+    if not doctype or not name:
+        return False
+
+    if frappe.db.exists(
+        "DocShare",
+        {
+            "share_doctype": doctype,
+            "share_name": name,
+            "user": user,
+        },
+    ):
+        return True
+
+    if frappe.db.exists(
+        "DocShare",
+        {
+            "share_doctype": doctype,
+            "share_name": name,
+            "everyone": 1,
+        },
+    ):
+        return True
+
+    return False
+
+def has_doc_share_access(doc, user: str) -> bool:
+    """Backward-compatible alias for shared-document access checks."""
+    return _has_docshare_access(doc, user)
+
+
+def _get_docshare_condition(doctype: str, user: str) -> str:
+    return (
+        f"EXISTS ("
+        f"SELECT 1 FROM `tabDocShare` ds "
+        f"WHERE ds.share_doctype = {frappe.db.escape(doctype)} "
+        f"AND ds.share_name = `tab{doctype}`.name "
+        f"AND (ds.user = {frappe.db.escape(user)} OR ds.everyone = 1)"
+        f")"
+    )
+
+
 def issue_has_permission(doc, ptype, user):
 
     # System Manager → full access
@@ -17,6 +64,10 @@ def issue_has_permission(doc, ptype, user):
         return True
 
     if doc._assign and user in frappe.parse_json(doc._assign):
+        return True
+
+    # Explicitly shared via DocShare
+    if _has_docshare_access(doc, user):
         return True
 
     # Sales person match - check both sales person name AND direct user match
@@ -119,6 +170,11 @@ def issue_permission_query(user):
     )
 
     conditions = []
+
+    # ============================================================
+    # DOCSHARE - Issue explicitly shared with this user
+    # ============================================================
+    conditions.append(_get_docshare_condition("Issue", user))
 
     # ============================================================
     # TEAM LEAD CASE - CHECK ALL FIELDS FOR CHILD USERS AND TEAM LEAD

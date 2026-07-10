@@ -1300,6 +1300,25 @@ def create_test_cron():
         print("Scheduled Job Type already exists")
 
 
+@frappe.whitelist()
+def create_sla_escalation_cron():
+    method_name = "renewal_module.sla_escalation.escalate_tickets"
+    if not frappe.db.exists("Scheduled Job Type", {"method": method_name}):
+        frappe.get_doc({
+            "doctype": "Scheduled Job Type",
+            "method": method_name,
+            "frequency": "Cron",
+            "cron_format": "* * * * *",
+            "enabled": 1
+        }).insert(ignore_permissions=True)
+        frappe.db.commit()
+        print("SLA Escalation Scheduled Job Type created")
+        return "Created successfully"
+    else:
+        print("SLA Escalation Scheduled Job Type already exists")
+        return "Already exists"
+
+
 ### support page template methods start
 @frappe.whitelist()
 def get_support_page():
@@ -1376,7 +1395,28 @@ def mark_notification_as_read(notification_name):
 ### when the custom page to after login to show ##
 import frappe
 
-def redirect_after_login():
+# def redirect_after_login():
+#     """Redirect after login based on user roles — works reliably on Desk."""
+    
+#     user = frappe.session.user
+#     roles = frappe.get_roles(user)
+
+#     # Debug Log
+#     frappe.logger().info(f"[redirect_after_login] user={user} roles={roles}")
+
+#     # List of roles allowed to redirect
+#     tech_support_roles = [
+#         "L1 - Tech Support",
+#         "Tech Support",
+#         "L2 - Tech Support",
+#         "L3 - Tech Support"
+#     ]
+
+#     # If user has any of these roles → redirect
+#     if any(role in roles for role in tech_support_roles):
+#         frappe.local.response["home_page"] = "/app/support-dashboard-te-1"
+
+def redirect_after_login(login_manager=None):
     """Redirect after login based on user roles — works reliably on Desk."""
     
     user = frappe.session.user
@@ -1393,14 +1433,85 @@ def redirect_after_login():
         "L3 - Tech Support"
     ]
 
+    sales_roles = [
+        "Sales User",
+        "Sales Manager"
+    ]
+
+    # Roles/users that should keep default Desk home page
+    skip_redirect_roles = [
+        "System Manager",
+    ]
+
+    if user == "Administrator" or "Administrator" in roles or any(role in roles for role in skip_redirect_roles):
+        return
+
     # If user has any of these roles → redirect
     if any(role in roles for role in tech_support_roles):
         frappe.local.response["home_page"] = "/app/support-dashboard-te-1"
+    elif any(role in roles for role in sales_roles):
+        frappe.local.response["home_page"] = "/app/opp-list"
 
+def _get_role_based_home_page_slug(user=None):
+    """Return desk page/workspace route slug for role-based home page.
+    
+    System Manager and Administrator roles are never routed to custom pages.
+    """
+    user = user or frappe.session.user
+    if not user or user == "Guest":
+        return None
 
+    roles = frappe.get_roles(user)
+    
+    # Prioritize: System Manager/Administrator should never get custom routing
+    if user == "Administrator" or "Administrator" in roles or "System Manager" in roles:
+        return None
 
+    tech_support_roles = {
+        "L1 - Tech Support",
+        "Tech Support",
+        "L2 - Tech Support",
+        "L3 - Tech Support",
+    }
+    sales_roles = {"Sales User", "Sales Manager"}
 
-import frappe
+    if any(role in roles for role in tech_support_roles):
+        return "support-dashboard-te-1"
+    if any(role in roles for role in sales_roles):
+        return "opp-list"
+    return None
+
+def _get_role_based_home_route(user=None):
+    slug = _get_role_based_home_page_slug(user)
+    if not slug:
+        return None
+    # Frappe v16 desk pages are served under /app/<route>.
+    return "/app/" + slug.strip("/")
+
+def apply_role_home_page_in_boot(bootinfo):
+    """Boot hook: set role-specific home page only for targeted roles.
+
+    For all other users, preserve Frappe's native desk home_page behavior.
+    Frappe v16 boot flow still treats "desktop" as the safe fallback token.
+    """
+    user = frappe.session.user
+    roles = frappe.get_roles(user) if user and user != "Guest" else []
+
+    # Keep Admin/System Manager on untouched standard Desk behavior.
+    if user == "Administrator" or "System Manager" in roles or "Administrator" in roles:
+        bootinfo.role_home_route = "/app"
+        return
+
+    target_slug = _get_role_based_home_page_slug()
+    if target_slug:
+        bootinfo.home_page = target_slug
+        # Expose the full route on bootinfo so very-early client scripts
+        # (before localStorage or user roles are ready) can redirect reliably.
+        bootinfo.role_home_route = _get_role_based_home_route(user)
+    # elif bootinfo.get("home_page") == "Workspaces":
+    #     # Normalize legacy custom value to Frappe-safe default token.
+    #     bootinfo.home_page = "desktop"
+
 @frappe.whitelist()
 def get_salespersons_for_user():
     user = frappe.session.user
@@ -1584,3 +1695,99 @@ def get_tickets(limit_start=0, limit_page_length=50):
     )
     total = frappe.db.count("Issue")  # total tickets for pagination
     return {"tickets": tickets, "total": total}
+
+
+
+@frappe.whitelist()
+def get_page_permissions():
+    """
+    Fetch page permissions from Page doctype
+    Returns: {page_name: ['role1', 'role2', ...]}
+    
+    Logic:
+    - If page has no roles defined: accessible to all users
+    - If page has roles defined: only accessible to users with those roles
+    - If no roles field exists in Page doc: accessible to all
+    """
+    try:
+        permissions_map = {}
+        
+        # Get all pages from the system
+        pages = frappe.get_all("Page", fields=["name"], limit_page_length=999)
+        
+        for page in pages:
+            page_name = page.get("name")
+            try:
+                # Fetch the page document
+                page_doc = frappe.get_doc("Page", page_name)
+                
+                # Check if page has roles field and it's not empty
+                if hasattr(page_doc, 'roles') and page_doc.roles:
+                    # Extract role names from the roles child table
+                    role_list = [role.role for role in page_doc.roles if role.role]
+                    
+                    if role_list:  # Only add to map if there are roles
+                        permissions_map[page_name] = role_list
+                        frappe.logger().debug(f"Page '{page_name}' roles: {role_list}")
+                # If no roles or empty roles, page is accessible to all (don't add to map)
+                
+            except frappe.PermissionError:
+                # Skip pages user can't read
+                frappe.logger().debug(f"Skipping page '{page_name}' - permission denied")
+            except Exception as e:
+                frappe.logger().warning(f"Error processing page '{page_name}': {str(e)}")
+        
+        frappe.logger().info(f"Page permissions fetched: {list(permissions_map.keys())}")
+        return permissions_map
+        
+    except Exception as e:
+        frappe.logger().error(f"Error fetching page permissions: {str(e)}")
+        return {}
+
+@frappe.whitelist()
+def get_page_and_report_permissions():
+    """
+    Fetch page and report permissions from Page and Report doctypes
+    Returns: {
+        "pages": {page_name: [role1, ...]},
+        "reports": {report_name: [role1, ...]}
+    }
+    """
+    try:
+        permissions_map = {}
+        report_permissions_map = {}
+        # --- Pages ---
+        pages = frappe.get_all("Page", fields=["name"], limit_page_length=999)
+        for page in pages:
+            page_name = page.get("name")
+            try:
+                page_doc = frappe.get_doc("Page", page_name)
+                if hasattr(page_doc, 'roles') and page_doc.roles:
+                    role_list = [role.role for role in page_doc.roles if role.role]
+                    if role_list:
+                        permissions_map[page_name] = role_list
+            except frappe.PermissionError:
+                pass
+            except Exception:
+                pass
+        # --- Reports ---
+        reports = frappe.get_all("Report", fields=["name"], limit_page_length=999)
+        for report in reports:
+            report_name = report.get("name")
+            try:
+                report_doc = frappe.get_doc("Report", report_name)
+                if hasattr(report_doc, 'roles') and report_doc.roles:
+                    role_list = [role.role for role in report_doc.roles if role.role]
+                    if role_list:
+                        report_permissions_map[report_name] = role_list
+            except frappe.PermissionError:
+                pass
+            except Exception:
+                pass
+        return {
+            "pages": permissions_map,
+            "reports": report_permissions_map
+        }
+    except Exception as e:
+        frappe.logger().error(f"Error fetching page/report permissions: {str(e)}")
+        return {"pages": {}, "reports": {}}

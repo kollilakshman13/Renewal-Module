@@ -447,22 +447,7 @@ def get_opportunity_analytics(opportunity=None):
                 limit_page_length=2000,
             )
 
-            recommended_parent_set = {
-                (row.get("parent") or "").strip()
-                for row in recommended_rows
-                if (row.get("parent") or "").strip()
-            }
-
-            selected_parent = ""
-            for sq_name in sq_names:
-                if sq_name in recommended_parent_set:
-                    selected_parent = sq_name
-                    break
-
-            scoped_rows = [
-                row for row in recommended_rows
-                if (row.get("parent") or "").strip() == selected_parent
-            ] if selected_parent else []
+            scoped_rows = recommended_rows or []
 
             for row in scoped_rows:
                 item_code = (row.get("item_code") or "").strip()

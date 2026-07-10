@@ -57,7 +57,10 @@ web_include_css = "/assets/renewal_module/css/renewal_module_website.css"
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
-doctype_js={"Opportunity": "renewal_module/test.js"}
+doctype_js={
+	"Opportunity": "renewal_module/test.js",
+	"Issue": "renewal_module/issue.js"
+}
 
 #Export Fixtures
 fixtures = [{"dt": "Custom Field", "filters": [["name", "in", [
@@ -93,7 +96,7 @@ page_js = {
 # ----------
 
 # application home page (will override Website Settings)
-# home_page = "login"
+#home_page = "index"
 
 # website user home page (by Role)
 # role_home_page = {
@@ -106,7 +109,9 @@ role_home_page = {
 }
 
 #when the custom pages to redirect after login
-auth_hooks = ["renewal_module.api.redirect_after_login"]
+#auth_hooks = ["renewal_module.api.redirect_after_login"]
+on_session_creation = ["renewal_module.api.redirect_after_login"]
+boot_session = ["renewal_module.api.apply_role_home_page_in_boot"]
 
 # website_route_rules = [
 #     {"from_route": "/job-opening/<name>", "to_route": "job_opening"}
@@ -197,28 +202,32 @@ website_context = {
     },
 }
 
+after_migrate = "renewal_module.customizations.login_navbar.ensure_login_navbar_block"
 
-has_permission = {
-    "Call List": "renewal_module.user_permissions.calllist_has_permission",
-    "Opportunity": "renewal_module.user_permissions.opportunity_has_permission",
-    "Quotation": "renewal_module.user_permissions.quotation_has_permission",
-    "Customer Order Form": "renewal_module.user_permissions.cof_has_permission",
-    "ORC List": "renewal_module.user_permissions.orc_has_permission",
-    "Appointment": "renewal_module.user_permissions.appointment_has_permission",
-    "Contact": "renewal_module.user_permissions.contact_has_permission",
-    "Address": "renewal_module.user_permissions.address_has_permission",
-}
+
+# has_permission = {
+#     "Call List": "renewal_module.user_permissions.calllist_has_permission",
+#     "Opportunity": "renewal_module.user_permissions.opportunity_has_permission",
+#     "Quotation": "renewal_module.user_permissions.quotation_has_permission",
+#     "Customer Order Form": "renewal_module.user_permissions.cof_has_permission",
+#     #"ORC List": "renewal_module.user_permissions.orc_has_permission",
+#     "Appointment": "renewal_module.user_permissions.appointment_has_permission",
+#     "Task": "renewal_module.user_permissions.task_has_permission",
+#     "Contact": "renewal_module.user_permissions.contact_has_permission",
+#     "Address": "renewal_module.user_permissions.address_has_permission",
+# }
  
-permission_query_conditions = {
-    "Call List": "renewal_module.user_permissions.calllist_permission_query",
-    "Opportunity": "renewal_module.user_permissions.opportunity_permission_query",
-    "Quotation": "renewal_module.user_permissions.quotation_permission_query",
-    "Customer Order Form": "renewal_module.user_permissions.cof_permission_query",
-    "ORC List": "renewal_module.user_permissions.orc_permission_query",
-    "Appointment": "renewal_module.user_permissions.appointment_permission_query",
-    "Contact": "renewal_module.user_permissions.contact_permission_query",
-    "Address": "renewal_module.user_permissions.address_permission_query",
-}
+# permission_query_conditions = {
+#     "Call List": "renewal_module.user_permissions.calllist_permission_query",
+#     "Opportunity": "renewal_module.user_permissions.opportunity_permission_query",
+#     "Quotation": "renewal_module.user_permissions.quotation_permission_query",
+#     "Customer Order Form": "renewal_module.user_permissions.cof_permission_query",
+#     #"ORC List": "renewal_module.user_permissions.orc_permission_query",
+#     "Appointment": "renewal_module.user_permissions.appointment_permission_query",
+#     "Task": "renewal_module.user_permissions.task_permission_query",
+#     "Contact": "renewal_module.user_permissions.contact_permission_query",
+#     "Address": "renewal_module.user_permissions.address_permission_query",
+# }
 
 # Generators
 # ----------
@@ -309,23 +318,19 @@ doc_events = {
 		"on_update":"renewal_module.api.update_margin_table"
 	},
     "Issue": {
-        "before_save": "renewal_module.issues.before_save",
-        # "before_save": "renewal_module.issue_hooks.track_user_time_log",
-        # "before_save": "renewal_module.custom_issue.before_save_issue",
-        #"after_insert": "renewal_module.api.send_issue_email"
+        "after_insert": [
+            "renewal_module.api.send_issue_email",
+            #"renewal_module.sla_escalation.assign_initial_l1"
+        ],
+        "before_save": [
+            "renewal_module.issue_hooks.before_save",
+            "renewal_module.api.send_issue_email_on_agent_change"
+        ]
     },
-    "ToDo":{
-        "after_insert": "renewal_module.issues.after_insert",
+    # "ToDo":{
+    #     "after_insert": "renewal_module.issues.after_insert",
 
-    },
-
-    # "Issue Time Log": {
-    #     "before_save": "renewal_module.custom_issue.calculate_working_hours_duration"
     # },
-    "Issue": {
-        "after_insert": "renewal_module.api.send_issue_email",
-        "before_save": "renewal_module.api.send_issue_email_on_agent_change"
-    },
 
     "Employee": {
         # "on_update": "renewal_module.asset_allocation.update_assets_on_employee_save",
@@ -348,69 +353,27 @@ doc_events = {
 # ---------------
 
 scheduler_events = {
-
-	"cron":{
-		"* * * * *":[
-			"renewal_module.tasks.cron"
-		]
-	},
-    "cron": {
-        "*/1 * * * *": [
-            "renewal_module.tasks.send_calendar_notifications"
-        ],
-        "*/1 * * * *": [
-            "renewal_module.reminder.check_due_notifications"
-        ]
-    },
-
-	"all": [
-		"renewal_module.tasks.send_call_reminders",
-        "renewal_module.reminder.send_reminders"
-	],
-    "cron": {
-        "* * * * *": [  
-            "renewal_module.appointment_notifications.check_and_send_reminders"
-        ]
-    },
-
-
-
-	"daily": [
-		"renewal_module.custom_issue.close_resolved_issues"
-	],
-	# "hourly": [
-	# 	"renewal_module.tasks.hourly"
-	# ],
-	# "weekly": [
-	# 	"renewal_module.tasks.weekly"
-	# ]
-	# "monthly": [
-	# 	"renewal_module.tasks.monthly"
-	# ]
-
-    
-
-    "cron": {
-        "*/15 * * * *":
-        [
-            "renewal_module.microsoft_oauth.sync_microsoft_events_to_erpnext"
-        ]
-        },
-
-    "cron": {
-        "*/15 * * * *":
-        [
-            "renewal_moodule.microsoft_oauth.sync_erpnext_events_to_microsoft"
-        ]
-    },
-}
-
-scheduler_events = {
     "cron": {
         "* * * * *": [
-            "renewal_module.api.test_cron_job"
+            "renewal_module.tasks.cron",
+            "renewal_module.tasks.send_calendar_notifications",
+            #"renewal_module.reminder.check_due_notifications",
+            "renewal_module.appointment_notifications.check_and_send_reminders",
+            "renewal_module.api.test_cron_job",
+            #"renewal_module.sla_escalation.escalate_tickets"
+        ],
+        "*/15 * * * *": [
+            "renewal_module.microsoft_oauth.sync_microsoft_events_to_erpnext",
+            "renewal_module.microsoft_oauth.sync_erpnext_events_to_microsoft"
         ]
-    }
+    },
+    "all": [
+        "renewal_module.tasks.send_call_reminders",
+        "renewal_module.reminder.send_reminders"
+    ],
+    "daily": [
+        "renewal_module.custom_issue.close_resolved_issues"
+    ]
 }
 
 

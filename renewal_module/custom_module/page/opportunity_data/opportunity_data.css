@@ -39,6 +39,11 @@ body[data-route^="opportunity-data"] {
     margin-right: 0;
 }
 
+[data-route^="opportunity-data"] .body-sidebar-container {
+    display: none !important;
+    width: 0 !important;
+}
+
 [data-route^="opportunity-data"] [class^="col"],
 [data-route^="opportunity-data"] [class*=" col"] {
     padding: 4px;
@@ -1994,4 +1999,350 @@ body[data-route^="opportunity-data"] {
 [data-route^="opportunity-data"] .item-row-edit-btn {
     border: none !important;
     background: none !important;
+}
+
+/* Panel Cards Styling */
+[data-route^="opportunity-data"] .panel-card-wrapper {
+    cursor: pointer;
+    margin-bottom: 12px;
+}
+
+[data-route^="opportunity-data"] .panel-card {
+    background: white;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 12px;
+    transition: all 0.2s ease;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+[data-route^="opportunity-data"] .panel-card:hover {
+    border-color: #d1d5db;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    transform: translateY(-2px);
+}
+
+[data-route^="opportunity-data"] .panel-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    gap: 8px;
+}
+
+[data-route^="opportunity-data"] .panel-card-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: #111827;
+    flex: 1;
+    word-break: break-word;
+}
+
+[data-route^="opportunity-data"] .panel-card-date {
+    font-size: 11px;
+    color: #6b7280;
+    white-space: nowrap;
+}
+
+[data-route^="opportunity-data"] .panel-card-body {
+    font-size: 12px;
+    color: #374151;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+[data-route^="opportunity-data"] .panel-card-meta {
+    font-size: 11px;
+    color: #6b7280;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* Note Cards */
+[data-route^="opportunity-data"] .note-card {
+}
+
+[data-route^="opportunity-data"] .note-card-header {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin-bottom: 10px;
+}
+
+[data-route^="opportunity-data"] .note-avatar {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    border-radius: 50%;
+    background: #0d6efd;
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+[data-route^="opportunity-data"] .note-header-main {
+    flex: 1;
+}
+
+[data-route^="opportunity-data"] .note-owner {
+    display: block;
+    font-weight: 600;
+    font-size: 12px;
+    color: #111827;
+}
+
+[data-route^="opportunity-data"] .note-date {
+    display: block;
+    font-size: 11px;
+    color: #9ca3af;
+    margin-top: 2px;
+}
+
+[data-route^="opportunity-data"] .note-actions {
+    display: flex;
+    gap: 4px;
+    opacity: 1;
+    transition: opacity 0.2s ease;
+}
+
+[data-route^="opportunity-data"] .note-action-btn {
+    background: #f3f4f6;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
+    padding: 4px 6px;
+    cursor: pointer;
+    font-size: 11px;
+    color: #6b7280;
+    transition: all 0.2s ease;
+    min-width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+[data-route^="opportunity-data"] .note-action-btn:hover {
+    background: #e5e7eb;
+    color: #111827;
+}
+
+[data-route^="opportunity-data"] .note-content {
+    padding: 8px;
+    max-height: 180px;
+    overflow: auto;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #f8fafc;
+}
+
+/* Call Cards */
+[data-route^="opportunity-data"] .call-card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+[data-route^="opportunity-data"] .call-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+}
+
+[data-route^="opportunity-data"] .call-status-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-transform: capitalize;
+}
+
+[data-route^="opportunity-data"] .call-status-pill.is-scheduled {
+    background-color: #dbeafe;
+    color: #0369a1;
+}
+
+[data-route^="opportunity-data"] .call-status-pill.is-held {
+    background-color: #dcfce7;
+    color: #166534;
+}
+
+[data-route^="opportunity-data"] .call-status-pill.is-cancelled {
+    background-color: #fee2e2;
+    color: #991b1b;
+}
+
+[data-route^="opportunity-data"] .call-status-pill.is-not-responding {
+    background-color: #fef08a;
+    color: #854d0e;
+}
+
+[data-route^="opportunity-data"] .call-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+[data-route^="opportunity-data"] .call-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+[data-route^="opportunity-data"] .call-meta-row i {
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+[data-route^="opportunity-data"] .call-description {
+    font-size: 11px;
+    color: #374151;
+    padding-top: 2px;
+}
+
+/* Appointment Cards */
+[data-route^="opportunity-data"] .appointment-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+[data-route^="opportunity-data"] .appointment-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+[data-route^="opportunity-data"] .appointment-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+[data-route^="opportunity-data"] .appointment-meta-row i {
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+[data-route^="opportunity-data"] .appointment-description {
+    font-size: 11px;
+    color: #374151;
+    padding-top: 2px;
+}
+
+/* Email Cards */
+[data-route^="opportunity-data"] .email-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+[data-route^="opportunity-data"] .email-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+[data-route^="opportunity-data"] .email-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+[data-route^="opportunity-data"] .email-content {
+    font-size: 12px;
+    color: #374151;
+    padding-top: 4px;
+    border-top: 1px solid #f3f4f6;
+}
+
+/* Task Cards */
+[data-route^="opportunity-data"] .task-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+[data-route^="opportunity-data"] .task-title-badges {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    flex-wrap: wrap;
+}
+
+[data-route^="opportunity-data"] .task-status-badge,
+[data-route^="opportunity-data"] .task-priority-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-transform: capitalize;
+}
+
+[data-route^="opportunity-data"] .task-status-badge.is-open {
+    background-color: #dbeafe;
+    color: #0369a1;
+}
+
+[data-route^="opportunity-data"] .task-status-badge.is-completed {
+    background-color: #dcfce7;
+    color: #166534;
+}
+
+[data-route^="opportunity-data"] .task-status-badge.is-closed {
+    background-color: #fee2e2;
+    color: #991b1b;
+}
+
+[data-route^="opportunity-data"] .task-priority-badge.is-high {
+    background-color: #fee2e2;
+    color: #991b1b;
+}
+
+[data-route^="opportunity-data"] .task-priority-badge.is-medium {
+    background-color: #fef08a;
+    color: #854d0e;
+}
+
+[data-route^="opportunity-data"] .task-priority-badge.is-low {
+    background-color: #dbeafe;
+    color: #0369a1;
+}
+
+[data-route^="opportunity-data"] .task-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+[data-route^="opportunity-data"] .task-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+[data-route^="opportunity-data"] .task-meta-row i {
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
 }

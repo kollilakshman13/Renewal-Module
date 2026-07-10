@@ -567,10 +567,33 @@ def add_time_log_row(issue_name):
         "from_time": now
     })
 
+    if not doc.working_agent:
+        doc.working_agent = frappe.session.user
+
     if doc.status != "Open":
         doc.status = "Open"
 
     doc.save()
+
+    # Also assign standard ToDo to the claiming user if not already assigned
+    assigned_users = frappe.get_all("ToDo", filters={
+        "reference_type": "Issue",
+        "reference_name": doc.name,
+        "status": "Open"
+    }, pluck="allocated_to")
+    if frappe.session.user not in assigned_users:
+        from frappe.desk.form.assign_to import add as assign_to_add
+        try:
+            import json
+            assign_to_add({
+                "assign_to": json.dumps([frappe.session.user]),
+                "doctype": "Issue",
+                "name": doc.name,
+                "description": "Auto assignment upon claiming ticket (work timer started)",
+                "assigned_by": frappe.session.user
+            }, ignore_permissions=True)
+        except Exception:
+            pass
 
 
 from datetime import time as dtime
@@ -981,8 +1004,34 @@ def start_time_log(issue, approver_user=None):
                 "from_time": current_dt,
             },
         )
+        if not issue_doc.working_agent:
+            issue_doc.working_agent = user
+        if issue_doc.status in ("Created", "Assigned"):
+            issue_doc.status = "Open"
+
         issue_doc.save(ignore_permissions=True)
         frappe.db.commit()
+
+        # Also assign standard ToDo to the claiming user if not already assigned
+        assigned_users = frappe.get_all("ToDo", filters={
+            "reference_type": "Issue",
+            "reference_name": issue_doc.name,
+            "status": "Open"
+        }, pluck="allocated_to")
+        if user not in assigned_users:
+            from frappe.desk.form.assign_to import add as assign_to_add
+            try:
+                import json
+                assign_to_add({
+                    "assign_to": json.dumps([user]),
+                    "doctype": "Issue",
+                    "name": issue_doc.name,
+                    "description": "Auto assignment upon claiming ticket (work timer started)",
+                    "assigned_by": user
+                }, ignore_permissions=True)
+            except Exception:
+                pass
+
         return {
             "status": "started",
             "message": _("Work timer started."),
@@ -1020,8 +1069,34 @@ def start_time_log(issue, approver_user=None):
             "from_time": current_dt,
         },
     )
+    if not issue_doc.working_agent:
+        issue_doc.working_agent = user
+    if issue_doc.status in ("Created", "Assigned"):
+        issue_doc.status = "Open"
+
     issue_doc.save(ignore_permissions=True)
     frappe.db.commit()
+
+    # Also assign standard ToDo to the claiming user if not already assigned
+    assigned_users = frappe.get_all("ToDo", filters={
+        "reference_type": "Issue",
+        "reference_name": issue_doc.name,
+        "status": "Open"
+    }, pluck="allocated_to")
+    if user not in assigned_users:
+        from frappe.desk.form.assign_to import add as assign_to_add
+        try:
+            import json
+            assign_to_add({
+                "assign_to": json.dumps([user]),
+                "doctype": "Issue",
+                "name": issue_doc.name,
+                "description": "Auto assignment upon claiming ticket (work timer started)",
+                "assigned_by": user
+            }, ignore_permissions=True)
+        except Exception:
+            pass
+
     return {
         "status": "started",
         "message": _("Overtime approved. Work timer started."),
@@ -1089,6 +1164,9 @@ def update_last_time_log(user, issue):
         log.time_duration = elapsed["seconds"]
 
         log_meta = frappe.get_meta("Issue Time Log")
+        if log_meta.has_field("duration"):
+            log.duration = round(elapsed["seconds"] / 3600.0, 4)
+
         if log_meta.has_field("regular_seconds"):
             log.set("regular_seconds", int(elapsed.get("regular_seconds", 0)))
         if log_meta.has_field("overtime_seconds"):
@@ -1104,6 +1182,7 @@ def update_last_time_log(user, issue):
 
         try:
             log.save()
+            frappe.db.set_value("Issue Time Log", log.name, "time_duration", elapsed["seconds"], update_modified=False)
             frappe.db.commit()
         except Exception as e:
             frappe.log_error(frappe.get_traceback(), "❌ Failed to save log")
@@ -1404,3 +1483,106 @@ def process_overtime_approval_action(token, action):
         except Exception as e:
             frappe.log_error(frappe.get_traceback(), "Error processing rejection")
             return {"status": "error", "message": _("Failed to process rejection.")}
+
+
+def get_holiday_dates(start_date, end_date, company=None):
+    holiday_list = None
+    if company:
+        holiday_list = frappe.db.get_value("Company", company, "default_holiday_list")
+    
+    if not holiday_list:
+        holiday_list = frappe.db.get_value("Holiday List", {}, "name")
+        
+    if not holiday_list:
+        return set()
+        
+    holidays = frappe.get_all(
+        "Holiday",
+        filters={
+            "parent": holiday_list,
+            "holiday_date": ["between", [start_date, end_date]]
+        },
+        pluck="holiday_date"
+    )
+    return set(holidays)
+
+
+@frappe.whitelist()
+def close_resolved_issues():
+    """
+    Scheduled task running daily (configured in hooks.py) to automatically close issues
+    that have been in 'Resolved' state for 3 working days.
+    """
+    from frappe.utils import getdate, add_days, nowdate
+    
+    # Fetch all Issues that are currently Resolved
+    issues = frappe.get_all(
+        "Issue",
+        filters={"status": "Resolved"},
+        fields=["name", "sla_resolution_date", "custom_resolved_date", "resolution_date", "modified", "company"]
+    )
+    
+    today = getdate(nowdate())
+    closed_count = 0
+    
+    for issue in issues:
+        # Determine the resolved date
+        resolved_date_val = issue.sla_resolution_date or issue.custom_resolved_date or issue.resolution_date or issue.modified
+        if not resolved_date_val:
+            continue
+            
+        resolved_date = getdate(resolved_date_val)
+        
+        # Calculate working days between resolved_date and today (excluding resolved_date itself)
+        working_days_elapsed = 0
+        current_date = resolved_date
+        
+        # Optimize holiday lookup for the period
+        holiday_dates = get_holiday_dates(resolved_date, today, issue.company)
+        
+        while current_date < today:
+            current_date = add_days(current_date, 1)
+            # Sunday is 6. Weekoff/Holiday check
+            if current_date.weekday() != 6 and current_date not in holiday_dates:
+                working_days_elapsed += 1
+                
+        if working_days_elapsed >= 3:
+            try:
+                doc = frappe.get_doc("Issue", issue.name)
+                doc.status = "Closed"
+                
+                # Pre-populate custom_support_type default if missing to pass validation
+                if not doc.custom_support_type:
+                    doc.custom_support_type = "Remote Support"
+                    
+                doc.save(ignore_permissions=True)
+                frappe.db.commit()
+                closed_count += 1
+            except Exception as e:
+                # Log warning and fall back to direct DB update for legacy records
+                frappe.logger().warning(
+                    f"[close_resolved_issues] doc.save failed for {issue.name}, falling back to db.set_value. Error: {str(e)}"
+                )
+                try:
+                    update_fields = {"status": "Closed"}
+                    if frappe.get_meta("Issue").has_field("closed_by"):
+                        update_fields["closed_by"] = "Administrator"
+                    if frappe.get_meta("Issue").has_field("closed_on"):
+                        update_fields["closed_on"] = nowdate()
+                        
+                    frappe.db.set_value("Issue", issue.name, update_fields, update_modified=True)
+                    frappe.db.commit()
+                    closed_count += 1
+                except Exception as db_err:
+                    frappe.log_error(
+                        title="Auto Close Issue Error",
+                        message=f"Failed to auto-close issue {issue.name} via fallback: {frappe.get_traceback()}"
+                    )
+                
+    frappe.logger().info(f"[close_resolved_issues] Processed and closed {closed_count} resolved issues.")
+    return {"status": "success", "closed_count": closed_count}
+
+
+
+
+

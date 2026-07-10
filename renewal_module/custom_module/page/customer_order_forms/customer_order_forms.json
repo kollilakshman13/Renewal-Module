@@ -1,0 +1,28 @@
+{
+ "content": null,
+ "creation": "2026-04-25 10:06:41.759540",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-05-20 14:44:32.691594",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "customer-order-forms",
+ "owner": "Administrator",
+ "page_name": "customer-order-forms",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0
+}

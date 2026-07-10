@@ -1,1099 +1,1278 @@
-// // frappe.pages['support-dashboard-te'].on_page_load = function(wrapper) {
-// // 	var page = frappe.ui.make_app_page({
-// // 		parent: wrapper,
-// // 		title: 'None',
-// // 		single_column: true
-// // 	});
-// // }
 
+frappe.pages['support-dashboard'].on_page_load = function (wrapper) {
+    new SupportDashboard(wrapper);
+};
 
-
-
-
-
-frappe.pages['support-dashboard'].on_page_load = function(wrapper) {
-
-    // Load layout JS
-    frappe.require("/assets/renewal_module/js/issue_themes/support_layout.js", function () {
-
-        // Load layout
-        loadSupportLayout(wrapper);
-
-        // Load CSS dynamically (SPA safe)
-        // frappe.require("/assets/renewal_module/css/issue_themes/support_theme.css",
-        //     "/assets/renewal_module/css/issue_themes/support_dashboard.css"
-        // );
-
-        frappe.require([
-        "/assets/renewal_module/css/issue_themes/support_theme.css",
-        "/assets/renewal_module/css/issue_themes/support_dashboard.css"
-    ], function () {
-        // CSS is loaded
-    });
-
-
-        // Load page content
-        $("#support-page-content").load("/support_dashboard_content", function() {
-            console.log("✅ Support Dashboard content loaded");
+// };
+frappe.pages['support-dashboard'].on_page_show = function (wrapper) {
+    //console.log("🔄 Tickets page showing", wrapper);
+    const pageWrapper = wrapper || $(".page")[0] || document.body;
+    const ensureSupportLayoutLoaded = (cb) => {
+        if (typeof loadSupportLayout === "function") return cb();
+        frappe.require(["/assets/renewal_module/js/issue_themes/support_layout2.js"], () => {
+            setTimeout(cb, 10);
         });
-
-
-
-        // 🔑 THIS is what you were missing
-        loadSupportPage("support-dashboard");
+        frappe.require([
+            "/assets/renewal_module/css/issue_themes/support_theme2.css",
+        ]);
+    };
+    ensureSupportLayoutLoaded(() => {
+        loadSupportLayout(pageWrapper, () => {
+            if (!frappe.support_dashboard_page || frappe.support_dashboard_page.wrapper !== pageWrapper) {
+                frappe.support_dashboard_page = new SupportDashboard(pageWrapper);
+            }
+            frappe.support_dashboard_page.render();
+        });
     });
 };
 
-
-
-
-
-
-
-
-
-
-
-// frappe.pages['support-dashboard'].on_page_load = function (wrapper) {
-// 	new SupportDashboard(wrapper);
-// };
-// // frappe.router.on('change', () => {
-// // 	console.log("🔁 Route changed → reinit theme");
-// // 	setTimeout(() => {
-// // 		window.initSupportTheme && initSupportTheme();
-// // 	}, 0);
-// // });
-// class SupportDashboard {
-// 	constructor(wrapper) {
-// 		this.wrapper = wrapper;
-
-// 		this.page = frappe.ui.make_app_page({
-// 			parent: wrapper,
-// 			title: 'Support Dashboard',
-// 			single_column: true
-// 		});
-
-// 		this.load();
-// 	}
-
-// 	load() {
-// 		frappe.call({
-// 			method: "renewal_module.api.get_support_theme_page",
-// 			callback: (r) => {
-// 				if (r.message && r.message.rendered_html) {
-// 					this.render(r.message.rendered_html);
-// 				}
-// 			}
-// 		});
-// 	}
-
-// 	render(html) {
-// 		// Clear page first
-// 		this.page.main.empty();
-
-// 		// Create a container
-// 		const $container = $('<div class="support-dashboard-container"></div>');
-
-// 		// 1️⃣ Append theme layout (header/sidebar shell)
-// 		$container.append(html);
-
-// 		// 2️⃣ Append dashboard content (KPI cards)
-// 		$container.find('.content1').first().append(
-// 			frappe.support_dashboard_page.body
-// 		);
-
-// 		// Attach to page
-// 		this.page.main.append($container);
-// 		//✅ IMPORTANT: initialize theme JS AFTER DOM exists
-// 		if (window.initSupportTheme) {
-// 			initSupportTheme();
-// 		}
-// 		this.setActiveSidebar();
-// 		this.fetch_ticket_counts();
-// 		this.loadIssue();
-// 		this.loadTasks();
-// 		this.loadCalls();
-// 		this.loadAppointments();
-// 		this.loadOems();
-// 		this.loadOverdueTickets();
-// 	}
-
-// 	setActiveSidebar() {
-// 		const route = frappe.get_route();
-// 		const currentRoute = route.join("/"); // safe for subroutes
-
-// 		// Reset states
-// 		$(".side-nav-link").removeClass("active-menu");
-// 		$(".side-nav-item").removeClass("active-menu-item");
-// 		$(".side-nav-item.has-submenu").removeClass("open");
-
-// 		// Loop all sidebar links
-// 		$(".side-nav-link[href]").each(function () {
-// 			const href = $(this).attr("href");
-
-// 			if (!href || !href.startsWith("/app/")) return;
-
-// 			// Match route
-// 			if (currentRoute && href.includes(currentRoute)) {
-
-// 				// Highlight link
-// 				$(this).addClass("active-menu");
-
-// 				// Highlight LI
-// 				const $item = $(this).closest(".side-nav-item");
-// 				$item.addClass("active-menu-item");
-
-// 				// Expand parent submenu
-// 				const $parent = $(this).closest(".has-submenu");
-// 				$parent.addClass("open");
-// 				$parent.children(".sub-menu").slideDown(0);
-// 			}
-// 		});
-// 	}
-
-
-// 	fetch_ticket_counts() {
-// 		frappe.call({
-// 			method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_ticket_counts",
-// 			callback: (r) => {
-// 				if (!r.message) return;
-
-// 				const data = r.message;
-// 				console.log("fetch tickets", data);
-
-// 				this.is_tech_support = data.is_tech_support;
-// 				this.current_user = data.current_user;
-
-// 				this.render_kpis(data);
-// 			}
-// 		});
-// 	}
-
-// 	render_kpis(data) {
-// 		const kpiContainer = document.getElementById("kpi-container");
-// 		kpiContainer.innerHTML = "";
-
-// 		const STATUS_CONFIG = {
-// 			"Open": { icon: "🎫", label: "My Tickets" },
-// 			"Resolved": { icon: "✅", label: "Resolved" },
-// 			"Pending": { icon: "⏳", label: "Pending" },
-// 			"Escalated": { icon: "⚠️", label: "Escalated" },
-// 			"Closed": { icon: "🔒", label: "Closed" },
-// 			"On Hold": { icon: "⏸️", label: "On Hold" }
-// 		};
-
-// 		Object.keys(STATUS_CONFIG).forEach(status => {
-// 			const count = data[status];
-// 			if (count === undefined) return; // skip missing statuses
-
-// 			const { icon, label } = STATUS_CONFIG[status];
-
-// 			const kpi = document.createElement("div");
-// 			kpi.className = "kpi ticket-status-card";
-// 			kpi.setAttribute("data-status", status);
-
-// 			kpi.innerHTML = `
-//             <div class="kpi-icon">${icon}</div>
-//             <div>
-//                 <div class="kpi-num">${count}</div>
-//                 <div class="kpi-label">${label}</div>
-//             </div>
-//         `;
-
-// 			kpiContainer.appendChild(kpi);
-// 		});
-
-// 		this.bindCardClickEvents();
-// 	}
-
-
-// 	bindCardClickEvents() {
-// 		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-// 		wrapper.querySelectorAll('.ticket-status-card').forEach(card => {
-// 			card.addEventListener('click', () => {
-// 				const status = card.getAttribute('data-status');
-// 				let url = `/app/ticket?status=${encodeURIComponent(status)}`;
-
-// 				if (this.is_tech_support && this.current_user) {
-// 					url += `&working_agent=${encodeURIComponent(this.current_user)}`;
-// 				}
-
-// 				window.location.href = url;
-// 			});
-// 		});
-// 	}
-
-// 	loadIssue() {
-// 		const me = this;
-// 		me.start = 0;
-// 		me.limit = 5;
-
-// 		if (!$("#issue-list").length) {
-// 			console.warn("#issue-list not found");
-// 			return;
-// 		}
-
-// 		const getStatusClass = (status) => {
-
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				case "Closed": return "bg-success-subtle text-success";
-// 				case "Resolved": return "bg-info-subtle text-info";
-// 				case "Cancelled": return "bg-danger-subtle text-danger";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-
-// 		};
-
-// 		function buildSLAFilters() {
-// 			const today = frappe.datetime.get_today();
-// 			return encodeURIComponent(JSON.stringify([
-// 				["Issue", "resolution_by", ">=", `${today} 00:00:00`],
-// 				["Issue", "resolution_by", "<=", `${today} 23:59:59`],
-// 				["Issue", "status", "!=", "Closed"]
-// 			]));
-// 		}
-
-// 		function buildSLAUrl() {
-// 			const filters = buildSLAFilters();
-// 			let url = `/app/ticket?filters=${filters}`;
-// 			if (!frappe.user_roles.includes("System Manager")) {
-// 				url += `&working_agent=${encodeURIComponent(frappe.session.user)}`;
-// 			}
-// 			return url;
-// 		}
-
-// 		const loadIssues = (append = false) => {
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_todays_sla_issues",
-// 				args: {
-// 					start: me.start,
-// 					limit: me.limit
-// 				},
-// 				callback: function (r) {
-// 					const data = r.message?.data || [];
-// 					const totalCount = r.message?.total_count || 0;
-
-// 					if (!append) $("#issue-list").empty();
-
-// 					if (!data.length) {
-// 						$("#issue-list").html(
-// 							`<p class="text-center text-muted mt-3">No issues found</p>`
-// 						);
-// 						$("#issue-load-more").addClass("hidden");
-// 						return;
-// 					}
-
-// 					data.forEach(issue => {
-// 						const row = `
-// 							<div class="new-row">
-// 								<div class="d-flex justify-content-between align-items-center mb-1">
-// 									<a href="/app/ticket/${issue.name}" class="text-decoration-none">
-// 										<p class="mb-0 fw-semibold text-primary">${issue.name}</p>
-// 									</a>
-// 									<span class="badge1 ${getStatusClass(issue.status)}">${issue.status}</span>
-// 								</div>
-// 								${issue.subject ? `<p class="mb-0 text-muted ellipsis">${issue.subject}</p>` : ''}
-// 								${issue.customer ? `<p class="text-secondary ellipsis mb-0">${issue.customer}</p>` : ''}
-// 								${issue.working_agent ? `<span class="text-info ellipsis">${issue.working_agent}</span>` : ''}
-// 							</div>
-// 						`;
-// 						$("#issue-list").append(row);
-// 					});
-
-// 					me.start += me.limit;
-// 					$("#today-tickets-count").text(totalCount);
-
-// 					if (me.start <= totalCount) {
-// 						$("#issue-load-more").show();
-// 					} else {
-// 						$("#issue-load-more").hide();
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		loadIssues(false);
-
-// 		$(".issue-card-header").off("click").on("click", () => {
-// 			window.location.href = buildSLAUrl();
-// 		});
-
-// 		$("#issue-load-more").off("click").on("click", () => {
-// 			window.location.href = buildSLAUrl();
-// 		});
-// 	}
-
-// 	loadTasks() {
-// 		const me = this;
-// 		me.task_start = 0;
-// 		me.task_limit = 5;
-
-// 		if (!$("#task-list").length) {
-// 			console.warn("#task-list not found");
-// 			return;
-// 		}
-
-// 		const getStatusClass = (status) => {
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				case "Completed": return "bg-success-subtle text-success";
-// 				case "Cancelled": return "bg-danger-subtle text-danger";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-// 		};
-
-// 		function buildTaskFilters() {
-// 			let params = [];
-// 			params.push(`date=${encodeURIComponent(JSON.stringify(["Timespan", "today"]))}`);
-
-// 			if (!frappe.user_roles.includes("System Manager")) {
-// 				params.push(`allocated_to=${encodeURIComponent(frappe.session.user)}`);
-// 			}
-// 			return params.join("&");
-// 		}
-
-// 		const loadTask = (append = false) => {
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.todays_due_tasks",
-// 				args: {
-// 					start: me.task_start,
-// 					limit: me.task_limit
-// 				},
-// 				callback: function (r) {
-// 					const data = r.message?.data || [];
-// 					const totalCount = r.message?.total_count || 0;
-
-// 					if (!append) $("#task-list").empty();
-
-// 					if (!data.length) {
-// 						$("#task-list").html(
-// 							`<p class="text-center text-muted mt-3">No tasks found</p>`
-// 						);
-// 						$("#task-load-more").addClass("hidden");
-// 						$("#today-task-count").text(0);
-// 						return;
-// 					}
-
-// 					data.forEach(t => {
-// 						const row = `
-//                         <div class="new-row">
-//                             <div class="d-flex justify-content-between align-items-center">
-// 								<a href="/app/todo/${t.name}" class="text-decoration-none">
-// 									<p class="mb-0 fw-semibold text-primary">${t.name}</p>
-// 								</a>
-// 								<span class="badge1 ${getStatusClass(t.status)}">${t.status}</span>
-// 							</div>
-// 							<div class="d-flex justify-content-between align-items-center">
-// 								<!-- Reference Type & Name -->
-// 								${t.reference_type ? `<p class="mb-0 text-muted small">${t.reference_type}</p>` : ''}
-// 								${t.reference_name ? `<p class="mb-0 small">${t.reference_name}</p>` : ''}
-// 							</div>
-// 							<div class="d-flex justify-content-between align-items-center">
-// 								<!-- Date -->
-// 								${t.date ? `<p class="text-secondary small mt-1 mb-1"> ${t.date}</p>` : ''}
-// 								<!-- Priority -->
-// 								${t.priority ? `<span class="badge1 bg-info-subtle text-info small">${t.priority}</span>` : ''}
-// 							</div>
-
-// 							<div style="max-height:150px;overflow:auto">
-// 								${t.description ? `
-// 									<p class="text-muted small mt-1 mb-0 ellipsis-2">
-// 											${t.description}
-// 									</p>
-// 								` : ''}
-// 							</div>
-//                         </div>
-//                     `;
-// 						$("#task-list").append(row);
-// 					});
-
-// 					me.task_start += me.task_limit;
-// 					$("#today-task-count").text(totalCount);
-
-// 					if (me.task_start <= totalCount) {
-// 						$("#task-load-more").show();
-// 					} else {
-// 						$("#task-load-more").hide();
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		loadTask(false);
-
-// 		$(".task-card-header").off("click").on("click", () => {
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/todo?${filters}`;
-// 		});
-
-// 		$("#task-load-more").off("click").on("click", () => {
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/todo?${filters}`;
-// 		});
-// 	}
-
-
-// 	loadCalls() {
-// 		const me = this;
-
-// 		// ✅ Initialize pagination
-// 		me.call_start = 0;
-// 		me.call_limit = 5;
-
-// 		// ✅ Ensure container exists
-// 		if (!$("#call-list").length) {
-// 			console.warn("#call-list container not found in DOM!");
-// 			return;
-// 		}
-
-// 		// Helper for status badge1 styling
-// 		const getStatusbadge1 = (status) => {
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-// 		};
-
-// 		function buildTaskFilters() {
-// 			let params = [];
-// 			// Timespan Filter (Always)
-// 			params.push(
-// 				`start_date=${encodeURIComponent(JSON.stringify(["Timespan", "today"]))}`
-// 			);
-// 			return params.join("&");
-// 		}
-
-// 		// ✅ Define the loader
-// 		const loadCall = (append = false) => {
-// 			console.log("Fetching calls:", me.task_start, me.task_limit);
-
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.today_calls",
-// 				args: {
-// 					start: me.call_start,
-// 					limit: me.call_limit
-// 				},
-// 				callback: function (r) {
-// 					console.log("today call list", r.message);
-// 					if (r.message && r.message.data && r.message.data.length) {
-// 						const tasks = r.message.data;
-// 						const totalCount = r.message.total_count || 0;
-
-// 						if (!append) $("#call-list").empty();
-
-// 						tasks.forEach(t => {
-// 							const row = `
-// 									<div class="new-row">
-										
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 											<a href="/app/call-list/${t.name}" class="text-decoration-none">
-// 												<p class="mb-0 fw-semibold text-primary">${t.name}</p>
-// 											</a>
-// 											<span class="badge1 ${getStatusbadge1(t.status)}">${t.status}</span>
-// 										</div>
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 										${t.name1 ? `<p class="mb-0 text-muted ellipsis">${t.name1}</p>` : ''}
-// 										</div>
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 										${t.start_date ? `<span class="text-secondary">${t.start_date} ${t.start_timing}</span>` : ''}
-// 										${t.end_date ? `<span class="text-secondary">${t.end_date} ${t.end_timing}</span>` : ''}
-// 										</div>
-// 										<div style="max-height:150px;overflow:auto;">
-// 											${t.description ? `
-// 												<p class="text-muted small mt-1 mb-0 ellipsis-2">
-// 													${t.description}
-// 												</p>
-// 											` : ''}
-// 										</div>
-// 									</div>
-// 								`;
-// 							$("#call-list").append(row);
-// 						});
-
-// 						// ✅ Update pagination state
-// 						me.task_start += me.task_limit;
-
-// 						// ✅ Update total count
-// 						$("#today-call-count").text(totalCount);
-
-// 						// ✅ Show/hide Load More button
-// 						if (me.task_start <= totalCount) {
-// 							$("#call-load-more").show();
-// 						} else {
-// 							$("#call-load-more").hide();
-// 						}
-// 					} else {
-// 						if (!append) {
-// 							$("#call-list").html('<p class="text-center text-muted mt-3">No tasks found.</p>');
-// 						}
-// 						$("#call-load-more").hide();
-// 						$("#today-call-count").text(0);
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		// ✅ Initial load
-// 		loadCall(false);
-
-// 		// ✅ Manual "Load More"
-// 		/*$("#call-load-more").off("click").on("click", function () {
-// 			loadCall(true);
-// 		});*/
-
-// 		$(document).on("click", ".call-card-header", function () {
-// 			// window.location.href = `/app/call-list?start_date=%5B%22Timespan%22%2C%22today%22%5D`;
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/call-list?${filters}`;
-// 		});
-
-
-// 		$("#call-load-more").off("click").on("click", function () {
-// 			// window.location.href = `/app/call-list?start_date=%5B%22Timespan%22%2C%22today%22%5D`;
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/call-list?${filters}`;
-// 		});
-// 	}
-
-// 	loadAppointments() {
-// 		const me = this;
-
-// 		// ✅ Initialize pagination values
-// 		me.start = 0;
-// 		me.limit = 5; // set your desired limit (e.g., 10 per load)
-
-// 		// ✅ Ensure container exists
-// 		if (!$("#appointment-list").length) {
-// 			console.warn("#appointment-list container not found in DOM!");
-// 			return;
-// 		}
-
-// 		function buildTaskFilters() {
-// 			let params = [];
-// 			// Timespan Filter (Always)
-// 			params.push(
-// 				`custom_start_date=${encodeURIComponent(JSON.stringify(["Timespan", "today"]))}`
-// 			);
-// 			// Allocated To (Only for non-System Manager)
-// 			if (!frappe.user_roles.includes("System Manager")) {
-// 				params.push(
-// 					`user=${encodeURIComponent(frappe.session.user)}`
-// 				);
-// 			}
-// 			return params.join("&");
-// 		}
-
-// 		// Helper for status badge1 styling
-// 		const getStatusbadge1 = (status) => {
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				case "Closed": return "bg-success-subtle text-success";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-// 		};
-
-// 		// Main loader function
-// 		const loadAppointment = (append = false) => {
-// 			console.log("Fetching appointments:", me.start, me.limit);
-
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.today_appointments",
-// 				args: {
-// 					start: me.start,
-// 					limit: me.limit
-// 				},
-// 				callback: function (r) {
-// 					console.log("appointment data", r.message);
-// 					if (r.message && r.message.data && r.message.data.length) {
-
-// 						const appointments = r.message.data;
-// 						const totalCount = r.message.total_count || 0;
-
-// 						if (!append) $("#appointment-list").empty();
-
-// 						appointments.forEach(a => {
-// 							const row = `
-// 									<div class="new-row">
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 											<a href="/app/appointment/${a.name}" class="text-decoration-none">
-// 												<p class="mb-0 fw-semibold text-primary">${a.name}</p>
-// 											</a>
-// 											<span class="badge1 ${getStatusbadge1(a.status)}">${a.status}</span>
-// 										</div>
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 										${a.appointment_with ? `<p class="mb-0 text-muted ellipsis" title="${a.appointment_with}">${a.appointment_with}</p>` : ''}
-// 										${a.party ? `<p class="text-secondary ellipsis mb-0" title="${a.party}">${a.party}</p>` : ''}
-// 										</div>
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 										${a.customer_name ? `<p class="mb-0 text-muted ellipsis" title="${a.customer_name}">${a.customer_name}</p>` : ''}
-// 										${a.customer_email ? `<p class="text-secondary ellipsis mb-0" title="${a.customer_email}">${a.customer_email}</p>` : ''}
-// 										</div>
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 											${a.custom_start_date ? `<span class="text-info">${a.custom_start_date}<br> ${a.custom_start_time}</span>` : ''}
-// 											${a.custom_end_date ? `<span class="text-info">${a.custom_end_date}<br> ${a.custom_end_time}</span>` : ''}
-// 										</div>
-
-// 										<div style="max-height:150px;overflow:auto;">
-// 											${a.customer_details ? `
-// 												<p class="text-muted small mt-1 mb-0 ellipsis-2">
-// 													${a.customer_details}
-// 												</p>
-// 											` : ''}
-// 										</div>
-// 									</div>
-// 								`;
-// 							$("#appointment-list").append(row);
-// 						});
-
-// 						// ✅ Update pagination state
-// 						me.start += me.limit;
-
-// 						// ✅ Update total count display
-// 						$("#today-appointment-count").text(totalCount);
-
-// 						// ✅ Show/hide "Load More" button correctly
-// 						if (me.start <= totalCount) {
-// 							$("#appointment-load-more").show();
-// 						} else {
-// 							$("#appointment-load-more").hide();
-// 						}
-// 					} else {
-// 						if (!append) {
-// 							$("#appointment-list").html('<p class="text-center text-muted mt-3">No appointments found.</p>');
-// 						}
-// 						$("#appointment-load-more").hide();
-// 						$("#today-appointment-count").text(0);
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		// ✅ Initial load
-// 		loadAppointment(false);
-
-// 		$(document).on("click", ".appointment-card-header", function () {
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/appointment?${filters}`;
-// 		});
-
-
-// 		$("#appointment-load-more").off("click").on("click", function () {
-// 			const filters = buildTaskFilters();
-// 			window.location.href = `/app/appointment?${filters}`;
-// 		});
-// 	}
-
-// 	loadOems() {
-// 		const me = this;
-// 		me.start = 0;
-// 		me.limit = 5;
-
-// 		// ✅ Ensure #oem-list exists
-// 		if (!$("#oem-list").length) {
-// 			console.warn("#oem-list container not found in DOM!");
-// 			return;
-// 		}
-
-// 		// Helper for status badge1 classes
-// 		const getStatusbadge1 = (status) => {
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				case "Closed": return "bg-success-subtle text-success";
-// 				case "Resolved": return "bg-info-subtle text-info";
-// 				case "Cancelled": return "bg-danger-subtle text-danger";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-// 		};
-
-// 		function buildSLAFilters() {
-// 			const today = frappe.datetime.get_today();
-
-// 			let baseFilters = [
-// 				["Issue", "resolution_by", ">=", `${today} 00:00:00`, false],
-// 				["Issue", "resolution_by", "<=", `${today} 23:59:59`, false],
-// 				["Issue", "status", "!=", "Closed", false]
-// 			];
-
-// 			return encodeURIComponent(JSON.stringify(baseFilters));
-// 		}
-
-// 		function buildSLAUrl() {
-// 			const filters = buildSLAFilters();
-// 			let url = `/app/ticket?filters=${filters}`;
-
-// 			// For non-admin users → append working_agent
-// 			if (!frappe.user_roles.includes("System Manager")) {
-// 				const workingAgent = encodeURIComponent(frappe.session.user);
-// 				url = `/app/ticket?working_agent=${workingAgent}&filters=${filters}`;
-// 			}
-
-// 			return url;
-// 		}
-
-// 		// Main function to load issues
-// 		const loadOem = (append = false) => {
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_todays_sla_issues",
-// 				args: {
-// 					start: me.start,
-// 					limit: me.limit
-// 				},
-// 				callback: function (r) {
-// 					if (r.message && r.message.data && r.message.data.length) {
-// 						const issues = r.message.data;
-// 						const totalCount = r.message.total_count || 0;
-
-// 						if (!append) $("#oem-list").empty();
-
-// 						issues.forEach(issue => {
-// 							const row = `
-// 							<div class="new-row">
-// 								<div class="d-flex justify-content-between align-items-center mb-1">
-// 									<a href="/app/ticket/${issue.name}" class="text-decoration-none">
-// 										<p class="mb-0 fw-semibold text-primary">${issue.name}</p>
-// 									</a>
-// 									<span class="badge1 ${getStatusbadge1(issue.status)}">${issue.status}</span>
-// 								</div>
-// 								${issue.subject ? `<p class="mb-0 text-muted ellipsis">${issue.subject}</p>` : ''}
-// 								${issue.customer ? `<p class="text-secondary ellipsis mb-0">${issue.customer || ''}</p>` : ''}
-// 								${issue.working_agent ? `<span class="text-info ellipsis">${issue.working_agent}</span>` : ''}
-// 							</div>
-// 						`;
-// 							$("#oem-list").append(row);
-// 						});
-
-// 						// ✅ Update start pointer
-// 						me.start += me.limit;
-
-// 						// ✅ Show total (not loaded count)
-// 						$("#today-oem-count").text(totalCount);
-
-// 						// ✅ Load More visibility
-// 						if (me.start <= totalCount) {
-// 							$("#oem-load-more").show();
-// 						} else {
-// 							$("#oem-load-more").hide();
-// 						}
-// 					} else {
-// 						if (!append) {
-// 							$("#oem-list").html('<p class="text-center text-muted mt-3">No issues found.</p>');
-// 						}
-// 						$("#oem-load-more").hide();
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		// Initial load
-// 		loadOem(false);
-
-// 		$(document).on("click", ".escalated-card-header", function () {
-// 			window.location.href = buildSLAUrl();
-// 		});
-
-
-// 		$("#oem-load-more").off("click").on("click", function () {
-// 			window.location.href = buildSLAUrl();
-// 		});
-// 	}
-
-// 	loadOverdueTickets() {
-// 		const me = this;
-// 		me.start = 0;
-// 		me.limit = 5;
-
-// 		// Ensure container exists
-// 		if (!$("#overdue-list").length) {
-// 			console.warn("#overdue-list container not found in DOM!");
-// 			return;
-// 		}
-
-// 		// badge1 colors
-// 		const getStatusbadge1 = (status) => {
-// 			switch (status) {
-// 				case "Open": return "bg-warning-subtle text-warning";
-// 				case "Closed": return "bg-success-subtle text-success";
-// 				case "Resolved": return "bg-info-subtle text-info";
-// 				case "Cancelled": return "bg-danger-subtle text-danger";
-// 				default: return "bg-secondary-subtle text-secondary";
-// 			}
-// 		};
-
-// 		// Function to dynamically build Frappe list-view filters
-// 		function buildOverdueFilters() {
-// 			const today = new Date();
-// 			const formatted = today.toISOString().slice(0, 19).replace("T", " ");
-
-// 			let filters = [
-// 				["Issue", "status", "=", "Open", false],
-// 				["Issue", "resolution_by", "<", formatted, false]
-// 			];
-// 			return encodeURIComponent(JSON.stringify(filters));
-// 		}
-
-// 		function buildSLAUrl() {
-// 			const filters = buildOverdueFilters();
-// 			let url = `/app/ticket?filters=${filters}`;
-
-// 			// For non-admin users → append working_agent
-// 			if (!frappe.user_roles.includes("System Manager")) {
-// 				const workingAgent = encodeURIComponent(frappe.session.user);
-// 				url = `/app/ticket?working_agent=${workingAgent}&filters=${filters}`;
-// 			}
-// 			return url;
-// 		}
-
-// 		// Main loader function
-// 		const loadOverdue = (append = false) => {
-// 			frappe.call({
-// 				method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.overdue_tickets",
-// 				args: {
-// 					offset: me.start,
-// 					limit: me.limit
-// 				},
-// 				callback: function (r) {
-// 					console.log("overdue tickets data", r.message);
-
-// 					if (!r.message) return;
-// 					const issues = r.message.data || [];
-// 					const totalCount = r.message.total_count || 0;
-// 					if (issues.length) {
-// 						if (!append) $("#overdue-list").empty();
-// 						issues.forEach(issue => {
-// 							const row = `
-// 									<div class="new-row">
-// 										<div class="d-flex justify-content-between align-items-center mb-1">
-// 											<a href="/app/ticket/${issue.name}" class="text-decoration-none">
-// 												<p class="mb-0 fw-semibold text-primary">${issue.name}</p>
-// 											</a>
-// 											<span class="badge1 ${getStatusbadge1(issue.status)}">${issue.status}</span>
-// 										</div>
-// 										${issue.subject ? `<p class="mb-0 text-muted ellipsis">${issue.subject}</p>` : ''}
-// 										${issue.customer ? `<p class="text-secondary ellipsis mb-0">${issue.customer}</p>` : ''}
-// 										${issue.working_agent ? `<span class="text-info ellipsis">${issue.working_agent}</span>` : ''}
-// 									</div>
-// 								`;
-// 							$("#overdue-list").append(row);
-// 						});
-
-// 						me.start += me.limit;
-
-// 						// Update count
-// 						$("#today-overdue-count").text(totalCount);
-
-// 						// Show/Hide Load More
-// 						if (me.start <= totalCount) {
-// 							$("#overdue-load-more").show();
-// 						} else {
-// 							$("#overdue-load-more").hide();
-// 						}
-// 					} else {
-// 						if (!append) {
-// 							$("#overdue-list").html('<p class="text-center text-muted mt-3">No issues found.</p>');
-// 						}
-// 						$("#overdue-load-more").hide();
-// 					}
-// 				}
-// 			});
-// 		};
-
-// 		// Initial load
-// 		loadOverdue(false);
-
-// 		// Card header click → open full list with filters
-// 		$(document).on("click", ".overload-card-header", function () {
-// 			window.location.href = buildSLAUrl();
-// 		});
-
-// 		// Load More button click → open full list with filters
-// 		$("#overdue-load-more").off("click").on("click", function () {
-// 			window.location.href = buildSLAUrl();
-// 		});
-// 	}
-
-
-// }
-
-
-// frappe.support_dashboard_page = {
-// 	body: `
-// 		<div class="wrapper">
-// 			<div class="content">
-// 				<div class="row">
-// 					<div class="col-12">
-// 						<div class="page-title-head d-flex align-items-center" >
-// 							<div class="flex-grow-1">
-// 								<h4 class="fs-xl fw-bold m-0">Dashboard</h4>
-// 							</div>
-// 							<div class="text-end">
-// 								<ol class="breadcrumb m-0 py-0" style="background-color: transparent;">
-// 									<li class="breadcrumb-item"><a href="javascript: void(0);">Support</a></li>
-// 									<li class="breadcrumb-item active">Support Dashboard</li>
-// 								</ol>
-// 							</div>
-// 						</div>
-// 					</div>
-// 				</div>
-
-				
-// 				<div class="row">
-// 					<div class="col-12">
-// 						<div class="page-header">
-// 							<div class="kpis" id="kpi-container"></div>
-							
-// 						</div>
-// 					</div>
-// 				</div>		
-
-// 				<div class="row row-cols-lg-3 row-cols-md-2 row-cols-1 align-items-stretch">
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<div class="card-header issue-card-header">
-// 								<h3>Today Tickets</h3>
-// 								<div id="today-tickets-count">0</div>
-// 							</div>
-
-// 							<div class="card-body">
-// 								<div id="issue-list"></div>
-// 							</div>
-
-// 							<div class="card-footer">
-// 								<button id="issue-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<!-- Header -->
-// 							<div class="card-header task-card-header">
-// 								<h3>Today Tasks</h3>
-// 								<div id="today-task-count" class="header-actions">0</div>
-// 							</div>
-
-// 							<!-- Body -->
-// 							<div class="card-body">
-// 								<div id="task-list"></div>
-// 							</div>
-
-// 							<!-- Footer -->
-// 							<div class="card-footer">
-// 								<button id="task-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<!-- Header -->
-// 							<div class="card-header call-card-header">
-// 								<h3>Today Calls</h3>
-// 								<div id="today-call-count" class="header-actions">0</div>
-// 							</div>
-
-// 							<!-- Body -->
-// 							<div class="card-body">
-// 								<div id="call-list"></div>
-// 							</div>
-
-// 							<!-- Footer -->
-// 							<div class="card-footer">
-// 								<button id="call-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<!-- Header -->
-// 							<div class="card-header call-card-header">
-// 								<h3>Today Appointments</h3>
-// 								<div id="today-appointment-count" class="header-actions">0</div>
-// 							</div>
-
-// 							<!-- Body -->
-// 							<div class="card-body">
-// 								<div id="appointment-list"></div>
-// 							</div>
-
-// 							<!-- Footer -->
-// 							<div class="card-footer">
-// 								<button id="appointment-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<!-- Header -->
-// 							<div class="card-header call-card-header">
-// 								<h3>Today Escalated Tickets</h3>
-// 								<div id="today-oem-count" class="header-actions">0</div>
-// 							</div>
-
-// 							<!-- Body -->
-// 							<div class="card-body">
-// 								<div id="oem-list"></div>
-// 							</div>
-
-// 							<!-- Footer -->
-// 							<div class="card-footer">
-// 								<button id="oem-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-// 					<div class="col mb-3">
-// 						<div class="card support-card">
-// 							<!-- Header -->
-// 							<div class="card-header overload-card-header">
-// 								<h3>Today Overdue Tickets</h3>
-// 								<div id="today-overdue-count" class="header-actions">0</div>
-// 							</div>
-
-// 							<!-- Body -->
-// 							<div class="card-body">
-// 								<div id="overdue-list"></div>
-// 							</div>
-
-// 							<!-- Footer -->
-// 							<div class="card-footer">
-// 								<button id="overdue-load-more"
-// 									class="btn btn-outline-primary btn-sm load-more-btn ">
-// 									Load More
-// 								</button>
-// 							</div>
-// 						</div>
-// 					</div>
-
-
-// 				</div>	
-
-
- 
- 
-				
-				
-
-// 			</div>	
-// 		</div>
-// 	`
-// }			
+class SupportDashboard {
+    constructor(wrapper) {
+        this.wrapper = wrapper;
+        this.page = frappe.ui.make_app_page({
+            parent: wrapper,
+            title: 'Support Dashboard',
+            single_column: true
+        });
+        const is_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+        this.selected_user = is_manager ? "" : frappe.session.user;
+    }
+    render() {
+        const $content = $("#support-page-content");
+        if (!$content.length) {
+            console.error("❌ support-page-content not found");
+            return;
+        }
+        $content.empty().append(frappe.render_template("support_dashboard", {}));
+        this.setActiveSidebar();
+
+        // Check if user is manager (System Manager or Administrator)
+        const is_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+
+        if (is_manager) {
+            // Render User filter dropdown in custom filter bar
+            this.render_user_filter();
+        } else {
+            // Hide User filter label and container
+            $("#user-filter-container").prev(".fb-label").hide();
+            $("#user-filter-container").hide();
+            this.selected_user = frappe.session.user;
+
+            // Hide "Technician Performance" tab header
+            $('.report-tabs .rtab[data-tab-name="tech"]').hide();
+        }
+
+        // Initialize visual dashboard elements and charts
+        if (window.buildHeatmap) window.buildHeatmap();
+        if (window.buildWeeklyBar) window.buildWeeklyBar();
+        if (window.buildMonthlyStack) window.buildMonthlyStack();
+        if (window.buildSLABreachBar) window.buildSLABreachBar();
+        if (window.buildTechDailyBar) window.buildTechDailyBar();
+
+        // Load the active filter period dynamically from backend
+        const activeFilter = $(".quick-filters .qf.active").attr("data-filter-period") || "month";
+        window.setFilter(activeFilter);
+    }
+
+    render_user_filter() {
+        const container = $("#user-filter-container");
+        if (!container.length) return;
+
+        this.user_field = frappe.ui.form.make_control({
+            parent: container,
+            df: {
+                fieldtype: 'Link',
+                options: 'User',
+                fieldname: 'user_filter',
+                placeholder: __('All Users'),
+                change: () => {
+                    this.selected_user = this.user_field.get_value() || "";
+                    const activeFilter = $(".quick-filters .qf.active").attr("data-filter-period");
+                    if (activeFilter) {
+                        window.setFilter(activeFilter);
+                    } else {
+                        window.applyDateRange();
+                    }
+                }
+            },
+            render_input: true
+        });
+
+        this.user_field.set_value(this.selected_user || "");
+    }
+
+    setActiveSidebar() {
+        const route = frappe.get_route();
+        const baseRoute = route[0]; // "support-dashboard"
+
+        // Reset states - use new class names
+        $(".side-nav-link").removeClass("active-menu");
+        $(".side-nav-item").removeClass("active-menu-item");
+        $(".menu-parent").removeClass("active");
+
+        // Use data-page for reliable matching
+        $(".side-nav-link[data-page]").each((index, element) => {
+            const $link = $(element);
+            const linkPage = $link.data("page");
+            if (!linkPage) return;
+
+            if (linkPage === baseRoute) {
+                // Highlight the current link
+                $link.addClass("active-menu");
+
+                // Mark the item as active
+                const $item = $link.closest(".side-nav-item");
+                $item.addClass("active-menu-item");
+
+                // Open all parent menus
+                const $parent = $link.closest(".menu-parent");
+                if ($parent.length) {
+                    $parent.addClass("active");
+
+                    // Also open any ancestor menus
+                    $parent.closest(".sub-menu").each((idx, el) => {
+                        const $ancestor = $(el).closest(".menu-parent");
+                        if ($ancestor.length) {
+                            $ancestor.addClass("active");
+                        }
+                    });
+                }
+            }
+        });
+        if (window.syncSupportSidebarArrows) {
+            window.syncSupportSidebarArrows();
+        }
+    }
+
+
+
+    fetch_ticket_counts() {
+        frappe.call({
+            method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_ticket_counts",
+            callback: (r) => {
+                if (!r.message) return;
+
+                const data = r.message;
+                console.log("fetch tickets", data);
+
+                this.is_tech_support = data.is_tech_support;
+                this.is_l1 = data.is_l1;
+                this.is_l2 = data.is_l2;
+                this.is_l3 = data.is_l3;
+                this.is_sales_person = data.is_sales_person;
+                this.current_user = data.current_user;
+
+                this.render_kpis(data);
+            }
+        });
+    }
+
+    render_kpis(data) {
+        const kpiContainer = document.getElementById("kpi-container");
+        kpiContainer.innerHTML = "";
+
+        const STATUS_CONFIG = {
+            "Open": { icon: "🎫", label: "My Tickets" },
+            "Created": { icon: "✏️", label: "Created" },
+            "Resolved": { icon: "✅", label: "Resolved" },
+            "Client Input Pending": { icon: "⏳", label: "Client Input Pending" },
+            "OEM Escalated": { icon: "⏸️", label: "OEM Escalated" },
+            "Closed": { icon: "🔒", label: "Closed" },
+            "Overdue": { icon: "⚠️", label: "Overdue" }
+        };
+
+        Object.keys(STATUS_CONFIG).forEach(status => {
+            const count = data[status];
+            if (count === undefined) return; // skip missing statuses
+
+            const { icon, label } = STATUS_CONFIG[status];
+
+            const kpi = document.createElement("div");
+            kpi.className = "kpi ticket-status-card";
+            kpi.setAttribute("data-status", status);
+
+            kpi.innerHTML = `
+            <div class="kpi-icon">${icon}</div>
+            <div>
+                <div class="kpi-num">${count}</div>
+                <div class="kpi-label">${label}</div>
+            </div>
+        `;
+
+            kpiContainer.appendChild(kpi);
+        });
+
+        this.bindCardClickEvents();
+    }
+
+    bindCardClickEvents() {
+        const wrapper = this.page.wrapper[0] || this.page.wrapper;
+        wrapper.querySelectorAll('.ticket-status-card').forEach(card => {
+            card.addEventListener('click', () => {
+                const status = card.getAttribute('data-status');
+                let url = `/app/ticket-list?status=${encodeURIComponent(status)}`;
+
+                if (!frappe.user_roles.includes("System Manager") && frappe.session.user !== "Administrator") {
+                    if (this.is_l2 || this.is_l3) {
+                        const filters = encodeURIComponent(JSON.stringify([
+                            ["Issue", "_assign", "like", `%"${this.current_user}"%`]
+                        ]));
+                        url = `/app/ticket-list?status=${encodeURIComponent(status)}&filters=${filters}`;
+                    } else if (this.is_sales_person) {
+                        const filters = encodeURIComponent(JSON.stringify([
+                            ["Issue", "sales_person", "=", this.current_user]
+                        ]));
+                        url = `/app/ticket-list?status=${encodeURIComponent(status)}&filters=${filters}`;
+                    } else if (this.is_l1) {
+                        if (status === "Created") {
+                            // For L1, Created status will show tickets they created OR are assigned to (no strict working_agent filter needed as permission query handles it)
+                        } else {
+                            url = `/app/ticket-list?status=${encodeURIComponent(status)}&working_agent=${encodeURIComponent(this.current_user)}`;
+                        }
+                    }
+                }
+
+                window.location.href = url;
+            });
+        });
+    }
+
+}
+
+
+/* ══ TAB SWITCHING ══ */
+window.switchTab = function (name, el) {
+    if (name && typeof name !== 'string') {
+        const targetEl = name;
+        name = targetEl.getAttribute('data-tab-name');
+        const targetSelector = targetEl.getAttribute('data-tab-target');
+        el = targetSelector ? document.querySelector(targetSelector) : targetEl;
+    }
+    const is_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+    if (name === 'tech' && !is_manager) {
+        return;
+    }
+    ['overview', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
+        const el2 = document.getElementById('tab-' + t);
+        if (el2) el2.style.display = t === name ? '' : 'none';
+    });
+    document.querySelectorAll('.rtab').forEach(t => t.classList.remove('active'));
+    if (el) el.classList.add('active');
+
+    // Re-build/re-draw SVGs upon tab switches to ensure proper layout with latest data
+    const d = window.lastDashboardData;
+    if (name === 'volume') {
+        if (window.buildWeeklyBar) window.buildWeeklyBar(d?.volume?.weekly_bar);
+        if (window.updatePriorityDonut) window.updatePriorityDonut(d?.volume?.priority_donut);
+        if (window.buildMonthlyStack) window.buildMonthlyStack(d?.volume?.monthly_stack);
+    } else if (name === 'sla') {
+        if (window.buildSLABreachBar) window.buildSLABreachBar(d?.sla?.weekly_breach);
+        if (window.updateRecentSLABreaches) window.updateRecentSLABreaches(d?.sla?.breached_tickets);
+    } else if (name === 'tech') {
+        if (window.buildTechDailyBar) window.buildTechDailyBar(d?.tech);
+        if (window.updateTechScorecard) window.updateTechScorecard(d?.tech?.table);
+        if (window.updateTechAvgTimeList) window.updateTechAvgTimeList(d?.tech?.table);
+    } else if (name === 'resolution') {
+        if (window.updateResolutionCategoryList) window.updateResolutionCategoryList(d?.resolution?.category_time);
+        if (window.updateResolutionDistributionDonut) window.updateResolutionDistributionDonut(d?.resolution?.time_dist, d?.resolution?.kpis?.avg + 'h');
+        if (window.updateChannelResolutionTime) window.updateChannelResolutionTime(d?.resolution?.channel_time);
+    }
+};
+
+/* ══ FILTER ══ */
+window.setFilter = function (period, el) {
+    if (period && typeof period !== 'string') {
+        const targetEl = period;
+        period = targetEl.getAttribute('data-filter-period');
+        el = targetEl;
+    }
+    document.querySelectorAll('.qf').forEach(q => q.classList.remove('active'));
+    if (el) {
+        el.classList.add('active');
+    } else {
+        const targetEl = document.querySelector(`.quick-filters .qf[data-filter-period="${period}"]`);
+        if (targetEl) targetEl.classList.add('active');
+    }
+
+    const user_filter = frappe.support_dashboard_page ? frappe.support_dashboard_page.selected_user : null;
+
+    frappe.call({
+        method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_overview_data",
+        args: { 
+            period: period,
+            user_filter: user_filter
+        },
+        callback: function (r) {
+            if (r.message) {
+                window.updateOverviewDashboard(r.message);
+            }
+        }
+    });
+};
+
+window.applyDateRange = function () {
+    const f = document.getElementById('date-from').value;
+    const t = document.getElementById('date-to').value;
+    document.querySelectorAll('.qf').forEach(q => q.classList.remove('active'));
+
+    const user_filter = frappe.support_dashboard_page ? frappe.support_dashboard_page.selected_user : null;
+
+    frappe.call({
+        method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_overview_data",
+        args: {
+            from_date: f,
+            to_date: t,
+            user_filter: user_filter
+        },
+        callback: function (r) {
+            if (r.message) {
+                window.updateOverviewDashboard(r.message);
+                if (window.showToast) window.showToast('Filtered: ' + f + ' → ' + t);
+            }
+        }
+    });
+};
+
+window.animateCount = function (id, target, suffix) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let start = 0;
+    const dur = 600;
+    const step = target / dur * 16;
+    const t = setInterval(() => {
+        start = Math.min(start + step, target);
+        el.innerHTML = Math.round(start) + (suffix === '%' ? '<span style="font-size:16px;">%</span>' : suffix);
+        if (start >= target) clearInterval(t);
+    }, 16);
+};
+
+/* ══ HEATMAP ══ */
+const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const hours = ['9', '10', '11', '12', '13', '14', '15', '16', '17', '18'];
+const hmData = [
+    [2, 3, 4, 5, 4, 3, 2, 1, 1, 0],
+    [3, 5, 7, 8, 7, 5, 3, 2, 1, 0],
+    [4, 6, 9, 10, 9, 7, 5, 3, 2, 1],
+    [3, 5, 8, 9, 8, 6, 4, 3, 1, 0],
+    [5, 7, 8, 7, 6, 5, 4, 3, 2, 1],
+    [1, 2, 3, 2, 1, 1, 0, 0, 0, 0],
+    [0, 1, 1, 1, 0, 0, 0, 0, 0, 0]
+];
+
+window.buildHeatmap = function (data) {
+    const hm = document.getElementById('heatmap');
+    const cl = document.getElementById('hm-col-labels');
+    if (!hm || !cl) return;
+    const activeData = data || hmData;
+    cl.innerHTML = hours.map(h => `<div class="hm-col-lbl">${h}</div>`).join('');
+    hm.innerHTML = days.map((d, di) => `
+    <div class="hm-row">
+      <div class="hm-label">${d}</div>
+      <div class="hm-cells">${activeData[di].map((v, hi) => {
+        const cls = v === 0 ? 'h0' : v <= 2 ? 'h1' : v <= 4 ? 'h2' : v <= 6 ? 'h3' : v <= 8 ? 'h4' : 'h5';
+        return `<div class="hm-cell ${cls}" title="${d} ${hours[hi]}:00 — ${v} tickets"></div>`;
+    }).join('')}</div>
+    </div>`).join('');
+};
+
+/* ══ BAR CHARTS ══ */
+window.buildWeeklyBar = function (data) {
+    const el = document.getElementById('weekly-bar');
+    if (!el) return;
+    const default_data = [
+        { lbl: 'W1', new: 62, res: 48 },
+        { lbl: 'W2', new: 58, res: 51 },
+        { lbl: 'W3', new: 71, res: 60 },
+        { lbl: 'W4', new: 56, res: 30 }
+    ];
+    const activeData = data || window.lastDashboardData?.volume?.weekly_bar || default_data;
+    const max = Math.max(...activeData.map(d => d.new), 1);
+    el.innerHTML = activeData.map(d => `
+    <div class="bar-group">
+      <div class="bar-val">${d.new}</div>
+      <div class="bar-stack" style="position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;width:100%;height:120px;">
+        <div style="width:100%;height:${Math.round(d.res / max * 100)}%;background:var(--ok);border-radius:4px 4px 0 0;min-height:3px;"></div>
+        <div style="width:100%;height:${Math.round((d.new - d.res) / max * 100)}%;background:var(--ac);opacity:.5;min-height:2px;"></div>
+      </div>
+      <div class="bar-lbl">${d.lbl}</div>
+    </div>`).join('');
+};
+
+window.buildMonthlyStack = function (data) {
+    const el = document.getElementById('monthly-stack');
+    if (!el) return;
+    const default_data = [
+        {"lbl": "Jan", "vals": [22, 18, 14, 12, 89]},
+        {"lbl": "Feb", "vals": [30, 24, 16, 8, 54]},
+        {"lbl": "Mar", "vals": [18, 12, 10, 8, 42]},
+        {"lbl": "Apr", "vals": [10, 8, 6, 4, 31]},
+        {"lbl": "May", "vals": [8, 6, 4, 4, 20]}
+    ];
+    const activeData = data || window.lastDashboardData?.volume?.monthly_stack || default_data;
+    
+    let maxTotal = 0;
+    activeData.forEach(d => {
+        const t = d.vals.reduce((a, b) => a + b, 0);
+        if (t > maxTotal) maxTotal = t;
+    });
+    if (maxTotal === 0) maxTotal = 10;
+    
+    const colors = ['var(--ac)', 'var(--pu)', 'var(--tl)', 'var(--ok)', 'var(--mu)'];
+    el.innerHTML = activeData.map((d, i) => {
+        const segs = d.vals;
+        const total = segs.reduce((a, b) => a + b, 0);
+        return `<div class="bar-group">
+      <div class="bar-val">${total}</div>
+      <div class="bar-stack" style="justify-content:flex-end;height:120px;width:100%;gap:1px;">
+        ${segs.map((v, ci) => `<div style="width:100%;height:${Math.round(v / maxTotal * 100)}%;background:${colors[ci % colors.length]};border-radius:${ci === 0 ? '4px 4px 0 0' : '0'};min-height:2px;" title="${v} tickets"></div>`).join('')}
+      </div>
+      <div class="bar-lbl">${d.lbl}</div>
+    </div>`;
+    }).join('');
+};
+
+window.buildSLABreachBar = function (data) {
+    const el = document.getElementById('sla-breach-bar');
+    if (!el) return;
+    const default_data = [{ lbl: 'W1', v: 6 }, { lbl: 'W2', v: 9 }, { lbl: 'W3', v: 14 }, { lbl: 'W4', v: 13 }];
+    const activeData = data || window.lastDashboardData?.sla?.weekly_breach || default_data;
+    const max = Math.max(...activeData.map(d => d.v), 1);
+    el.innerHTML = activeData.map(d => `
+    <div class="bar-group">
+      <div class="bar-val" style="color:var(--dg);">${d.v}</div>
+      <div class="bar-stack" style="height:120px;width:100%;justify-content:flex-end;">
+        <div style="width:100%;height:${Math.round(d.v / max * 100)}%;background:var(--dg);border-radius:4px 4px 0 0;opacity:.8;min-height:3px;"></div>
+      </div>
+      <div class="bar-lbl">${d.lbl}</div>
+    </div>`).join('');
+};
+
+window.buildTechDailyBar = function (data) {
+    const el = document.getElementById('tech-daily-bar');
+    if (!el) return;
+    const default_agents = [
+        { nm: 'SB', col: '#2f4de0', vals: [3, 4, 2, 5, 3, 4, 2] },
+        { nm: 'AS', col: '#7c3aed', vals: [2, 3, 1, 4, 2, 3, 2] },
+        { nm: 'RM', col: '#0b8c78', vals: [2, 2, 2, 3, 2, 2, 2] },
+        { nm: 'DN', col: '#b87800', vals: [1, 2, 1, 2, 1, 2, 1] },
+    ];
+    let agents = default_agents;
+    if (data && data.daily_bar && data.tech_workload) {
+        const colors = ['#2f4de0', '#7c3aed', '#0b8c78', '#b87800'];
+        agents = data.tech_workload.slice(0, 4).map((tech, idx) => {
+            const vals = [];
+            for (let d = 0; d < 7; d++) {
+                const dayVals = data.daily_bar[d] || [];
+                vals.push(dayVals[idx] || 0);
+            }
+            return {
+                nm: tech.initials,
+                col: colors[idx % colors.length],
+                vals: vals
+            };
+        });
+    }
+    const days2 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    let max = 0;
+    for (let d = 0; d < 7; d++) {
+        const total = agents.reduce((s, a) => s + (a.vals[d] || 0), 0);
+        if (total > max) max = total;
+    }
+    if (max === 0) max = 10;
+    el.innerHTML = days2.map((d, di) => {
+        const total = agents.reduce((s, a) => s + (a.vals[di] || 0), 0);
+        return `<div class="bar-group">
+      <div class="bar-val">${total}</div>
+      <div class="bar-stack" style="height:120px;width:100%;justify-content:flex-end;gap:1px;">
+        ${agents.map(a => `<div style="width:100%;height:${Math.round((a.vals[di] || 0) / max * 100)}%;background:${a.col};min-height:2px;border-radius:${a === agents[0] ? '4px 4px 0 0' : '0'};" title="${a.nm}: ${a.vals[di]} tickets"></div>`).join('')}
+      </div>
+      <div class="bar-lbl">${d}</div>
+    </div>`;
+    }).join('');
+};
+
+/* ══ TOAST ══ */
+window.showToast = function (msg) {
+    let t = document.getElementById('_toast');
+    if (!t) {
+        t = document.createElement('div');
+        t.id = '_toast';
+        t.style.cssText = 'position:fixed;bottom:22px;right:22px;background:#141928;color:#fff;padding:11px 16px;border-radius:10px;font-size:13.5px;font-weight:500;box-shadow:0 4px 24px rgba(20,25,46,.15);z-index:999;display:flex;align-items:center;gap:8px;animation:fadeUp .25s ease both;';
+        document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.display = 'flex';
+    clearTimeout(t._t);
+    t._t = setTimeout(() => t.style.display = 'none', 2800);
+};
+
+/* ══ DYNAMIC CHART & LIST HELPERS ══ */
+window.updateTrendChart = function (trendData) {
+    const svg = document.getElementById('trend-svg');
+    if (!svg) return;
+    
+    if (trendData && trendData.length > 0) {
+        const startD = new Date(trendData[0].date);
+        const endD = new Date(trendData[trendData.length - 1].date);
+        const options = { month: 'short', day: 'numeric', year: 'numeric' };
+        const labelEl = document.getElementById('trend-sub-label');
+        if (labelEl) {
+            labelEl.textContent = `Daily tickets — ${startD.toLocaleDateString('en-US', options)} to ${endD.toLocaleDateString('en-US', options)}`;
+        }
+    }
+    
+    const width = 560;
+    const height = 160;
+    const paddingLeft = 20;
+    const paddingRight = 20;
+    const paddingTop = 32;
+    const paddingBottom = 32;
+    
+    const count = trendData.length;
+    if (count === 0) return;
+    
+    let maxVal = Math.max(...trendData.map(d => d.total), ...trendData.map(d => d.resolved), 10);
+    maxVal = Math.ceil(maxVal / 5) * 5;
+    
+    const textLabels = svg.querySelectorAll('text[x="0"]');
+    if (textLabels.length === 4) {
+        textLabels[0].textContent = maxVal;
+        textLabels[1].textContent = Math.round(maxVal * 0.75);
+        textLabels[2].textContent = Math.round(maxVal * 0.5);
+        textLabels[3].textContent = Math.round(maxVal * 0.25);
+    }
+    
+    const pointsTotal = [];
+    const pointsResolved = [];
+    const chartWidth = width - paddingLeft - paddingRight;
+    const chartHeight = height - paddingTop - paddingBottom;
+    
+    trendData.forEach((d, idx) => {
+        const x = paddingLeft + (idx / (count - 1)) * chartWidth;
+        const yTotal = height - paddingBottom - (d.total / maxVal) * chartHeight;
+        const yResolved = height - paddingBottom - (d.resolved / maxVal) * chartHeight;
+        
+        pointsTotal.push({x, y: yTotal});
+        pointsResolved.push({x, y: yResolved});
+    });
+    
+    const polylineTotalStr = pointsTotal.map(p => `${p.x},${p.y}`).join(' ');
+    const polylineResolvedStr = pointsResolved.map(p => `${p.x},${p.y}`).join(' ');
+    
+    const areaTotalStr = `M${paddingLeft},${height - paddingBottom} ` + 
+        pointsTotal.map(p => `L${p.x},${p.y}`).join(' ') + 
+        ` L${pointsTotal[pointsTotal.length - 1].x},${height - paddingBottom} Z`;
+        
+    const areaResolvedStr = `M${paddingLeft},${height - paddingBottom} ` + 
+        pointsResolved.map(p => `L${p.x},${p.y}`).join(' ') + 
+        ` L${pointsResolved[pointsResolved.length - 1].x},${height - paddingBottom} Z`;
+        
+    const polylines = svg.querySelectorAll('polyline');
+    if (polylines.length >= 2) {
+        polylines[0].setAttribute('points', polylineTotalStr);
+        polylines[1].setAttribute('points', polylineResolvedStr);
+    }
+    
+    const paths = svg.querySelectorAll('path');
+    if (paths.length >= 2) {
+        paths[0].setAttribute('d', areaTotalStr);
+        paths[1].setAttribute('d', areaResolvedStr);
+    }
+    
+    const xLabelsGroup = svg.querySelectorAll('text[y="155"]');
+    xLabelsGroup.forEach(el => el.remove());
+    
+    const labelStep = Math.max(1, Math.ceil(count / 6));
+    trendData.forEach((d, idx) => {
+        if (idx % labelStep === 0 || idx === count - 1) {
+            const x = paddingLeft + (idx / (count - 1)) * chartWidth;
+            const textEl = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            textEl.setAttribute('x', x);
+            textEl.setAttribute('y', '155');
+            textEl.setAttribute('font-size', '9');
+            textEl.setAttribute('fill', '#97a2bf');
+            textEl.setAttribute('font-family', 'DM Sans');
+            textEl.setAttribute('text-anchor', 'middle');
+            textEl.textContent = d.day;
+            svg.appendChild(textEl);
+        }
+    });
+};
+
+window.updateStatusDonut = function (statusData) {
+    const resolved = statusData.resolved || 0;
+    const open = statusData.open || 0;
+    const progress = statusData.progress || 0;
+    const total = resolved + open + progress;
+    
+    const svg = document.querySelector('.donut-svg');
+    if (!svg) return;
+    
+    const totalText = svg.querySelector('text[font-size="14"]');
+    if (totalText) totalText.textContent = total;
+    
+    const circles = svg.querySelectorAll('circle');
+    if (circles.length >= 4) {
+        const circum = 251.32;
+        
+        const pctResolved = total > 0 ? (resolved / total) : 0;
+        const pctOpen = total > 0 ? (open / total) : 0;
+        const pctProgress = total > 0 ? (progress / total) : 0;
+        
+        const dashResolved = (pctResolved * circum).toFixed(1);
+        const dashOpen = (pctOpen * circum).toFixed(1);
+        const dashProgress = (pctProgress * circum).toFixed(1);
+        
+        circles[1].setAttribute('stroke-dasharray', `${dashResolved} 251.3`);
+        circles[2].setAttribute('stroke-dasharray', `${dashOpen} 251.3`);
+        circles[3].setAttribute('stroke-dasharray', `${dashProgress} 251.3`);
+        
+        const rotResolved = -90;
+        const rotOpen = -90 + (pctResolved * 360);
+        const rotProgress = -90 + (pctResolved * 360) + (pctOpen * 360);
+        
+        circles[1].setAttribute('transform', `rotate(${rotResolved} 55 55)`);
+        circles[1].setAttribute('stroke-dashoffset', '0');
+        
+        circles[2].setAttribute('transform', `rotate(${rotOpen} 55 55)`);
+        circles[2].setAttribute('stroke-dashoffset', '0');
+        
+        circles[3].setAttribute('transform', `rotate(${rotProgress} 55 55)`);
+        circles[3].setAttribute('stroke-dashoffset', '0');
+    }
+    
+    const legendItems = document.querySelectorAll('.donut-legend .dl-item');
+    if (legendItems.length >= 3) {
+        const pctRes = total > 0 ? Math.round((resolved / total) * 100) : 0;
+        legendItems[0].querySelector('.dl-val').textContent = resolved;
+        legendItems[0].querySelector('.dl-pct').textContent = `${pctRes}%`;
+        
+        const pctOp = total > 0 ? Math.round((open / total) * 100) : 0;
+        legendItems[1].querySelector('.dl-val').textContent = open;
+        legendItems[1].querySelector('.dl-pct').textContent = `${pctOp}%`;
+        
+        const pctProg = total > 0 ? Math.round((progress / total) * 100) : 0;
+        legendItems[2].querySelector('.dl-val').textContent = progress;
+        legendItems[2].querySelector('.dl-pct').textContent = `${pctProg}%`;
+    }
+};
+
+window.updateCategoryList = function (categories) {
+    const cardTitle = Array.from(document.querySelectorAll('.cc-title')).find(el => el.textContent.trim() === 'Tickets by Category');
+    if (!cardTitle) return;
+    const barList = cardTitle.closest('.chart-card').querySelector('.h-bar-list');
+    if (!barList) return;
+    
+    barList.innerHTML = '';
+    const colors = ['var(--ac)', 'var(--pu)', 'var(--tl)', 'var(--ok)', 'var(--mu)'];
+    
+    const maxVal = Math.max(...categories.map(c => c.count), 1);
+    
+    categories.forEach((c, idx) => {
+        const color = colors[idx % colors.length];
+        const pct = Math.round((c.count / maxVal) * 100);
+        const itemHtml = `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm">${c.category}</span>
+                    <span class="h-bar-val" style="color:${color};">${c.count}</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+        $(barList).append(itemHtml);
+    });
+};
+
+window.updateSLAPriorityList = function (slaByPriority) {
+    const cardTitle = Array.from(document.querySelectorAll('.cc-title')).find(el => el.textContent.trim() === 'SLA by Priority');
+    if (!cardTitle) return;
+    const barList = cardTitle.closest('.chart-card').querySelector('.h-bar-list');
+    if (!barList) return;
+    
+    barList.innerHTML = '';
+    const priorityColors = {
+        'Critical': 'var(--dg)',
+        'High': 'var(--wn)',
+        'Medium': 'var(--ok)',
+        'Low': 'var(--ok)'
+    };
+    const priorityEmojis = {
+        'Critical': '🚨',
+        'High': '🔴',
+        'Medium': '🟡',
+        'Low': '🟢'
+    };
+    
+    slaByPriority.forEach(item => {
+        const prio = item.priority;
+        const color = priorityColors[prio] || 'var(--ok)';
+        const emoji = priorityEmojis[prio] || '🟢';
+        const rate = item.rate;
+        
+        const itemHtml = `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm">${emoji} ${prio} Priority</span>
+                    <span class="h-bar-val" style="color:${color};">${rate}%</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${rate}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+        $(barList).append(itemHtml);
+    });
+};
+
+window.updateTechWorkloadList = function (techWorkload) {
+    const cardTitle = Array.from(document.querySelectorAll('.cc-title')).find(el => el.textContent.trim() === 'Technician Workload');
+    if (!cardTitle) return;
+    const barList = cardTitle.closest('.chart-card').querySelector('.h-bar-list');
+    if (!barList) return;
+    
+    barList.innerHTML = '';
+    const colors = ['var(--ac)', 'var(--pu)', 'var(--tl)', 'var(--wn)'];
+    const avatarGradients = [
+        'linear-gradient(135deg,#2f4de0,#6d88f8)',
+        'linear-gradient(135deg,#7c3aed,#a78bfa)',
+        'linear-gradient(135deg,#0b8c78,#2ecc95)',
+        'linear-gradient(135deg,#b87800,#f5a623)'
+    ];
+    
+    const maxVal = Math.max(...techWorkload.map(t => t.count), 1);
+    
+    techWorkload.forEach((t, idx) => {
+        const color = colors[idx % colors.length];
+        const gradient = avatarGradients[idx % avatarGradients.length];
+        const pct = Math.round((t.count / maxVal) * 100);
+        
+        const itemHtml = `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm" style="display:flex;align-items:center;gap:7px;">
+                        <div style="width:20px;height:20px;border-radius:50%;background:${gradient};display:grid;place-items:center;font-size:9px;font-weight:700;color:#fff;">
+                            ${t.initials}
+                        </div>
+                        ${t.name}
+                    </span>
+                    <span class="h-bar-val" style="color:${color};">${t.count}</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+        $(barList).append(itemHtml);
+    });
+};
+
+window.updatePriorityDonut = function(priorityData) {
+    if (!priorityData) return;
+    const low = priorityData.low || 0;
+    const medium = priorityData.medium || 0;
+    const high = priorityData.high || 0;
+    const critical = priorityData.critical || 0;
+    const total = low + medium + high + critical;
+
+    const parent = document.querySelector('#tab-volume .donut-wrap');
+    if (!parent) return;
+
+    const svg = parent.querySelector('svg');
+    if (svg) {
+        const totalText = svg.querySelector('text[font-size="14"]');
+        if (totalText) totalText.textContent = total;
+
+        const circles = svg.querySelectorAll('circle');
+        if (circles.length >= 5) {
+            const circum = 251.32;
+            const pctLow = total > 0 ? (low / total) : 0;
+            const pctMedium = total > 0 ? (medium / total) : 0;
+            const pctHigh = total > 0 ? (high / total) : 0;
+            const pctCritical = total > 0 ? (critical / total) : 0;
+
+            const dashLow = (pctLow * circum).toFixed(1);
+            const dashMedium = (pctMedium * circum).toFixed(1);
+            const dashHigh = (pctHigh * circum).toFixed(1);
+            const dashCritical = (pctCritical * circum).toFixed(1);
+
+            circles[1].setAttribute('stroke-dasharray', `${dashLow} 251.3`);
+            circles[2].setAttribute('stroke-dasharray', `${dashMedium} 251.3`);
+            circles[3].setAttribute('stroke-dasharray', `${dashHigh} 251.3`);
+            circles[4].setAttribute('stroke-dasharray', `${dashCritical} 251.3`);
+
+            const rotLow = -90;
+            const rotMedium = -90 + (pctLow * 360);
+            const rotHigh = -90 + (pctLow * 360) + (pctMedium * 360);
+            const rotCritical = -90 + (pctLow * 360) + (pctMedium * 360) + (pctHigh * 360);
+
+            circles[1].setAttribute('transform', `rotate(${rotLow} 55 55)`);
+            circles[1].setAttribute('stroke-dashoffset', '0');
+            circles[2].setAttribute('transform', `rotate(${rotMedium} 55 55)`);
+            circles[2].setAttribute('stroke-dashoffset', '0');
+            circles[3].setAttribute('transform', `rotate(${rotHigh} 55 55)`);
+            circles[3].setAttribute('stroke-dashoffset', '0');
+            circles[4].setAttribute('transform', `rotate(${rotCritical} 55 55)`);
+            circles[4].setAttribute('stroke-dashoffset', '0');
+        }
+    }
+
+    const legendItems = parent.querySelectorAll('.donut-legend .dl-item');
+    if (legendItems.length >= 4) {
+        const pctL = total > 0 ? Math.round((low / total) * 100) : 0;
+        legendItems[0].querySelector('.dl-val').textContent = low;
+        legendItems[0].querySelector('.dl-pct').textContent = `${pctL}%`;
+
+        const pctM = total > 0 ? Math.round((medium / total) * 100) : 0;
+        legendItems[1].querySelector('.dl-val').textContent = medium;
+        legendItems[1].querySelector('.dl-pct').textContent = `${pctM}%`;
+
+        const pctH = total > 0 ? Math.round((high / total) * 100) : 0;
+        legendItems[2].querySelector('.dl-val').textContent = high;
+        legendItems[2].querySelector('.dl-pct').textContent = `${pctH}%`;
+
+        const pctC = total > 0 ? Math.round((critical / total) * 100) : 0;
+        legendItems[3].querySelector('.dl-val').textContent = critical;
+        legendItems[3].querySelector('.dl-pct').textContent = `${pctC}%`;
+    }
+};
+
+window.updateSLACategoryList = function(categorySla) {
+    const list = document.querySelector('#tab-sla .h-bar-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!categorySla) return;
+    categorySla.forEach((item, idx) => {
+        const rate = item.rate;
+        const color = rate >= 90 ? 'var(--ok)' : rate >= 75 ? 'var(--ac)' : rate >= 60 ? 'var(--wn)' : 'var(--dg)';
+        list.innerHTML += `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm">${item.category}</span>
+                    <span class="h-bar-val" style="color:${color};">${rate}%</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${rate}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+    });
+};
+
+window.updateRecentSLABreaches = function(breachedTickets) {
+    const tbody = document.getElementById('recent-sla-breaches-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    if (!breachedTickets || breachedTickets.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No SLA breaches in this period</td></tr>';
+        return;
+    }
+    
+    breachedTickets.forEach(issue => {
+        let pColorClass = 'b-ok';
+        if (issue.priority === 'Critical') pColorClass = 'b-dg';
+        else if (issue.priority === 'High') pColorClass = 'b-dg';
+        else if (issue.priority === 'Medium') pColorClass = 'b-wn';
+        
+        let sColorClass = 'b-wn';
+        if (issue.status === 'Closed') sColorClass = 'b-ok';
+        else if (issue.status === 'Resolved') sColorClass = 'b-ok';
+        
+        tbody.innerHTML += `
+            <tr>
+                <td><span style="color:var(--ac);font-weight:700;">${issue.name}</span></td>
+                <td>${issue.customer || ''}</td>
+                <td>${issue.category}</td>
+                <td><span class="bdg ${pColorClass}">${issue.priority}</span></td>
+                <td style="color:var(--dg);">${issue.deadline}</td>
+                <td style="color:var(--dg);font-weight:600;">${issue.breach_by}</td>
+                <td>${issue.assigned_to}</td>
+                <td><span class="bdg ${sColorClass}">${issue.status}</span></td>
+            </tr>
+        `;
+    });
+};
+
+window.updateTechScorecard = function(tableData) {
+    const tbody = document.getElementById('tech-scorecard-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    if (!tableData || tableData.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No technician data for this period</td></tr>';
+        return;
+    }
+    
+    const avatarGradients = [
+        'linear-gradient(135deg,#0b8c78,#2ecc95)',
+        'linear-gradient(135deg,#2f4de0,#6d88f8)',
+        'linear-gradient(135deg,#7c3aed,#a78bfa)',
+        'linear-gradient(135deg,#b87800,#f5a623)',
+        'linear-gradient(135deg,#c42b2b,#e87070)'
+    ];
+    
+    tableData.forEach((row, idx) => {
+        const gradient = avatarGradients[idx % avatarGradients.length];
+        const slaRateNum = parseInt(row.sla_rate) || 0;
+        const slaColor = slaRateNum >= 90 ? 'var(--ok)' : slaRateNum >= 75 ? 'var(--ac)' : 'var(--wn)';
+        const resRateNum = parseFloat(row.rate) || 0;
+        const resColorClass = resRateNum >= 90 ? 'b-ok' : resRateNum >= 75 ? 'b-ac' : 'b-wn';
+        const csatNum = parseFloat(row.csat) || 0;
+        const stars = (csatNum / 20).toFixed(1);
+        
+        tbody.innerHTML += `
+            <tr>
+                <td>
+                    <div class="tech-cell">
+                        <div class="t-av" style="background:${gradient};">${row.initials}</div>
+                        <div>
+                            <div class="t-nm">${row.name}</div>
+                            <div class="t-role">Technician</div>
+                        </div>
+                    </div>
+                </td>
+                <td style="font-weight:700;">${row.assigned}</td>
+                <td style="font-weight:700;color:var(--ok);">${row.resolved}</td>
+                <td><span class="bdg ${resColorClass}">${row.rate}</span></td>
+                <td style="color:var(--ok);font-weight:600;">${row.avg_time}</td>
+                <td>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <div class="score-bar">
+                            <div class="score-fill" style="width:${slaRateNum}%;background:${slaColor};"></div>
+                        </div><span style="font-size:12px;font-weight:700;color:${slaColor};">${row.sla_rate}</span>
+                    </div>
+                </td>
+                <td><span style="color:var(--ok);font-weight:700;">${stars}★</span></td>
+                <td style="color:var(--ok);font-weight:600;">${row.breaches}</td>
+                <td><span class="bdg b-ok">${row.score} / 100</span></td>
+            </tr>
+        `;
+    });
+};
+
+window.updateTechAvgTimeList = function(tableData) {
+    const list = document.querySelector('#tab-tech .h-bar-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!tableData || tableData.length === 0) return;
+    
+    const avatarGradients = [
+        'linear-gradient(135deg,#0b8c78,#2ecc95)',
+        'linear-gradient(135deg,#2f4de0,#6d88f8)',
+        'linear-gradient(135deg,#7c3aed,#a78bfa)',
+        'linear-gradient(135deg,#b87800,#f5a623)',
+        'linear-gradient(135deg,#c42b2b,#e87070)'
+    ];
+    
+    const sorted = [...tableData].sort((a, b) => {
+        const tA = parseFloat(a.avg_time) || 0;
+        const tB = parseFloat(b.avg_time) || 0;
+        return tB - tA;
+    });
+    
+    const maxVal = Math.max(...sorted.map(t => parseFloat(t.avg_time) || 0), 1);
+    
+    sorted.forEach((row, idx) => {
+        const gradient = avatarGradients[idx % avatarGradients.length];
+        const avgHours = parseFloat(row.avg_time) || 0;
+        const pct = Math.round((avgHours / maxVal) * 100);
+        const color = avgHours >= 8 ? 'var(--dg)' : avgHours >= 5 ? 'var(--ac)' : 'var(--ok)';
+        
+        list.innerHTML += `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm" style="display:flex;align-items:center;gap:6px;">
+                        <div style="width:18px;height:18px;border-radius:50%;background:${gradient};display:grid;place-items:center;font-size:8px;font-weight:700;color:#fff;">
+                            ${row.initials}
+                        </div>
+                        ${row.name}
+                    </span>
+                    <span class="h-bar-val" style="color:${color};">${row.avg_time}</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+    });
+};
+
+window.updateResolutionCategoryList = function(categoryTime) {
+    const list = document.querySelector('#tab-resolution .h-bar-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!categoryTime || categoryTime.length === 0) return;
+    
+    const maxVal = Math.max(...categoryTime.map(c => c.avg_hours), 1);
+    categoryTime.forEach((c) => {
+        const pct = Math.round((c.avg_hours / maxVal) * 100);
+        const color = c.avg_hours >= 10 ? 'var(--dg)' : c.avg_hours >= 6 ? 'var(--wn)' : c.avg_hours >= 3 ? 'var(--ac)' : 'var(--ok)';
+        list.innerHTML += `
+            <div class="h-bar-item">
+                <div class="h-bar-meta">
+                    <span class="h-bar-nm">${c.category}</span>
+                    <span class="h-bar-val" style="color:${color};">${c.avg_hours}h</span>
+                </div>
+                <div class="h-bar-track">
+                    <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
+                </div>
+            </div>
+        `;
+    });
+};
+
+window.updateResolutionDistributionDonut = function(timeDist, avgResTime) {
+    if (!timeDist) return;
+    const less2 = timeDist.less_2h || 0;
+    const bet2_8 = timeDist.between_2_8h || 0;
+    const bet8_24 = timeDist.between_8_24h || 0;
+    const more24 = timeDist.more_24h || 0;
+    const total = less2 + bet2_8 + bet8_24 + more24;
+
+    const parent = document.querySelector('#tab-resolution .donut-wrap');
+    if (!parent) return;
+
+    const svg = parent.querySelector('svg');
+    if (svg) {
+        const centerText = svg.querySelector('text[font-size="13"]');
+        if (centerText) centerText.textContent = avgResTime || "0h";
+
+        const circles = svg.querySelectorAll('circle');
+        if (circles.length >= 5) {
+            const circum = 251.32;
+            const pctLess2 = total > 0 ? (less2 / total) : 0;
+            const pctBet2_8 = total > 0 ? (bet2_8 / total) : 0;
+            const pctBet8_24 = total > 0 ? (bet8_24 / total) : 0;
+            const pctMore24 = total > 0 ? (more24 / total) : 0;
+
+            const dashLess2 = (pctLess2 * circum).toFixed(1);
+            const dashBet2_8 = (pctBet2_8 * circum).toFixed(1);
+            const dashBet8_24 = (pctBet8_24 * circum).toFixed(1);
+            const dashMore24 = (pctMore24 * circum).toFixed(1);
+
+            circles[1].setAttribute('stroke-dasharray', `${dashLess2} 251.3`);
+            circles[2].setAttribute('stroke-dasharray', `${dashBet2_8} 251.3`);
+            circles[3].setAttribute('stroke-dasharray', `${dashBet8_24} 251.3`);
+            circles[4].setAttribute('stroke-dasharray', `${dashMore24} 251.3`);
+
+            const rotLess2 = -90;
+            const rotBet2_8 = -90 + (pctLess2 * 360);
+            const rotBet8_24 = -90 + (pctLess2 * 360) + (pctBet2_8 * 360);
+            const rotMore24 = -90 + (pctLess2 * 360) + (pctBet2_8 * 360) + (pctBet8_24 * 360);
+
+            circles[1].setAttribute('transform', `rotate(${rotLess2} 55 55)`);
+            circles[1].setAttribute('stroke-dashoffset', '0');
+            circles[2].setAttribute('transform', `rotate(${rotBet2_8} 55 55)`);
+            circles[2].setAttribute('stroke-dashoffset', '0');
+            circles[3].setAttribute('transform', `rotate(${rotBet8_24} 55 55)`);
+            circles[3].setAttribute('stroke-dashoffset', '0');
+            circles[4].setAttribute('transform', `rotate(${rotMore24} 55 55)`);
+            circles[4].setAttribute('stroke-dashoffset', '0');
+        }
+    }
+
+    const legendItems = parent.querySelectorAll('.donut-legend .dl-item');
+    if (legendItems.length >= 4) {
+        const pctL2 = total > 0 ? Math.round((less2 / total) * 100) : 0;
+        legendItems[0].querySelector('.dl-val').textContent = less2;
+        legendItems[0].querySelector('.dl-pct').textContent = `${pctL2}%`;
+
+        const pctB2 = total > 0 ? Math.round((bet2_8 / total) * 100) : 0;
+        legendItems[1].querySelector('.dl-val').textContent = bet2_8;
+        legendItems[1].querySelector('.dl-pct').textContent = `${pctB2}%`;
+
+        const pctB8 = total > 0 ? Math.round((bet8_24 / total) * 100) : 0;
+        legendItems[2].querySelector('.dl-val').textContent = bet8_24;
+        legendItems[2].querySelector('.dl-pct').textContent = `${pctB8}%`;
+
+        const pctM24 = total > 0 ? Math.round((more24 / total) * 100) : 0;
+        legendItems[3].querySelector('.dl-val').textContent = more24;
+        legendItems[3].querySelector('.dl-pct').textContent = `${pctM24}%`;
+    }
+};
+
+window.updateChannelResolutionTime = function(channelTime) {
+    const parent = document.getElementById('channel-resolution-time-container');
+    if (!parent) return;
+    
+    parent.innerHTML = '';
+    if (!channelTime || channelTime.length === 0) {
+        parent.innerHTML = '<div class="text-center text-muted">No channel data</div>';
+        return;
+    }
+    
+    const channelColors = {
+        'Portal': '#2f4de0',
+        'Customer Portal': '#2f4de0',
+        'Email': '#1a8f5c',
+        'Phone': '#e0a000',
+        'Phone Call': '#e0a000',
+        'Agent': '#c42b2b',
+        'Agent Created': '#c42b2b'
+    };
+    
+    const channelTrends = {
+        'Portal': '↓ fastest',
+        'Customer Portal': '↓ fastest',
+        'Email': '↓ good',
+        'Phone': '→ moderate',
+        'Phone Call': '→ moderate',
+        'Agent': '↑ complex',
+        'Agent Created': '↑ complex'
+    };
+    
+    const channelTrendColors = {
+        'Portal': 'var(--ok)',
+        'Customer Portal': 'var(--ok)',
+        'Email': 'var(--ac)',
+        'Phone': 'var(--wn)',
+        'Phone Call': 'var(--wn)',
+        'Agent': 'var(--dg)',
+        'Agent Created': 'var(--dg)'
+    };
+
+    channelTime.forEach(c => {
+        const name = c.channel;
+        const color = channelColors[name] || '#7c3aed';
+        const trend = channelTrends[name] || '→ moderate';
+        const trendColor = channelTrendColors[name] || 'var(--ac)';
+        
+        const h = c.avg_hours;
+        const pts = `0,${Math.round(25 - Math.min(20, h * 1.5))} 13,${Math.round(20 - Math.min(15, h))} 26,${Math.round(22 - Math.min(18, h))} 39,${Math.round(15 - Math.min(12, h))} 52,${Math.round(18 - Math.min(14, h))} 65,${Math.round(12 - Math.min(9, h))} 80,${Math.round(10 - Math.min(8, h))}`;
+        
+        const rowHtml = `
+            <div class="spark-row">
+                <div class="spark-info">
+                    <div class="spark-nm">${name}</div>
+                    <div class="spark-meta">${c.count} tickets resolved</div>
+                </div>
+                <svg class="spark-svg" width="80" height="30" viewBox="0 0 80 30">
+                    <polyline points="${pts}" fill="none" stroke="${color}"
+                        stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <div>
+                    <div class="spark-val">${c.avg_hours}h</div>
+                    <div class="spark-trend" style="color:${trendColor};">${trend}</div>
+                </div>
+            </div>
+        `;
+        $(parent).append(rowHtml);
+    });
+};
+
+window.updateOverviewDashboard = function (data) {
+    if (!data) return;
+    
+    // Save last received data globally to allow re-drawing on tab switches
+    window.lastDashboardData = data;
+    
+    const period = $(".quick-filters .qf.active").attr("data-filter-period") || "month";
+    const catSub = document.getElementById('category-sub-label');
+    if (catSub) {
+        if (period === 'month') catSub.textContent = 'This month';
+        else if (period === 'week') catSub.textContent = 'This week';
+        else if (period === 'quarter') catSub.textContent = 'This quarter';
+        else if (period === 'year') catSub.textContent = 'This year';
+        else catSub.textContent = 'Selected period';
+    }
+    const techSub = document.getElementById('tech-sub-label');
+    if (techSub) {
+        if (period === 'month') techSub.textContent = 'Tickets this month';
+        else if (period === 'week') techSub.textContent = 'Tickets this week';
+        else if (period === 'quarter') techSub.textContent = 'Tickets this quarter';
+        else if (period === 'year') techSub.textContent = 'Tickets this year';
+        else techSub.textContent = 'Tickets selected period';
+    }
+    
+    const kpis = data.kpis;
+    if (kpis) {
+        if (window.animateCount) {
+            window.animateCount('kv-total', kpis.total, '');
+            window.animateCount('kv-resolved', kpis.resolved, '');
+            window.animateCount('kv-sla', kpis.sla, '%');
+            window.animateCount('kv-csat', kpis.csat, '%');
+        }
+        const avgEl = document.getElementById('kv-avgres');
+        if (avgEl) {
+            const val = parseFloat(kpis.avgres) || 0.0;
+            avgEl.innerHTML = val.toFixed(1) + '<span style="font-size:16px;">h</span>';
+        }
+    }
+    
+    if (data.trend) {
+        window.updateTrendChart(data.trend);
+    }
+    
+    if (data.status) {
+        window.updateStatusDonut(data.status);
+    }
+    
+    if (data.categories) {
+        window.updateCategoryList(data.categories);
+    }
+    
+    if (data.sla_by_priority) {
+        window.updateSLAPriorityList(data.sla_by_priority);
+    }
+    
+    if (data.tech_workload) {
+        window.updateTechWorkloadList(data.tech_workload);
+    }
+    
+    if (data.heatmap) {
+        window.buildHeatmap(data.heatmap);
+    }
+
+    // Call Volume tab updates
+    if (data.volume) {
+        if (window.buildWeeklyBar) window.buildWeeklyBar(data.volume.weekly_bar);
+        if (window.updatePriorityDonut) window.updatePriorityDonut(data.volume.priority_donut);
+        if (window.buildMonthlyStack) window.buildMonthlyStack(data.volume.monthly_stack);
+    }
+    
+    // Call SLA tab updates
+    if (data.sla) {
+        const sk = data.sla.kpis;
+        if (sk) {
+            if (window.animateCount) {
+                window.animateCount('sla-val-rate', sk.rate, '%');
+                window.animateCount('sla-val-breaches', sk.breaches, '');
+                window.animateCount('sla-val-risk', sk.at_risk, '');
+            }
+            const sDurEl = document.getElementById('sla-val-duration');
+            if (sDurEl) {
+                sDurEl.textContent = sk.avg_duration + 'h';
+            }
+        }
+        if (window.updateSLACategoryList) window.updateSLACategoryList(data.sla.category_sla);
+        if (window.buildSLABreachBar) window.buildSLABreachBar(data.sla.weekly_breach);
+        if (window.updateRecentSLABreaches) window.updateRecentSLABreaches(data.sla.breached_tickets);
+    }
+    
+    // Call Technician Performance tab updates
+    if (data.tech) {
+        if (window.updateTechScorecard) window.updateTechScorecard(data.tech.table);
+        if (window.buildTechDailyBar) window.buildTechDailyBar(data.tech);
+        if (window.updateTechAvgTimeList) window.updateTechAvgTimeList(data.tech.table);
+    }
+    
+    // Call Resolution tab updates
+    if (data.resolution) {
+        const rk = data.resolution.kpis;
+        if (rk) {
+            if (window.animateCount) {
+                window.animateCount('res-val-fcr', rk.first_contact, '%');
+            }
+            const rAvgEl = document.getElementById('res-val-avg');
+            if (rAvgEl) rAvgEl.innerHTML = rk.avg + '<span style="font-size:16px;">h</span>';
+            const rMedEl = document.getElementById('res-val-median');
+            if (rMedEl) rMedEl.innerHTML = rk.median + '<span style="font-size:16px;">h</span>';
+            const rLngEl = document.getElementById('res-val-longest');
+            if (rLngEl) rLngEl.innerHTML = rk.longest + '<span style="font-size:16px;">h</span>';
+        }
+        if (window.updateResolutionCategoryList) window.updateResolutionCategoryList(data.resolution.category_time);
+        if (window.updateResolutionDistributionDonut) window.updateResolutionDistributionDonut(data.resolution.time_dist, data.resolution.kpis.avg + 'h');
+        if (window.updateChannelResolutionTime) window.updateChannelResolutionTime(data.resolution.channel_time);
+    }
+};			

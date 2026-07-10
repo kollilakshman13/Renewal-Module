@@ -1,0 +1,28 @@
+{
+ "content": null,
+ "creation": "2026-05-18 17:33:27.607605",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-05-20 14:41:42.521789",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "quote-list",
+ "owner": "Administrator",
+ "page_name": "quote-list",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales User"
+  },
+  {
+   "role": "Sales Manager"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0
+}

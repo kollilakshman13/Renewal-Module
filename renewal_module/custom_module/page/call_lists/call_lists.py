@@ -1,26 +1,182 @@
 import frappe
 import json
 from frappe import _
-from renewal_module.user_permissions import calllist_has_permission, calllist_permission_query
+from renewal_module.renewal_module.report.sales_based_on_timespan.test_timespan import get_timespan_date_range
+from renewal_module.user_permissions1 import calllist_has_permission, calllist_permission_query
 
 
-@frappe.whitelist()
-def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
-    """
-    Fetch paginated list of Call List records.
-    Supports:
-      - status: single value or comma-separated list
-      - id: partial match on name (LIKE)
-      - filters: JSON array of [doctype, field, operator, value] from FilterGroup
-    Returns: { data: [...], total: int }
-    """
-    start = int(start or 0)
-    page_length = int(page_length or 20)
+def _get_call_list_doc(call_list_name: str, ptype: str = "read"):
+    """Load a Call List doc and enforce document-level permission."""
+    if not call_list_name:
+        frappe.throw(_("Call List not specified."))
 
-    conditions = ["1=1"]
-    values = {}
+    doc = frappe.get_doc("Call List", call_list_name)
+    if not calllist_has_permission(doc, ptype, frappe.session.user):
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    return doc
 
-    # ---- Status filter ----
+
+def _build_sql_condition(column, operator, field_value, values, param_counter):
+    """Build a SQL fragment and parameter map entry for a single filter."""
+    operator = (operator or "=").lower().strip()
+
+    def next_key():
+        nonlocal param_counter
+        key = f"param_{param_counter}"
+        param_counter += 1
+        return key
+
+    if operator in ("=", "=="):
+        key = next_key()
+        values[key] = field_value
+        return f"{column} = %({key})s", param_counter
+
+    if operator in ("!=", "<>", "not equals"):
+        key = next_key()
+        values[key] = field_value
+        return f"{column} != %({key})s", param_counter
+
+    if operator in ("like", "contains"):
+        if field_value in (None, ""):
+            return None, param_counter
+        key = next_key()
+        values[key] = f"%{field_value}%"
+        return f"{column} LIKE %({key})s", param_counter
+
+    if operator in ("not like", "does not contain"):
+        if field_value in (None, ""):
+            return None, param_counter
+        key = next_key()
+        values[key] = f"%{field_value}%"
+        return f"{column} NOT LIKE %({key})s", param_counter
+
+    if operator in (">", "<", ">=", "<=", "after", "before", "on or after", "on or before"):
+        sql_op = {
+            ">": ">",
+            "<": "<",
+            ">=": ">=",
+            "<=": "<=",
+            "after": ">",
+            "before": "<",
+            "on or after": ">=",
+            "on or before": "<=",
+        }.get(operator, "=")
+        key = next_key()
+        values[key] = field_value
+        return f"{column} {sql_op} %({key})s", param_counter
+
+    if operator in ("in", "not in", "nin"):
+        if isinstance(field_value, str):
+            field_value = [v.strip() for v in field_value.split(",") if v.strip()]
+        if not isinstance(field_value, (list, tuple)):
+            field_value = [field_value]
+        if not field_value:
+            return None, param_counter
+
+        placeholders = []
+        for value in field_value:
+            key = next_key()
+            placeholders.append(f"%({key})s")
+            values[key] = value
+
+        sql_operator = "NOT IN" if operator in ("not in", "nin") else "IN"
+        return f"{column} {sql_operator} ({', '.join(placeholders)})", param_counter
+
+    if operator == "between":
+        if isinstance(field_value, str):
+            field_value = [v.strip() for v in field_value.split(",", 1)]
+        if isinstance(field_value, (list, tuple)) and len(field_value) == 2:
+            start_key = next_key()
+            end_key = next_key()
+            values[start_key] = field_value[0]
+            values[end_key] = field_value[1]
+            return f"{column} BETWEEN %({start_key})s AND %({end_key})s", param_counter
+        return None, param_counter
+
+    if operator == "timespan":
+        start_date, end_date = get_timespan_date_range(field_value) or (None, None)
+        if start_date and end_date:
+            start_key = next_key()
+            end_key = next_key()
+            values[start_key] = frappe.utils.get_datetime(f"{start_date} 00:00:00")
+            values[end_key] = frappe.utils.get_datetime(f"{end_date} 23:59:59")
+            return f"{column} BETWEEN %({start_key})s AND %({end_key})s", param_counter
+        return None, param_counter
+
+    if operator in ("fiscal year", "fiscal_year"):
+        fy_name = field_value
+        if isinstance(field_value, dict):
+            fy_name = field_value.get("name") or field_value.get("value") or field_value.get("fiscal_year")
+        if fy_name:
+            fy = frappe.db.get_value(
+                "Fiscal Year",
+                fy_name,
+                ["year_start_date", "year_end_date"],
+                as_dict=True,
+            )
+            if fy:
+                start_key = next_key()
+                end_key = next_key()
+                values[start_key] = fy.year_start_date
+                values[end_key] = fy.year_end_date
+                return f"{column} BETWEEN %({start_key})s AND %({end_key})s", param_counter
+        return None, param_counter
+
+    if operator == "is":
+        value_text = str(field_value).lower().strip()
+        if value_text in ("set", "not null"):
+            return f"({column} IS NOT NULL AND {column} != '')", param_counter
+        if value_text in ("not set", "null"):
+            return f"({column} IS NULL OR {column} = '')", param_counter
+
+    return None, param_counter
+
+
+def _resolve_call_list_filter_target(doctype, field_name, call_list_meta):
+    """Resolve a filter to either the Call List table or a child table."""
+    if not field_name:
+        return None
+
+    field_name = str(field_name).strip()
+    if not field_name:
+        return None
+
+    if "." in field_name:
+        prefix, remainder = field_name.split(".", 1)
+        prefix = (prefix or "").strip()
+        remainder = (remainder or "").strip()
+
+        if prefix == "Call List":
+            return {"kind": "parent", "field": remainder}
+
+        table_field = call_list_meta.get_field(prefix) if call_list_meta else None
+        if table_field and table_field.fieldtype == "Table" and table_field.options:
+            return {
+                "kind": "child",
+                "parentfield": table_field.fieldname,
+                "child_doctype": table_field.options,
+                "field": remainder,
+            }
+
+        return {"kind": "parent", "field": remainder}
+
+    if doctype and doctype != "Call List" and call_list_meta:
+        for table_field in call_list_meta.fields:
+            if table_field.fieldtype == "Table" and table_field.options == doctype:
+                return {
+                    "kind": "child",
+                    "parentfield": table_field.fieldname,
+                    "child_doctype": table_field.options,
+                    "field": field_name,
+                }
+
+    return {"kind": "parent", "field": field_name}
+
+
+def _build_call_list_filters(status=None, id=None, filters=None):
+    """Build Frappe list filters so the custom page matches standard list permissions."""
+    frappe_filters = []
+
     if status:
         status_list = status
         if isinstance(status_list, str):
@@ -37,25 +193,15 @@ def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
             status_list = [s for s in status_list if s]
 
         if isinstance(status_list, (list, tuple)) and len(status_list) > 1:
-            placeholders = []
-            for idx, st in enumerate(status_list):
-                key = f"status_{idx}"
-                placeholders.append(f"%({key})s")
-                values[key] = st
-            conditions.append(f"`status` IN ({', '.join(placeholders)})")
+            frappe_filters.append(["Call List", "status", "in", list(status_list)])
         elif isinstance(status_list, (list, tuple)) and len(status_list) == 1:
-            conditions.append("`status` = %(status_val)s")
-            values["status_val"] = status_list[0]
+            frappe_filters.append(["Call List", "status", "=", status_list[0]])
         elif isinstance(status_list, str) and status_list:
-            conditions.append("`status` = %(status_val)s")
-            values["status_val"] = status_list
+            frappe_filters.append(["Call List", "status", "=", status_list])
 
-    # ---- ID (name) LIKE filter ----
     if id:
-        conditions.append("`name` LIKE %(id_val)s")
-        values["id_val"] = f"%{id}%"
+        frappe_filters.append(["Call List", "name", "like", f"%{id}%"])
 
-    # ---- Advanced FilterGroup filters ----
     if filters:
         try:
             filters_obj = json.loads(filters) if isinstance(filters, str) else filters
@@ -64,18 +210,21 @@ def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
 
         for f in (filters_obj or []):
             try:
+                doctype = "Call List"
                 if isinstance(f, dict):
+                    doctype = f.get("doctype") or "Call List"
                     field = f.get("fieldname") or f.get("field") or ""
-                    operator = (f.get("operator") or "=").lower()
+                    operator = (f.get("operator") or "=").lower().strip()
                     val = f.get("value")
                 elif isinstance(f, (list, tuple)):
-                    # Frappe FilterGroup sends [doctype, field, operator, value, default]
                     if len(f) >= 4:
-                        _, field, operator, val = f[0], f[1], f[2], f[3]
+                        doctype, field, operator, val = f[0], f[1], f[2], f[3]
                     elif len(f) == 3:
                         field, operator, val = f[0], f[1], f[2]
                     else:
                         continue
+                    doctype = doctype or "Call List"
+                    operator = (operator or "=").lower().strip()
                 else:
                     continue
             except Exception:
@@ -84,134 +233,207 @@ def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
             if not field:
                 continue
 
-            # Strip table prefix (e.g. "Appointment.name" → "name")
             if "." in field:
-                field = field.split(".")[-1]
-
-            key = f"f_{field}_{len(values)}"
-            operator = (operator or "=").lower().strip()
+                field_parts = field.split(".", 1)
+                if len(field_parts) == 2:
+                    doctype = field_parts[0] or doctype
+                    field = field_parts[1]
 
             if operator in ("=", "=="):
-                conditions.append(f"`{field}` = %({key})s")
-                values[key] = val
+                operator = "="
             elif operator in ("!=", "<>", "not equals"):
-                conditions.append(f"`{field}` != %({key})s")
-                values[key] = val
+                operator = "!="
             elif operator in ("like", "contains"):
-                conditions.append(f"`{field}` LIKE %({key})s")
-                values[key] = f"%{val}%"
+                operator = "like"
+                val = f"%{val}%"
             elif operator in ("not like", "does not contain"):
-                conditions.append(f"`{field}` NOT LIKE %({key})s")
-                values[key] = f"%{val}%"
-            elif operator in (">", "<", ">=", "<=", "after", "before", "on or after", "on or before"):
-                sql_op = {
-                    ">": ">", "<": "<", ">=": ">=", "<=": "<=",
-                    "after": ">", "before": "<", "on or after": ">=", "on or before": "<="
-                }.get(operator, "=")
-                conditions.append(f"`{field}` {sql_op} %({key})s")
-                values[key] = val
-            elif operator == "in":
-                if isinstance(val, str):
-                    val = [v.strip() for v in val.split(",") if v.strip()]
-                if isinstance(val, (list, tuple)) and val:
-                    placeholders = []
-                    for i, v in enumerate(val):
-                        kk = f"{key}_{i}"
-                        placeholders.append(f"%({kk})s")
-                        values[kk] = v
-                    conditions.append(f"`{field}` IN ({', '.join(placeholders)})")
-            elif operator in ("not in", "nin"):
-                if isinstance(val, str):
-                    val = [v.strip() for v in val.split(",") if v.strip()]
-                if isinstance(val, (list, tuple)) and val:
-                    placeholders = []
-                    for i, v in enumerate(val):
-                        kk = f"{key}_{i}"
-                        placeholders.append(f"%({kk})s")
-                        values[kk] = v
-                    conditions.append(f"`{field}` NOT IN ({', '.join(placeholders)})")
-            elif operator == "between":
-                if isinstance(val, str) and "," in val:
-                    val = [v.strip() for v in val.split(",")]
-                if isinstance(val, (list, tuple)) and len(val) == 2:
-                    sk, ek = f"{key}_start", f"{key}_end"
-                    conditions.append(f"`{field}` BETWEEN %({sk})s AND %({ek})s")
-                    values[sk] = val[0]
-                    values[ek] = val[1]
+                operator = "not like"
+                val = f"%{val}%"
+            elif operator == "after":
+                operator = ">"
+            elif operator == "before":
+                operator = "<"
+            elif operator == "on or after":
+                operator = ">="
+            elif operator == "on or before":
+                operator = "<="
+            elif operator in ("in", "not in", "nin") and isinstance(val, str):
+                val = [v.strip() for v in val.split(",") if v.strip()]
+                operator = "not in" if operator in ("not in", "nin") else "in"
+            elif operator == "between" and isinstance(val, str) and "," in val:
+                val = [v.strip() for v in val.split(",", 1)]
+            elif operator == "timespan":
+                start_date, end_date = get_timespan_date_range(val) or (None, None)
+                if start_date and end_date:
+                    val = [
+                        frappe.utils.get_datetime(f"{start_date} 00:00:00"),
+                        frappe.utils.get_datetime(f"{end_date} 23:59:59"),
+                    ]
+                    operator = "between"
+                else:
+                    continue
+            elif operator in ("fiscal year", "fiscal_year"):
+                fy_name = val
+                if isinstance(val, dict):
+                    fy_name = val.get("name") or val.get("value") or val.get("fiscal_year")
+                if fy_name:
+                    fy = frappe.db.get_value(
+                        "Fiscal Year",
+                        fy_name,
+                        ["year_start_date", "year_end_date"],
+                        as_dict=True,
+                    )
+                    if fy:
+                        val = [fy.year_start_date, fy.year_end_date]
+                        operator = "between"
+                    else:
+                        continue
             elif operator == "is":
-                val_lower = str(val).lower()
+                val_lower = str(val).lower().strip()
                 if val_lower in ("set", "not null"):
-                    conditions.append(f"(`{field}` IS NOT NULL AND `{field}` != '')")
+                    val = "set"
                 elif val_lower in ("not set", "null"):
-                    conditions.append(f"(`{field}` IS NULL OR `{field}` = '')")
+                    val = "not set"
 
-    # ---- Build final query ----
-    # permission_clause = calllist_permission_query(frappe.session.user)
-    # if permission_clause:
-    #     conditions.append(f"({permission_clause})")
+            frappe_filters.append([doctype or "Call List", field, operator, val])
 
-    #Match standard list-view visibility (user permissions, shares, role-based match conditions).
-    # match_clause = frappe.build_match_conditions("Call List")
-    # if match_clause:
-    #     conditions.append(f"({match_clause})")
+    return frappe_filters
 
-    where_clause = " AND ".join(conditions)
+
+@frappe.whitelist()
+def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
+    """
+    Fetch paginated list of Call List records with permission filtering.
+    Applies custom permission query from user_permissions module.
+    """
+    start = int(start or 0)
+    page_length = int(page_length or 20)
+    
+    # -------- permissions --------
+    current_user = frappe.session.user
+    permission_filter = None
+    try:
+        pf = calllist_permission_query(current_user)
+        if isinstance(pf, str) and pf.strip():
+            permission_filter = pf
+    except Exception as e:
+        frappe.log_error(f"Permission query error: {str(e)}", "calllist_permission_query")
+        pass
+
+    # Build conditions for direct SQL query
+    conditions = []
+    values = {}
+    param_counter = 0
+    call_list_meta = frappe.get_meta("Call List")
+    
+    # Apply permission filter first
+    if permission_filter == "1=0":
+        # User has no access
+        return {"data": [], "total": 0}
+    elif permission_filter and permission_filter not in ("1=1", ""):
+        conditions.append(f"({permission_filter.replace('%', '%%')})")
+    
+    # Always exclude deleted documents
+    conditions.append("`docstatus` != 2")
+    
+    # Apply basic filters
+    frappe_filters = _build_call_list_filters(status=status, id=id, filters=filters)
+    
+    # Convert frappe filters to SQL conditions
+    for f in frappe_filters:
+        if isinstance(f, (list, tuple)) and len(f) >= 4:
+            doctype = f[0] or "Call List"
+            field_name = f[1]
+            operator = str(f[2]).lower().strip()
+            field_value = f[3]
+            target = _resolve_call_list_filter_target(doctype, field_name, call_list_meta)
+
+            if not target:
+                continue
+
+            if target.get("kind") == "child":
+                child_doctype = target.get("child_doctype")
+                parentfield = target.get("parentfield")
+                child_field = target.get("field")
+
+                if not child_doctype or not parentfield or not child_field:
+                    continue
+
+                child_condition, param_counter = _build_sql_condition(
+                    f"child.`{child_field}`",
+                    operator,
+                    field_value,
+                    values,
+                    param_counter,
+                )
+                if child_condition:
+                    parentfield_key = f"param_{param_counter}"
+                    param_counter += 1
+                    values[parentfield_key] = parentfield
+                    conditions.append(
+                        "EXISTS ("
+                        f"SELECT 1 FROM `tab{child_doctype}` child "
+                        "WHERE child.`parent` = `tabCall List`.`name` "
+                        "AND child.`parenttype` = 'Call List' "
+                        f"AND child.`parentfield` = %({parentfield_key})s "
+                        f"AND {child_condition}"
+                        ")"
+                    )
+                continue
+
+            parent_field = target.get("field")
+            if not parent_field:
+                continue
+
+            sql_condition, param_counter = _build_sql_condition(
+                f"`{parent_field}`",
+                operator,
+                field_value,
+                values,
+                param_counter,
+            )
+            if sql_condition:
+                conditions.append(sql_condition)
+
+    where_clause = " AND ".join(conditions) if conditions else "1=1"
 
     try:
-        total = frappe.db.sql(
-            f"SELECT COUNT(*) FROM `tabCall List` WHERE {where_clause}",
-            values
-        )[0][0]
+        # Get total count
+        total_sql = f"SELECT COUNT(*) FROM `tabCall List` WHERE {where_clause}"
+        total = frappe.db.sql(total_sql, values)[0][0]
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "call_lists.get_list_data COUNT error")
+        frappe.log_error(f"COUNT query error: {str(e)}\nSQL: {total_sql}\nValues: {values}", "call_lists.get_list_data COUNT error")
         return {"data": [], "total": 0}
 
     try:
-        data = frappe.db.sql(
-            f"""
-            SELECT
-                `name`,
-				`name1`,
-                `status`,
-				`subject`,
-                `start_date`,
-                `start_timing`,
-                `end_date`,
-                `end_timing`,
-                `modified`,
-                `creation`,
-                `modified_by`,
-                `_comments`
+        # Fetch data
+        data_sql = f"""
+            SELECT 
+                name, name1, status, subject,
+                start_date, start_timing, end_date, end_timing,
+                modified, creation, modified_by, _comments
             FROM `tabCall List`
             WHERE {where_clause}
-            ORDER BY `modified` DESC
+            ORDER BY modified DESC
             LIMIT {start}, {page_length}
-            """,
-            values,
-            as_dict=True
-        )
-        for r in data:
-            raw = r.get("_comments") or "[]"
-
+        """
+        rows = frappe.db.sql(data_sql, values, as_dict=True)
+        
+        # Parse comment count
+        for row in rows:
+            raw = row.get("_comments") or "[]"
             try:
-                # _comments is stored as JSON string list like: [{"comment": "...", ...}]
                 parsed = json.loads(raw)
-
-                if isinstance(parsed, list):
-                    r["comment_count"] = len(parsed)
-                else:
-                    r["comment_count"] = 0
-
+                row["comment_count"] = len(parsed) if isinstance(parsed, list) else 0
             except Exception:
-                # if invalid JSON
-                r["comment_count"] = 0
+                row["comment_count"] = 0
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "call_lists.get_list_data SELECT error")
+        frappe.log_error(f"SELECT query error: {str(e)}\nSQL: {data_sql}\nValues: {values}", "call_lists.get_list_data SELECT error")
         return {"data": [], "total": 0}
 
     return {
-        "data": data,
-        "total": total
+        "data": rows,
+        "total": total,
     }
 
 @frappe.whitelist()
@@ -234,10 +456,7 @@ def get_call_list_details(call_list_name):
     if not call_list_name:
         return {}
 
-    doc = frappe.get_doc("Call List", call_list_name)
-    if not calllist_has_permission(doc, "read", frappe.session.user):
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
-
+    doc = _get_call_list_doc(call_list_name, "read")
     data = doc.as_dict()
     data["owner_full_name"] = frappe.utils.get_fullname(doc.owner) if doc.owner else ""
     data["activity"] = get_call_list_activity(call_list_name)
@@ -250,10 +469,7 @@ def get_call_list_notes(call_list_name):
     if not call_list_name:
         return {"notes": []}
 
-    if not frappe.db.exists("Call List", call_list_name):
-        return {"notes": []}
-
-    doc = frappe.get_doc("Call List", call_list_name)
+    doc = _get_call_list_doc(call_list_name, "read")
     notes = []
 
     def get_user_role_profile(user_id):
@@ -290,10 +506,7 @@ def add_call_list_note(call_list_name, note_text):
     if not call_list_name or not note_text:
         frappe.throw("Missing call_list_name or note_text")
 
-    if not frappe.db.exists("Call List", call_list_name):
-        frappe.throw("Call List not found")
-
-    doc = frappe.get_doc("Call List", call_list_name)
+    doc = _get_call_list_doc(call_list_name, "write")
     user = frappe.session.user
     user_doc = frappe.get_doc("User", user)
     full_name = user_doc.full_name or user
@@ -324,24 +537,24 @@ def get_call_list_tasks(call_list_name):
         return []
 
     try:
-        tasks = frappe.db.sql(
-            """
-            SELECT
-                `name`,
-                `subject`,
-                `status`,
-                `priority`,
-                `creation`,
-                `exp_end_date`,
-                `owner`
-            FROM `tabTask`
-            WHERE (
-                (`reference` = 'Call List' AND `reference_to` = %(call_list_name)s)
-            )
-            ORDER BY `creation` DESC
-            """,
-            {"call_list_name": call_list_name},
-            as_dict=True,
+        _get_call_list_doc(call_list_name, "read")
+
+        tasks = frappe.get_list(
+            "Task",
+            filters=[
+                ["Task", "reference", "=", "Call List"],
+                ["Task", "reference_to", "=", call_list_name],
+            ],
+            fields=[
+                "name",
+                "subject",
+                "status",
+                "priority",
+                "creation",
+                "exp_end_date",
+                "owner",
+            ],
+            order_by="creation desc",
         )
 
         task_names = [t.get("name") for t in tasks if t.get("name")]
@@ -390,31 +603,31 @@ def get_call_list_appointments(call_list_name):
         return []
 
     try:
-        appointments = frappe.db.sql(
-            """
-            SELECT
-                `name`,
-                `party`,
-                `custom_subject`,
-                `customer_name`,
-                `status`,
-                `creation`,
-                `custom_start_date`,
-                `custom_start_time`,
-                `custom_end_date`,
-                `custom_end_time`,
-                `scheduled_time`,
-                `customer_phone_number`,
-                `customer_email`,
-                `owner`
-            FROM `tabAppointment`
-            WHERE (
-                (`reference` = 'Call List' AND `reference_to` = %(call_list_name)s)
-            )
-            ORDER BY `creation` DESC
-            """,
-            {"call_list_name": call_list_name},
-            as_dict=True,
+        _get_call_list_doc(call_list_name, "read")
+
+        appointments = frappe.get_list(
+            "Appointment",
+            filters=[
+                ["Appointment", "reference", "=", "Call List"],
+                ["Appointment", "reference_to", "=", call_list_name],
+            ],
+            fields=[
+                "name",
+                "party",
+                "subject",
+                "customer_name",
+                "status",
+                "creation",
+                "custom_start_date",
+                "custom_start_time",
+                "custom_end_date",
+                "custom_end_time",
+                "scheduled_time",
+                "customer_phone_number",
+                "customer_email",
+                "owner",
+            ],
+            order_by="creation desc",
         )
 
         if not appointments:
@@ -462,7 +675,8 @@ def get_call_list_activity(call_list_name):
     """Return chronological activity timeline for an appointment."""
     if not call_list_name:
         return []
-    
+
+    _get_call_list_doc(call_list_name, "read")
     activity = []
 
     # --- 1. Comments (All Types) ---
@@ -606,7 +820,7 @@ def add_call_list_comment(call_list_name, content):
     # Normalize mention markup so frappe can parse it safely
     content = _normalize_comment_mentions(content)
 
-    doc = frappe.get_doc("Call List", call_list_name)
+    doc = _get_call_list_doc(call_list_name, "read")
     doc.add_comment("Comment", content)
     frappe.db.commit()
 
@@ -728,6 +942,7 @@ def send_call_list_email(call_list_name, recipients, subject, content, cc="", bc
     if not call_list_name or not recipients or not subject or not content:
         frappe.throw("Missing required fields for email")
 
+    _get_call_list_doc(call_list_name, "write")
     user = frappe.session.user
     
     # Optional attachments handling

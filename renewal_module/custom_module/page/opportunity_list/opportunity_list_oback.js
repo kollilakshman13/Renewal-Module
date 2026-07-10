@@ -1,0 +1,15907 @@
+
+
+frappe.pages['opportunity-list'].on_page_load = function (wrapper) {
+  new opportunitydatapage(wrapper);
+};
+
+frappe.pages['opportunity-list'].on_page_show = function (wrapper) {
+  $('body').attr('data-route', 'opportunity-list');   // ⭐ IMPORTANT FIX ⭐
+
+  console.log("🔄 opportunity-list page showing");
+  const pageWrapper = wrapper || $(".page")[0] || document.body;
+
+  const ensureSupportLayoutLoaded = (cb) => {
+    if (typeof loadSupportLayout === "function") return cb();
+    frappe.require(["/assets/renewal_module/js/issue_themes/support_layout2.js"], () => {
+      setTimeout(cb, 10);
+    });
+    frappe.require([
+      "/assets/renewal_module/css/issue_themes/support_theme2.css"
+    ]);
+  };
+
+  ensureSupportLayoutLoaded(() => {
+    loadSupportLayout(pageWrapper, () => {
+      if (!frappe.opportunitydata_page || frappe.opportunitydata_page.wrapper !== pageWrapper) {
+        frappe.opportunitydata_page = new opportunitydatapage(pageWrapper);
+      }
+      frappe.opportunitydata_page.render();
+    });
+  });
+};
+
+function showRightPanelModal(title, cardHtml, titleButtonHTML = "") {
+  const modal = $("#mobile-sla-modal");
+  if (!modal.length) return;
+
+  const isDesktop = window.matchMedia("(min-width: 992px)").matches;
+  if (isDesktop) {
+    if (window.bootstrap?.Modal) {
+      bootstrap.Modal.getInstance(modal[0])?.hide();
+    } else if (modal.modal) {
+      modal.modal("hide");
+    }
+    return;
+  }
+
+  modal.find(".modal-actions").html("");
+  modal.find(".modal-body").html(cardHtml || "");
+
+  if (window.bootstrap?.Modal) {
+    bootstrap.Modal.getOrCreateInstance(modal[0]).show();
+  } else if (modal.modal) {
+    modal.modal("show");
+  }
+}
+
+// --- SAFE FORMATTERS ---
+function fmt(val, df = {}) {
+  // General formatter: falls back gracefully if frappe.format is missing
+  if (frappe && typeof frappe.format === "function") {
+    return frappe.format(val, df);
+  }
+  // basic fallback: just stringify
+  return (val == null ? "" : String(val));
+}
+
+function fmtCurrency(val, currency = null) {
+  const normalizeFormatted = (formatted) => {
+    const text = $("<div>").html(formatted == null ? "" : String(formatted)).text().trim();
+    return text || String(formatted ?? "");
+  };
+
+  // Currency formatter with multiple fallbacks
+  if (frappe?.utils?.format_currency) {
+    return normalizeFormatted(frappe.utils.format_currency(val, currency));
+  }
+  if (frappe && typeof frappe.format === "function") {
+    return normalizeFormatted(frappe.format(val, { fieldtype: "Currency" }));
+  }
+  try {
+    return normalizeFormatted(Number(val || 0).toLocaleString(undefined, { style: "currency", currency: currency || "USD" }));
+  } catch {
+    return normalizeFormatted(String(val ?? ""));
+  }
+}
+
+function fmtInt(val) {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num)) return "0";
+  return Math.trunc(num).toLocaleString();
+}
+
+function getOpportunityAmount(doc = {}) {
+  const keys = [
+    OPP_CFG?.AMOUNT_FIELD,
+    "amount",
+    "opportunity_amount",
+    "base_opportunity_amount",
+    "grand_total",
+    "rounded_total",
+    "base_grand_total",
+  ].filter(Boolean);
+
+  const toNumber = (value) => {
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
+    if (typeof value === "string") {
+      const cleaned = value.replace(/,/g, "").replace(/[^0-9.-]/g, "").trim();
+      if (!cleaned) return null;
+      const parsed = parseFloat(cleaned);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  };
+
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(doc, key)) continue;
+    const parsed = toNumber(doc[key]);
+    if (parsed !== null) return parsed;
+  }
+  return 0;
+}
+
+function canReadDoctype(doctype) {
+  const dt = String(doctype || "").trim();
+  if (!dt) return false;
+
+  try {
+    if (frappe?.model?.can_read) {
+      return !!frappe.model.can_read(dt);
+    }
+
+    const readable = frappe?.boot?.user?.can_read;
+    if (Array.isArray(readable)) {
+      return readable.includes(dt);
+    }
+  } catch (e) {
+    // If the permission API is unavailable, avoid hard-blocking UI.
+  }
+
+  return true;
+}
+
+
+
+
+// ---- CONFIG ----
+const OPP_CFG = {
+  ROUTE: "opportunity-list",
+  DOCTYPE: "Opportunity",
+  TITLE_FIELD: "title",                 // change to "opportunity_name" if you use that
+  PARTY_FROM_FIELD: "opportunity_from",
+  PARTY_NAME_FIELD: "party_name",
+  STATUS_FIELD: "sales_stage",
+  // PROBABILITY_FIELD: "probability",
+  AMOUNT_FIELD: "opportunity_amount",
+  EXPECTED_CLOSE_FIELD: "expected_closing",
+  WORK_OWNER_FIELD: "owner",
+
+  // Back-end endpoints for this page
+  API: {
+    get_filters: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_filters",
+    get_list_data: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_list_data",
+    get_customer_options: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_customer_options",
+    get_users_basic_info: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_users_basic_info",
+    get_sales_person_details: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_sales_person_details",
+    get_opportunity_analytics: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_opportunity_analytics",
+    make_quotation_from_opportunity: "renewal_module.custom_module.page.opportunity_list.opportunity_list.make_quotation_from_opportunity"
+  },
+
+  // localStorage keys
+  LS: {
+    page_len: "opportunity_list_page_length",
+    last_filters: "opportunity_list_last_filters"
+  }
+};
+
+const OPP_UI_VERSION = "inline-editor-2026-03-13-v1";
+
+
+// ---- PAGE CLASS ----
+class opportunitydatapage {
+  constructor(wrapper) {
+    this.wrapper = wrapper;
+    this.page = frappe.ui.make_app_page({
+      parent: wrapper,
+      title: "Opportunity Data",
+      single_column: true,
+    });
+    window.opportunitydata_page_instance = this;
+
+    // state
+    this.page_length = 20;
+    this.visible_count = 0;
+    this.total_records = 0;
+    this.all_rows = [];
+    this.filtered_rows = [];
+    this.selected = new Set();
+
+    // active filters
+    this.active_status = "";
+    // this.active_probability = "";
+    this.selectedOwners = [];
+    this.saved_filters = []; // advanced popover filters (optional)
+  }
+
+  render() {
+    $('body').attr('data-route', 'opportunity-list');   // ⭐ IMPORTANT FIX ⭐
+
+    const waitForContent = () => {
+      const $content = $("#support-page-content");
+      if (!$content.length) return setTimeout(waitForContent, 50);
+      $content.empty().append(frappe.opportunitydata_page_template.body);
+      this.handleRoute();
+    };
+    waitForContent();
+  }
+
+  handleRoute() {
+    this.setActiveSidebar();
+    const route = frappe.get_route();
+    // opportunity-list
+    if (route.length === 1) return this.show_list();
+    // opportunity-list/new
+    if (route.length === 2 && route[1] === "new") return this.show_new();
+    // opportunity-list/<name>
+    if (route.length === 2) return this.show_details(route[1]);
+  }
+
+  setActiveSidebar() {
+    const route = frappe.get_route();
+    const baseRoute = route[0];
+    $(".side-nav-link").removeClass("active-menu");
+    $(".side-nav-item").removeClass("active-menu-item");
+    $(".menu-parent").removeClass("active");
+
+    $(".side-nav-link[data-page]").each(function () {
+      const linkPage = $(this).data("page");
+      if (!linkPage) return;
+      if (linkPage === baseRoute) {
+        $(this).addClass("active-menu");
+        const $item = $(this).closest(".side-nav-item");
+        $item.addClass("active-menu-item");
+        const $parent = $(this).closest(".menu-parent");
+        if ($parent.length) {
+          $parent.addClass("active");
+          $parent.closest(".sub-menu").each((idx, el) => {
+            const $ancestor = $(el).closest(".menu-parent");
+            if ($ancestor.length) $ancestor.addClass("active");
+          });
+        }
+      }
+    });
+  }
+
+  setTitle(t) { document.title = t; this.page.set_title(t); }
+
+  switchView(active) {
+    const $scope = $(this.page.wrapper);
+    const $views = $scope.find(".opportunity-list-list, .opportunity-list-details, .opportunity-list-new");
+    $views.addClass("d-none").hide();
+
+    if (active === "list") {
+      $scope.find(".opportunity-list-list").removeClass("d-none").show();
+      return;
+    }
+    if (active === "details") {
+      $scope.find(".opportunity-list-details").removeClass("d-none").show();
+      return;
+    }
+    if (active === "new") {
+      $scope.find(".opportunity-list-new").removeClass("d-none").show();
+    }
+  }
+
+  // -------- VIEWS --------
+  show_list() {
+    $(window).off("resize.oppLineItemsWidth");
+    this.closeListFilterUi();
+    this.switchView("list");
+
+    $(this.page.wrapper)
+      .off("click", "#new-opportunity-btn")
+      .on("click", "#new-opportunity-btn", function (e) {
+        e.preventDefault();
+        frappe.set_route(OPP_CFG.ROUTE, "new");
+      });
+
+    setTimeout(async () => {
+      this.setTitle("Opportunities");
+      this.bindPaginationEvents();
+      this.bindFilterEvents();
+      await this.loadFilters();
+      this.applyUrlFilters(); // this triggers first fetch
+    }, 150);
+  }
+
+  show_details(name) {
+    this.closeListFilterUi();
+    this.switchView("details");
+    this.setTitle(`opportunity-list/${name}`);
+    this._currentOpportunityName = name;
+    this._currentOpportunityDoc = null;
+    this._addNewOppItemRow = async (row = {}) => {
+      await this.addDetailItemRow(row, { openInlineEditor: false, persist: true });
+    };
+    this.bindLineItemsFullWidth();
+    this.bindDialogCloseFix();
+    this.updateLineItemsFullWidth();
+
+    // Load the document and bind actions
+    this.load_doc_details(name);
+    this.bind_doc_actions(name);
+    this.bind_followup_check(name);
+    this.bind_connections_button(name);
+    this.bindDescriptionEditor(name);
+    this.init_attachment_section(name);
+    this.bindTagEvents(name, $(".detail-content"), $(".detail-panel"));
+    $('.detail-panel .ptab[data-type="Notes"]').trigger('click');
+    this.initPanelDefaults();
+    this.bindcallcardsEvents(name);
+    this.bindAppointmentCardsEvents(name);
+    this.bindTaskCardsEvents(name);
+    this.bindIssuesActivitiesEvents(name);
+  }
+
+  bindDialogCloseFix() {
+    $(document)
+      .off("click.oppDialogCloseFix")
+      .on("click.oppDialogCloseFix", ".modal .btn-modal-close, .modal .close", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const $modal = $(this).closest(".modal");
+        if (!$modal.length) return;
+
+        try {
+          if (window.bootstrap?.Modal) {
+            const modalEl = $modal.get(0);
+            const instance = window.bootstrap.Modal.getInstance(modalEl) || new window.bootstrap.Modal(modalEl);
+            instance.hide();
+          } else if (typeof $modal.modal === "function") {
+            $modal.modal("hide");
+          } else {
+            $modal.removeClass("show").hide();
+            $("body").removeClass("modal-open");
+            $(".modal-backdrop").remove();
+          }
+        } catch (err) {
+          $modal.removeClass("show").hide();
+          $("body").removeClass("modal-open");
+          $(".modal-backdrop").remove();
+        }
+      });
+  }
+
+  show_new() {
+    $(window).off("resize.oppLineItemsWidth");
+    this.closeListFilterUi();
+    this.switchView("new");
+    this.setTitle("New Opportunity");
+    console.log("Opportunity Data UI:", OPP_UI_VERSION);
+    this._newOppCurrentStep = 1;
+    this._newOppItemWizardAutoOpened = false;
+    this.bindDialogCloseFix();
+    this.bindNewOpportunityForm();
+    this.bindLineItemsFullWidth();
+    this.initNewOpportunityDefaults();
+
+    // Prefill customer when opened from Customers -> Connections (+)
+    const urlParams = new URLSearchParams(window.location.search || "");
+    const prefilledCustomer = (urlParams.get("customer") || "").trim();
+    if (prefilledCustomer) {
+      this.setNewOpportunityPartyName(prefilledCustomer);
+    }
+
+    this.gotoNewWizardStep(1);
+  }
+
+  gotoNewWizardStep(step) {
+    const $scope = $(this.page.wrapper);
+    const totalSteps = 4;
+    this._newOppCurrentStep = step;
+
+    // Update stepper bar
+    $scope.find(".new-opp-wizard-step").each(function () {
+      const s = parseInt($(this).data("step"), 10);
+      $(this).removeClass("is-active is-done");
+      if (s < step) $(this).addClass("is-done");
+      else if (s === step) $(this).addClass("is-active");
+    });
+
+    // Update connector lines
+    $scope.find(".new-opp-wizard-connector").each(function (idx) {
+      $(this).toggleClass("is-done", idx + 1 < step);
+    });
+
+    // Show/hide panels
+    $scope.find(".new-opp-wizard-panel").each(function () {
+      const p = parseInt($(this).data("panel"), 10);
+      $(this).toggleClass("d-none", p !== step);
+    });
+
+    // Back button
+    $scope.find("#new-opp-back").toggleClass("d-none", step === 1);
+
+    // Next vs Save button
+    const isLastStep = step === totalSteps;
+    $scope.find("#new-opp-next").toggleClass("d-none", isLastStep);
+    $scope.find("#new-opp-save").toggleClass("d-none", !isLastStep);
+
+    // Ensure item row on step 3 (Items)
+    if (step === 3) {
+      const $tbody = $scope.find("#new-opp-items-table-body");
+      $scope.trigger("new-opp-items-visibility-refresh");
+    }
+  }
+
+  bindNewOpportunityForm() {
+    const me = this;
+    const $scope = $(this.page.wrapper);
+
+    this.ensureNewOpportunityControls();
+
+    const addContactValue = (value = "") => {
+      const contactValue = String(value || "").trim();
+      if (!contactValue) return;
+      me._newOppContactList = Array.isArray(me._newOppContactList) ? me._newOppContactList : [];
+      if (!me._newOppContactList.includes(contactValue)) {
+        me._newOppContactList.push(contactValue);
+      }
+    };
+
+    const removeContactValue = (value = "") => {
+      const contactValue = String(value || "").trim();
+      if (!contactValue) return;
+      me._newOppContactList = (Array.isArray(me._newOppContactList) ? me._newOppContactList : [])
+        .filter((entry) => String(entry || "").trim() !== contactValue);
+    };
+
+    const getRowItemCode = ($row) => {
+      const itemCodeControl = $row.data("itemCodeControl");
+      return String((itemCodeControl?.get_value?.() || $row.find(".new-opp-item-code").val() || "")).trim();
+    };
+
+    const getRowRenewalId = ($row) => {
+      const renewalIdControl = $row.data("renewalIdControl");
+      return String((renewalIdControl?.get_value?.() || $row.find(".new-opp-item-renewal-id").val() || "")).trim();
+    };
+
+    const parseNumber = (value) => {
+      return parseFloat(String(value ?? "").replace(/,/g, "")) || 0;
+    };
+
+    const toPlainText = (value) => {
+      const raw = String(value ?? "");
+      if (!raw) return "";
+
+      const $root = $("<div>").html(raw);
+      $root.find("br").replaceWith("\n");
+      $root.find("li").each(function () {
+        const text = $(this).text().replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+        $(this).replaceWith(text ? `\n• ${text}` : "");
+      });
+      $root.find("p, div, section, article, tr").each(function () {
+        if ($(this).find("li").length) return;
+        $(this).append("\n");
+      });
+
+      return $root
+        .text()
+        .replace(/\u00a0/g, " ")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n[ \t]+/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    };
+
+    const getDescriptionPreviewText = (value, maxLength = 180) => {
+      const text = String(value || "").trim();
+      if (!text) return "No description";
+      if (text.length <= maxLength) return text;
+      return `${text.slice(0, maxLength).trimEnd()}...`;
+    };
+
+    const getRenewalDoctype = async () => {
+      if (Object.prototype.hasOwnProperty.call(me, "_newOppRenewalDoctype")) {
+        return me._newOppRenewalDoctype;
+      }
+
+      me._newOppRenewalDoctype = "";
+      try {
+        await frappe.model.with_doctype("Opportunity Item");
+        const renewalDf = frappe.meta.get_docfield("Opportunity Item", "renewal_id");
+        me._newOppRenewalDoctype = String(renewalDf?.options || "").trim();
+      } catch (e) {
+        me._newOppRenewalDoctype = "";
+      }
+
+      const tryDoctypes = [me._newOppRenewalDoctype, "Renewal List", "Renewal"]
+        .map((value) => String(value || "").trim())
+        .filter((value, idx, arr) => value && arr.indexOf(value) === idx);
+
+      for (const doctypeName of tryDoctypes) {
+        try {
+          await frappe.model.with_doctype(doctypeName);
+          me._newOppRenewalDoctype = doctypeName;
+          break;
+        } catch (e) {
+          // try next doctype candidate
+        }
+      }
+
+      return me._newOppRenewalDoctype;
+    };
+
+    const getRenewalCustomerFilterField = async () => {
+      if (Object.prototype.hasOwnProperty.call(me, "_newOppRenewalCustomerFilterField")) {
+        return me._newOppRenewalCustomerFilterField;
+      }
+
+      me._newOppRenewalCustomerFilterField = "";
+      const renewalDoctype = await getRenewalDoctype();
+      if (!renewalDoctype) return "";
+
+      try {
+        await frappe.model.with_doctype(renewalDoctype);
+        const renewalMeta = frappe.get_meta(renewalDoctype);
+        const candidates = ["customer", "party_name", "customer_name"];
+        me._newOppRenewalCustomerFilterField = candidates.find((fieldname) =>
+          renewalMeta?.fields?.some((df) => df.fieldname === fieldname)
+        ) || "";
+      } catch (e) {
+        me._newOppRenewalCustomerFilterField = "";
+      }
+
+      return me._newOppRenewalCustomerFilterField;
+    };
+
+    const getRowDataSnapshot = ($row) => {
+      return {
+        item_code: getRowItemCode($row),
+        item_name: String($row.find(".new-opp-item-name").val() || "").trim(),
+        rate: parseNumber($row.find(".new-opp-item-rate").val()),
+        qty: parseNumber($row.find(".new-opp-item-qty").val()),
+        amount: parseNumber($row.find(".new-opp-item-amount").val()),
+        brand: String($row.find(".new-opp-item-brand").val() || "").trim(),
+        item_group: String($row.find(".new-opp-item-group").val() || "").trim(),
+        description: String($row.find(".new-opp-item-description").val() || "").trim(),
+        hsncode: String($row.find(".new-opp-item-hsncode").val() || "").trim(),
+        spq_rate: parseNumber($row.find(".new-opp-item-spq-rate").val()),
+        spq_amount: parseNumber($row.find(".new-opp-item-spq-amount").val()),
+        margin: parseNumber($row.find(".new-opp-item-margin").val()),
+        uom: String($row.find(".new-opp-item-uom").val() || "").trim(),
+        opportunity_type: String($row.find(".new-opp-item-opportunity-type").val() || "").trim(),
+        forecast: String($row.find(".new-opp-item-forecast").val() || "").trim(),
+        renewal_id: getRowRenewalId($row),
+        sales_stage: String($row.find(".new-opp-item-sales-stage").val() || "").trim(),
+        expected_date: String($row.find(".new-opp-item-expected-date").val() || "").trim(),
+        orc: $row.find(".new-opp-item-orc").is(":checked") ? 1 : 0,
+        commission_type: String($row.find(".new-opp-item-commission-type").val() || "").trim(),
+        rate_value: parseFloat($row.find(".new-opp-item-rate-value").val() || "0") || 0,
+      };
+    };
+
+    const getInlineItemDetailFields = ($row) => {
+      const baseValues = getRowDataSnapshot($row);
+      const sourceValues = { ...($row.data("sourceItemFields") || {}) };
+      const extraValues = { ...($row.data("extraItemFields") || {}) };
+      const manualValues = { ...($row.data("manualItemValues") || {}) };
+      const canonicalValues = { ...($row.data("currentItemValues") || {}) };
+      const merged = { ...sourceValues, ...canonicalValues, ...baseValues, ...manualValues, ...extraValues };
+
+      const labels = {
+        qty: "Qty",
+        rate: "Rate",
+        amount: "Amount",
+        brand: "Brand",
+        item_group: "Item Group",
+        description: "Description",
+        hsncode: "HSN Code",
+        spq_rate: "SPQ Rate",
+        spq_amount: "SPQ Amount",
+        margin: "Margin",
+        uom: "UOM",
+        opportunity_type: "Opportunity Type",
+        forecast: "Forecast",
+        renewal_id: "Renewal ID",
+        sales_stage: "Sales Stage",
+        expected_date: "Expected Date",
+        orc: "ORC",
+        commission_type: "Commission Type",
+        rate_value: "Rate Value",
+      };
+
+      const preferredOrder = [
+        "qty", "rate", "amount", "spq_rate", "spq_amount", "margin", "uom",
+        "brand", "item_group", "hsncode", "opportunity_type", "forecast",
+        "renewal_id", "sales_stage", "expected_date", "orc", "commission_type", "rate_value", "description",
+      ];
+
+      const keysInOrder = [
+        ...preferredOrder.filter((fieldname) => Object.prototype.hasOwnProperty.call(merged, fieldname)),
+        ...Object.keys(merged).filter((fieldname) => !preferredOrder.includes(fieldname) && fieldname !== "item_code" && fieldname !== "item_name" && fieldname !== "_extra_fields"),
+      ];
+
+      const formatValue = (fieldname, value) => {
+        if (value == null) return "";
+        if (fieldname === "orc") return Number(value) === 1 ? "Yes" : "No";
+        if (["qty", "rate", "amount", "spq_rate", "spq_amount", "margin", "rate_value"].includes(fieldname)) {
+          const num = Number(value);
+          return Number.isFinite(num) ? String(num) : "";
+        }
+        return String(value).trim();
+      };
+
+      return keysInOrder
+        .map((fieldname) => {
+          const displayValue = formatValue(fieldname, merged[fieldname]);
+          if (!displayValue) return null;
+          return {
+            fieldname,
+            label: labels[fieldname] || frappe.model.unscrub(fieldname),
+            value: displayValue,
+          };
+        })
+        .filter(Boolean);
+    };
+
+    const renderInlineItemDetails = ($row, expand = false) => {
+      const detailFields = getInlineItemDetailFields($row);
+      const $existingRow = $row.next(".new-opp-item-inline-details");
+      const $tableSummary = $row.find(".new-opp-item-table-summary");
+
+      if ($tableSummary.length) {
+        $tableSummary.text("").addClass("d-none");
+      }
+
+      if (!expand) {
+        if ($existingRow.length) $existingRow.remove();
+        return;
+      }
+
+      if (!detailFields.length) {
+        if ($existingRow.length) $existingRow.remove();
+        return;
+      }
+
+      const detailsHtml = detailFields
+        .map((entry) => {
+          const safeLabel = frappe.utils.escape_html(String(entry.label || "").trim());
+          const safeValue = frappe.utils.escape_html(String(entry.value || "").trim());
+          return `
+						<div class="new-opp-item-detail-pill">
+							<span class="text-muted">${safeLabel}:</span>
+							<span>${safeValue}</span>
+						</div>
+					`;
+        })
+        .join("");
+
+      if ($existingRow.length) {
+        $existingRow.find(".new-opp-item-inline-details-wrap").html(detailsHtml);
+        $existingRow.toggleClass("d-none", !expand);
+        return;
+      }
+
+      const detailsRow = `
+				<tr class="new-opp-item-inline-details ${expand ? "" : "d-none"}">
+					<td colspan="9">
+						<div class="new-opp-item-inline-details-wrap">${detailsHtml}</div>
+					</td>
+				</tr>
+			`;
+      $row.after(detailsRow);
+    };
+
+    const syncNewOppMainRowDisplay = ($row) => {
+      // Recover from older buggy state where first cell was accidentally hidden.
+      $row.children("td").first().show();
+
+      const canonicalValues = { ...($row.data("currentItemValues") || {}) };
+      const manualValues = { ...($row.data("manualItemValues") || {}) };
+      const stored = {
+        ...($row.data("sourceItemFields") || {}),
+        ...($row.data("extraItemFields") || {}),
+        ...canonicalValues,
+        ...manualValues,
+      };
+      const sanitizeText = (value) => {
+        const raw = String(value || "");
+        if (!raw) return "";
+        return frappe.utils.strip_html
+          ? String(frappe.utils.strip_html(raw) || "").trim()
+          : $("<div>").html(raw).text().trim();
+      };
+      const pickText = (selector, fallbackKey = "") => {
+        const $field = $row.find(selector);
+        const current = String($field.val() || "").trim();
+        if (current) return sanitizeText(current);
+
+        const manualVal = manualValues[fallbackKey];
+        if (manualVal !== undefined && manualVal !== null && String(manualVal).trim() !== "") {
+          return sanitizeText(manualVal);
+        }
+
+        const canonVal = String(canonicalValues[fallbackKey] ?? "").trim();
+        if (canonVal) return sanitizeText(canonVal);
+
+        return sanitizeText(stored[fallbackKey]);
+      };
+      const pickNumber = (selector, fallbackKey = "") => {
+        const $field = $row.find(selector);
+        const current = String($field.val() || "").trim();
+        if (current !== "") return parseNumber(current);
+
+        const manualVal = manualValues[fallbackKey];
+        if (manualVal !== undefined && manualVal !== null && manualVal !== "") {
+          return parseNumber(manualVal);
+        }
+        const canonVal = canonicalValues[fallbackKey];
+        if (canonVal !== undefined && canonVal !== null && canonVal !== "") {
+          return parseNumber(canonVal);
+        }
+        return parseNumber(stored[fallbackKey]);
+      };
+      const itemCodeControl = $row.data("itemCodeControl");
+      const itemCode = sanitizeText(itemCodeControl?.get_value?.() || $row.find(".new-opp-item-code").val() || stored.item_code || "");
+      const itemName = pickText(".new-opp-item-name", "item_name") || itemCode || "-";
+      const qty = pickNumber(".new-opp-item-qty", "qty");
+      const rate = pickNumber(".new-opp-item-rate", "rate");
+      const amount = pickNumber(".new-opp-item-amount", "amount") || (qty * rate);
+      const spqRate = pickNumber(".new-opp-item-spq-rate", "spq_rate");
+      const spqAmount = pickNumber(".new-opp-item-spq-amount", "spq_amount") || (qty * spqRate);
+      const margin = pickNumber(".new-opp-item-margin", "margin") || (amount - spqAmount);
+      const brand = pickText(".new-opp-item-brand", "brand");
+      const salesStage = pickText(".new-opp-item-sales-stage", "sales_stage");
+      const opportunityType = pickText(".new-opp-item-opportunity-type", "opportunity_type");
+      const forecast = pickText(".new-opp-item-forecast", "forecast");
+      const renewalId = getRowRenewalId($row) || String(stored.renewal_id || "").trim();
+      const expectedDate = pickText(".new-opp-item-expected-date", "expected_date");
+      const isOrc = $row.find(".new-opp-item-orc").is(":checked") || Number(stored.orc || 0) === 1;
+      const commissionType = pickText(".new-opp-item-commission-type", "commission_type");
+      const rateValue = pickText(".new-opp-item-rate-value", "rate_value");
+
+      $row.find(".new-opp-display-item-name").text(itemName).attr("title", itemName);
+      $row.find(".new-opp-display-item-code-sub").text(itemCode || "").attr("title", itemCode || "");
+      $row.find(".new-opp-display-brand").text(brand || "Others").attr("title", brand || "Others");
+      $row.find(".new-opp-display-qty").text(fmtInt(qty));
+      $row.find(".new-opp-display-rate").text(fmtCurrency(rate || 0));
+      $row.find(".new-opp-display-amount").text(fmtCurrency(amount || 0));
+      $row.find(".new-opp-display-spq-rate").text(fmtCurrency(spqRate || 0));
+      $row.find(".new-opp-display-spq-amount").text(fmtCurrency(spqAmount || 0));
+      $row.find(".new-opp-display-margin").text(fmtCurrency(margin || 0));
+      $row.find(".new-opp-display-sales-stage").text(salesStage || "-").attr("title", salesStage || "-");
+      $row.find(".new-opp-display-opportunity-type").text(opportunityType || "-").attr("title", opportunityType || "-");
+      $row.find(".new-opp-display-forecast").text(forecast || "-").attr("title", forecast || "-");
+      $row.find(".new-opp-display-renewal-id").text(renewalId || "-").attr("title", renewalId || "-");
+      $row.find(".new-opp-display-expected-date").text(expectedDate ? frappe.datetime.str_to_user(expectedDate) : "-");
+      $row.find(".new-opp-display-orc").text(isOrc ? "✓" : "-");
+      $row.find(".new-opp-display-commission-type").text(isOrc ? (commissionType || "-") : "-");
+      $row.find(".new-opp-display-rate-value").text(isOrc ? (rateValue || "-") : "-");
+    };
+
+    const toggleOrcDependentFields = ($row, preserveValues = false) => {
+      const isOrcEnabled = $row.find(".new-opp-item-orc").is(":checked");
+      const $commissionTypeCell = $row.find(".new-opp-display-commission-type").closest("td");
+      const $rateValueCell = $row.find(".new-opp-display-rate-value").closest("td");
+
+      $commissionTypeCell.toggle(isOrcEnabled);
+      $rateValueCell.toggle(isOrcEnabled);
+
+      if (!isOrcEnabled && !preserveValues) {
+        $row.find(".new-opp-item-commission-type").val("");
+        $row.find(".new-opp-item-rate-value").val("");
+      }
+
+      updateOrcDependentColumnVisibility();
+    };
+
+    const updateOrcDependentColumnVisibility = () => {
+      const $table = $scope.find("#new-opp-items-table-body").closest("table");
+      if (!$table.length) return;
+
+      const hasOrcEnabledRow = $scope
+        .find("#new-opp-items-table-body .new-opp-item-orc")
+        .toArray()
+        .some((el) => $(el).is(":checked"));
+
+      $table.find("thead th:nth-child(15), thead th:nth-child(16), tbody td:nth-child(15), tbody td:nth-child(16)").toggle(hasOrcEnabledRow);
+    };
+
+    const refreshNewOppItemsVisibility = () => {
+      const rowCount = $scope.find("#new-opp-items-table-body tr.new-opp-item-main-row").length;
+      const hasItems = rowCount > 0;
+      $scope.find("#new-opp-items-empty-state").toggleClass("d-none", hasItems);
+      $scope.find("#new-opp-items-table-wrap").toggleClass("d-none", !hasItems);
+      $scope.find("#new-opp-add-item-actions").toggleClass("d-none", !hasItems);
+      $scope.find("#new-opp-add-first-item").toggleClass("d-none", hasItems);
+    };
+
+    const removeItemMainRow = ($mainRow) => {
+      if (!$mainRow?.length) return;
+      let $sibling = $mainRow.next();
+      while ($sibling.length && ($sibling.hasClass("new-opp-item-inline-details") || $sibling.hasClass("new-opp-item-inline-editor"))) {
+        const $toRemove = $sibling;
+        $sibling = $sibling.next();
+        $toRemove.remove();
+      }
+      $mainRow.remove();
+      updateOrcDependentColumnVisibility();
+      refreshNewOppItemsVisibility();
+    };
+
+    const addItemRow = async (row = {}) => {
+      const itemCode = frappe.utils.escape_html(String(row.item_code || ""));
+      const itemName = frappe.utils.escape_html(String(row.item_name || ""));
+      const qty = Number(row.qty || 1);
+      const rate = Number(row.rate || 0);
+      const amount = Number(row.amount || (qty * rate));
+      const brand = frappe.utils.escape_html(String(row.brand || ""));
+      const itemGroup = frappe.utils.escape_html(String(row.item_group || ""));
+      const description = frappe.utils.escape_html(row.description || "").replace(/\n/g, "&#10;");
+      const hsncode = frappe.utils.escape_html(String(row.hsncode || row.hsn_code || row.gst_hsn_code || ""));
+      const spqRate = Number(row.spq_rate || 0);
+      const spqAmount = Number(row.spq_amount || (qty * spqRate));
+      const margin = Number(row.margin || ((qty * rate) - spqAmount));
+      const uom = frappe.utils.escape_html(String(row.uom || ""));
+      const supplier = frappe.utils.escape_html(String(row.supplier || row.supplier_name || ""));
+      const opportunityType = String(row.opportunity_type || row.custom_opportunity_type || "New").trim() || "New";
+      const forecast = String(row.forecast || row.custom_forecast || "Include").trim() || "Include";
+      const renewalId = frappe.utils.escape_html(String(row.renewal_id || ""));
+      const salesStage = String(row.sales_stage || row.status || "Initial Analysis").trim() || "Initial Analysis";
+      const expectedDate = frappe.utils.escape_html(String(row.expected_date || row.closure_date || ""));
+      const orc = Number(row.orc || 0) ? "checked" : "";
+      const commissionType = String(row.commission_type || "").trim();
+      const rateValue = frappe.utils.escape_html(String(row.rate_value || ""));
+
+      const opportunityTypeOptions = ["", "New", "Renewal", "Additional", "Add-on"]
+        .map((value) => `<option value="${frappe.utils.escape_html(value)}" ${value === opportunityType ? "selected" : ""}>${value || "Select"}</option>`)
+        .join("");
+
+      const forecastOptions = ["", "Include", "Exclude"]
+        .map((value) => `<option value="${frappe.utils.escape_html(value)}" ${value === forecast ? "selected" : ""}>${value || "Select"}</option>`)
+        .join("");
+
+      const salesStageOptions = [
+        "",
+        "Initial Analysis",
+        "POC/Demos/Webinar/Session",
+        "Prospecting",
+        "Proposal",
+        "Negotiation",
+        "Order Committed",
+        "Closed Won",
+        "Closed Lost",
+        "Dead",
+      ].map((value) => `<option value="${frappe.utils.escape_html(value)}" ${value === salesStage ? "selected" : ""}>${value || "Select"}</option>`).join("");
+
+      const commissionTypeOptions = ["", "Unit Rate", "Value"]
+        .map((value) => `<option value="${frappe.utils.escape_html(value)}" ${value === commissionType ? "selected" : ""}>${value || "Select"}</option>`)
+        .join("");
+
+      const tr = `
+				<tr class="new-opp-item-main-row">
+					<td>
+						<div class="line-item-title">
+							<div class="name new-opp-display-item-name" title="${itemName}">${itemName || "-"}</div>
+							<div class="sub new-opp-display-item-code-sub" title="${itemCode}">${itemCode}</div>
+						</div>
+						<div class="new-opp-item-code-link-control d-none"></div>
+						<div class="d-none new-opp-item-hidden-fields">
+							<input type="hidden" class="new-opp-item-code" value="${itemCode}">
+							<input type="hidden" class="new-opp-item-name" value="${itemName}" />
+							<input type="hidden" class="new-opp-item-brand" value="${brand}" />
+							<input type="hidden" class="new-opp-item-qty" value="${qty}">
+							<input type="hidden" class="new-opp-item-rate" value="${rate}">
+							<input type="hidden" class="new-opp-item-amount" value="${amount}">
+							<input type="hidden" class="new-opp-item-spq-rate" value="${spqRate}">
+							<input type="hidden" class="new-opp-item-spq-amount" value="${spqAmount}">
+							<input type="hidden" class="new-opp-item-margin" value="${margin}">
+							<input type="hidden" class="new-opp-item-sales-stage" value="${frappe.utils.escape_html(salesStage)}">
+							<input type="hidden" class="new-opp-item-opportunity-type" value="${frappe.utils.escape_html(opportunityType)}">
+							<input type="hidden" class="new-opp-item-forecast" value="${frappe.utils.escape_html(forecast)}">
+							<input type="hidden" class="new-opp-item-renewal-id" value="${renewalId}">
+							<input type="hidden" class="new-opp-item-expected-date" value="${expectedDate}">
+							<input type="checkbox" class="new-opp-item-orc d-none" ${orc}>
+							<input type="hidden" class="new-opp-item-commission-type" value="${frappe.utils.escape_html(commissionType)}">
+							<input type="hidden" class="new-opp-item-rate-value" value="${rateValue}">
+							<input type="hidden" class="new-opp-item-group" value="${itemGroup}" />
+							<input type="hidden" class="new-opp-item-description" value="${description}" />
+							<input type="hidden" class="new-opp-item-hsncode" value="${hsncode}" />
+							<input type="hidden" class="new-opp-item-uom" value="${uom}" />
+							<input type="hidden" class="new-opp-item-supplier" value="${supplier}" />
+						</div>
+						<div class="new-opp-item-table-summary text-muted d-none" style="margin-top: 4px; font-size: 12px;"></div>
+					</td>
+					<td class="line-items-center"><span class="new-opp-display-qty">${fmtInt(qty)}</span></td>
+					<td class="line-items-center"><span class="new-opp-display-rate">${fmtCurrency(rate)}</span></td>
+					<td class="line-items-center"><span class="new-opp-display-amount">${fmtCurrency(amount)}</span></td>
+					<td class="line-items-center"><span class="new-opp-display-spq-rate">${fmtCurrency(spqRate)}</span></td>
+					<td class="line-items-center"><span class="new-opp-display-margin">${fmtCurrency(margin)}</span></td>
+					<td><span class="cell-ellipsis new-opp-display-forecast" title="${frappe.utils.escape_html(forecast)}">${frappe.utils.escape_html(forecast || "-")}</span></td>
+					<td><span class="cell-ellipsis new-opp-display-sales-stage" title="${frappe.utils.escape_html(salesStage)}">${frappe.utils.escape_html(salesStage || "-")}</span></td>
+					<td class="actions-col line-items-center">
+						<button type="button" class="item-row-edit-btn new-opp-edit-row" title="Edit this item"><i class="fa fa-pencil"></i></button>
+						<button type="button" class="item-row-delete-btn new-opp-delete-row" title="Delete this item" style="margin-left:4px;">
+							<i class="fa fa-trash" style="color:#e74c3c;"></i>
+						</button>
+					</td>
+				</tr>
+			`;
+      const $tbody = $scope.find("#new-opp-items-table-body");
+      $tbody.append(tr);
+      const $row = $tbody.find("tr").last();
+      $row.data("sourceItemFields", { ...row });
+      $row.data("extraItemFields", row._extra_fields || row.extra_fields || {});
+      $row.data("_autofillLockedUntil", Date.now() + 1500);
+      $row.data("currentItemValues", {
+        item_code: String(row.item_code || "").trim(),
+        item_name: String(row.item_name || "").trim(),
+        qty,
+        rate,
+        amount,
+        brand: String(row.brand || "").trim(),
+        item_group: String(row.item_group || "").trim(),
+        description: String(row.description || "").trim(),
+        hsncode: String(row.hsncode || row.hsn_code || row.gst_hsn_code || "").trim(),
+        spq_rate: spqRate,
+        spq_amount: spqAmount,
+        margin,
+        uom: String(row.uom || "").trim(),
+        supplier: String(row.supplier || row.supplier_name || "").trim(),
+        opportunity_type: opportunityType,
+        forecast,
+        renewal_id: String(row.renewal_id || "").trim(),
+        sales_stage: salesStage,
+        expected_date: String(row.expected_date || row.closure_date || "").trim(),
+        orc: Number(row.orc || 0) ? 1 : 0,
+        commission_type: String(row.commission_type || "").trim(),
+        rate_value: String(row.rate_value || "").trim(),
+      });
+      syncNewOppMainRowDisplay($row);
+
+      if (frappe?.ui?.form?.make_control) {
+        const $holder = $row.find(".new-opp-item-code-link-control");
+        if ($holder.length) {
+          $row.data("_skipNextItemAutofill", true);
+          const itemCodeControl = frappe.ui.form.make_control({
+            parent: $holder,
+            df: {
+              fieldtype: "Link",
+              fieldname: "item_code",
+              options: "Item",
+              label: "",
+              placeholder: __("Item code"),
+              get_query: () => ({
+                filters: { disabled: 0 },
+              }),
+              onchange: async () => {
+                if ($row.data("_skipNextItemAutofill")) {
+                  $row.removeData("_skipNextItemAutofill");
+                  return;
+                }
+                if ($row.data("_suppressItemAutofill")) return;
+                await autofillItemRowByCode($row);
+              },
+            },
+            render_input: true,
+          });
+
+          $row.data("_suppressItemAutofill", true);
+          itemCodeControl.set_value(String(row.item_code || "").trim());
+          setTimeout(() => {
+            $row.removeData("_suppressItemAutofill");
+          }, 500);
+          $row.data("itemCodeControl", itemCodeControl);
+          this.configureItemAdvancedSearch(itemCodeControl);
+          this.attachInlineLinkPortal(itemCodeControl);
+        }
+
+        const $renewalHolder = $row.find(".new-opp-item-renewal-link-control");
+        if ($renewalHolder.length) {
+          const renewalDoctype = (await getRenewalDoctype()) || "Renewal List";
+          const customerFilterField = await getRenewalCustomerFilterField();
+
+          const renewalIdControl = frappe.ui.form.make_control({
+            parent: $renewalHolder,
+            df: {
+              fieldtype: "Link",
+              fieldname: "renewal_id",
+              options: renewalDoctype,
+              label: "",
+              placeholder: __("Renewal ID"),
+              get_query: () => {
+                const customerName = String(me.getNewOpportunityPartyName() || "").trim();
+                if (!customerName || !customerFilterField) {
+                  return {};
+                }
+                return {
+                  filters: {
+                    [customerFilterField]: customerName,
+                  },
+                };
+              },
+            },
+            render_input: true,
+          });
+
+          renewalIdControl.set_value(String(row.renewal_id || "").trim());
+          renewalIdControl.$input?.addClass("new-opp-item-renewal-id");
+          $row.data("renewalIdControl", renewalIdControl);
+          this.attachInlineLinkPortal(renewalIdControl);
+        }
+      }
+
+      toggleOrcDependentFields($row, true);
+      renderInlineItemDetails($row, false);
+
+      // For new blank rows, open editor immediately so first fields are visible.
+      const hasInitialItem = String(row.item_code || row.item_name || "").trim();
+      if (!hasInitialItem) {
+        setTimeout(() => {
+          $row.find(".new-opp-edit-row").trigger("click");
+        }, 0);
+      }
+
+      me._newOppItemWizardAutoOpened = true;
+      refreshNewOppItemsVisibility();
+
+    };
+
+    this._addNewOppItemRow = addItemRow;
+
+    const recalcItemAmount = ($row) => {
+      const qty = parseNumber($row.find(".new-opp-item-qty").val());
+      const rate = parseNumber($row.find(".new-opp-item-rate").val());
+      const spqRate = parseNumber($row.find(".new-opp-item-spq-rate").val());
+      const amount = qty * rate;
+      const spqAmount = qty * spqRate;
+      $row.find(".new-opp-item-amount").val(amount.toFixed(2));
+      $row.find(".new-opp-item-spq-amount").val(spqAmount.toFixed(2));
+      $row.find(".new-opp-item-margin").val((amount - spqAmount).toFixed(2));
+    };
+
+    const autofillItemRowByCode = async ($row, codeValue = "") => {
+      const lockUntil = Number($row?.data("_autofillLockedUntil") || 0);
+      if (lockUntil && Date.now() < lockUntil) return;
+      if ($row?.data("_suppressItemAutofill")) return;
+
+      const itemCode = String(codeValue || getRowItemCode($row) || "").trim();
+      if (!itemCode) return;
+
+      const itemMeta = await me.getItemAutofill(itemCode);
+      if (!itemMeta) return;
+
+      const setValue = (selector, value) => {
+        const $field = $row.find(selector);
+        if (!$field.length) return;
+        $field.val(value || "");
+      };
+
+      setValue(".new-opp-item-name", itemMeta.item_name || "");
+      setValue(".new-opp-item-description", itemMeta.description || "");
+      setValue(".new-opp-item-brand", itemMeta.brand || "");
+      setValue(".new-opp-item-group", itemMeta.item_group || "");
+      setValue(".new-opp-item-uom", itemMeta.uom || "");
+      setValue(".new-opp-item-hsncode", itemMeta.hsncode || "");
+      setValue(".new-opp-item-supplier", itemMeta.default_supplier || itemMeta.supplier || "");
+
+      $row.find(".new-opp-item-rate").val(Number(itemMeta.rate || 0));
+      $row.find(".new-opp-item-spq-rate").val(Number(itemMeta.buying_rate || 0));
+      $row.data("currentItemValues", {
+        ...($row.data("currentItemValues") || {}),
+        item_code: itemCode,
+        item_name: String(itemMeta.item_name || "").trim(),
+        brand: String(itemMeta.brand || "").trim(),
+        item_group: String(itemMeta.item_group || "").trim(),
+        description: String(toPlainText(itemMeta.description || "") || "").trim(),
+        uom: String(itemMeta.uom || "").trim(),
+        hsncode: String(itemMeta.hsncode || "").trim(),
+        supplier: String(itemMeta.default_supplier || itemMeta.supplier || "").trim(),
+        rate: Number(itemMeta.rate || 0),
+        spq_rate: Number(itemMeta.buying_rate || 0),
+      });
+
+      recalcItemAmount($row);
+      syncNewOppMainRowDisplay($row);
+    };
+
+    const pickRenewalPresetForNew = async (opportunityType = "Renewal") => {
+      const customerName = String(me.getNewOpportunityPartyName() || "").trim();
+      if (!customerName) {
+        frappe.msgprint(__("Please select a Customer first."));
+        return null;
+      }
+      return await me.pickRenewalPresetItem(opportunityType, customerName);
+    };
+
+    const openDatePicker = (inputEl) => {
+      if (!inputEl || inputEl.disabled || inputEl.readOnly) return;
+      try {
+        if (typeof inputEl.showPicker === "function") {
+          inputEl.showPicker();
+          return;
+        }
+      } catch (e) {
+        // no-op fallback below
+      }
+
+      try {
+        inputEl.focus();
+      } catch (e) {
+        // no-op
+      }
+    };
+
+    me._newOppContactMeta = me._newOppContactMeta || {};
+    me._newOppContactPhoneReq = me._newOppContactPhoneReq || {};
+    me._newOppContactExpanded = me._newOppContactExpanded || {};
+    me._newOppContactList = Array.isArray(me._newOppContactList) ? me._newOppContactList : [];
+
+    const resolveSalesPersonContact = async (salesPersonName = "", seed = {}) => {
+      const salesPersonValue = String(salesPersonName || "").trim();
+      if (!salesPersonValue) {
+        return { mobile_no: "", email_id: "" };
+      }
+
+      let mobileNo = String(seed?.mobile_no || seed?.mobile || seed?.contact_mobile || "").trim();
+      let emailId = String(seed?.email_id || seed?.email || seed?.contact_email || "").trim();
+      let employeeId = String(seed?.employee || seed?.employee_id || "").trim();
+      let userId = String(seed?.user_id || seed?.user || "").trim();
+
+      try {
+        const salesRes = await frappe.db.get_value(
+          "Sales Person",
+          salesPersonValue,
+          ["employee"]
+        );
+        const salesMsg = salesRes?.message || {};
+        if (!employeeId) {
+          employeeId = String(salesMsg.employee || "").trim();
+        }
+      } catch (e) {
+        // no-op
+      }
+
+      if ((!mobileNo || !emailId) && !employeeId) {
+        try {
+          const employeeRows = await frappe.db.get_list("Employee", {
+            fields: ["name", "cell_number", "company_email", "personal_email", "user_id"],
+            filters: { employee_name: salesPersonValue },
+            limit: 1,
+          });
+          const employeeRow = Array.isArray(employeeRows) ? employeeRows[0] : null;
+          if (employeeRow) {
+            employeeId = String(employeeRow.name || "").trim();
+            if (!mobileNo) {
+              mobileNo = String(employeeRow.cell_number || "").trim();
+            }
+            if (!emailId) {
+              emailId = String(employeeRow.company_email || employeeRow.personal_email || "").trim();
+            }
+            if (!userId) {
+              userId = String(employeeRow.user_id || "").trim();
+            }
+          }
+        } catch (e) {
+          // no-op
+        }
+      }
+
+      if ((!mobileNo || !emailId) && employeeId) {
+        try {
+          const employeeRes = await frappe.db.get_value(
+            "Employee",
+            employeeId,
+            ["cell_number", "personal_email", "company_email", "user_id"]
+          );
+          const employeeMsg = employeeRes?.message || {};
+          if (!mobileNo) {
+            mobileNo = String(employeeMsg.cell_number || "").trim();
+          }
+          if (!emailId) {
+            emailId = String(employeeMsg.company_email || employeeMsg.personal_email || "").trim();
+          }
+          if (!userId) {
+            userId = String(employeeMsg.user_id || "").trim();
+          }
+        } catch (e) {
+          // no-op
+        }
+      }
+
+      if (!userId && salesPersonValue.includes("@")) {
+        userId = salesPersonValue;
+      }
+
+      if ((!mobileNo || !emailId) && userId) {
+        try {
+          const userRes = await frappe.db.get_value(
+            "User",
+            userId,
+            ["mobile_no", "phone", "email", "name"]
+          );
+          const userMsg = userRes?.message || {};
+          if (!mobileNo) {
+            mobileNo = String(userMsg.mobile_no || userMsg.phone || "").trim();
+          }
+          if (!emailId) {
+            emailId = String(userMsg.email || userMsg.name || "").trim();
+          }
+        } catch (e) {
+          // no-op
+        }
+      }
+
+      return {
+        mobile_no: mobileNo,
+        email_id: emailId,
+      };
+    };
+
+    const prefillSalesTeamFromCustomer = async () => {
+      me._newOppSalesPrefillReq = Number(me._newOppSalesPrefillReq || 0) + 1;
+      const requestId = me._newOppSalesPrefillReq;
+
+      const customerName = String(me.getNewOpportunityPartyName() || "").trim();
+      if (!customerName) {
+        me.setNewOpportunitySalesTeam([]);
+        if (me._newOppSalesPersonControl?.set_value) {
+          me._newOppSalesPersonControl.set_value("");
+        }
+        $(me.page.wrapper).find("#new-opp-sales-person-display").html("");
+        return;
+      }
+
+      try {
+        const customerDoc = await frappe.db.get_doc("Customer", customerName);
+        if (requestId !== me._newOppSalesPrefillReq) return;
+        if (String(me.getNewOpportunityPartyName() || "").trim() !== customerName) return;
+
+        const rows = Array.isArray(customerDoc?.sales_team) ? customerDoc.sales_team : [];
+        const salesPeople = rows
+          .map((row) => {
+            const salesPerson = String(row?.sales_person || "").trim();
+            if (!salesPerson) return null;
+
+            return {
+              sales_person: salesPerson,
+              mobile_no: String(row?.mobile_no || row?.mobile || row?.contact_mobile || "").trim(),
+              email_id: String(row?.email_id || row?.email || row?.contact_email || "").trim(),
+              employee: String(row?.employee || row?.employee_id || "").trim(),
+              user_id: String(row?.user_id || row?.user || "").trim(),
+              allocated_percentage: 100,
+            };
+          })
+          .filter(Boolean);
+
+        await Promise.all(
+          salesPeople.map(async (entry) => {
+            if (entry.mobile_no && entry.email_id) return;
+            const resolved = await resolveSalesPersonContact(entry.sales_person, entry);
+            entry.mobile_no = String(entry.mobile_no || resolved.mobile_no || "").trim();
+            entry.email_id = String(entry.email_id || resolved.email_id || "").trim();
+          })
+        );
+
+        if (requestId !== me._newOppSalesPrefillReq) return;
+        if (String(me.getNewOpportunityPartyName() || "").trim() !== customerName) return;
+
+        me.setNewOpportunitySalesTeam(salesPeople);
+
+        // Pre-populate the inline sales person field with the first sales person
+        const firstEntry = salesPeople[0];
+        if (firstEntry?.sales_person) {
+          if (me._newOppSalesPersonControl?.set_value) {
+            me._newOppSalesPersonControl.set_value(firstEntry.sales_person);
+          }
+          const $display = $(me.page.wrapper).find("#new-opp-sales-person-display");
+          if ($display.length) {
+            const safeName = frappe.utils.escape_html(firstEntry.sales_person);
+            const safeMobile = frappe.utils.escape_html(firstEntry.mobile_no || "");
+            const safeEmail = frappe.utils.escape_html(firstEntry.email_id || "");
+            me._newOppSalesPersonExpanded = false;
+            $display.html(`
+							<div class="new-opp-contact-entry" data-sales-person-inline="${safeName}">
+								<div class="new-opp-contact-entry-top">
+									<span class="new-opp-contact-entry-name" title="${safeName}">
+										<span class="new-opp-sales-person-name-toggle">${safeName}</span>
+									</span>
+								</div>
+								<div class="new-opp-contact-entry-details d-none">
+									${safeMobile ? `<div class="new-opp-contact-entry-meta" title="${safeMobile}">${safeMobile}</div>` : ""}
+									${safeEmail ? `<div class="new-opp-contact-entry-meta" title="${safeEmail}">${safeEmail}</div>` : ""}
+									${!safeMobile && !safeEmail ? `<div class="new-opp-contact-entry-meta text-muted">No details</div>` : ""}
+								</div>
+							</div>
+						`);
+          }
+        }
+      } catch (e) {
+        if (requestId !== me._newOppSalesPrefillReq) return;
+        me.setNewOpportunitySalesTeam([]);
+      }
+    };
+
+    const renderContactMiniList = () => {
+      const $display = $scope.find("#new-opp-contact-display");
+      if (!$display.length) return;
+
+      const uniqueContacts = Array.from(new Set(
+        (Array.isArray(me._newOppContactList) ? me._newOppContactList : [])
+          .map((value) => String(value || "").trim())
+          .filter(Boolean)
+      ));
+
+      me._newOppSelectedContact = uniqueContacts[0] || "";
+
+      uniqueContacts.forEach((contactValue) => {
+        if (!contactValue) return;
+        if (me._newOppContactMeta?.[contactValue]?._loaded) return;
+        if (me._newOppContactPhoneReq?.[contactValue]) return;
+
+        me._newOppContactPhoneReq[contactValue] = true;
+        frappe.db.get_value("Contact", contactValue, ["full_name", "first_name", "last_name", "mobile_no", "phone", "email_id"])
+          .then((res) => {
+            const fullName = String(
+              res?.message?.full_name
+              || [res?.message?.first_name, res?.message?.last_name].filter(Boolean).join(" ")
+              || ""
+            ).trim();
+            const phone = String(res?.message?.mobile_no || res?.message?.phone || "").trim();
+            const email = String(res?.message?.email_id || "").trim();
+            me._newOppContactMeta[contactValue] = { full_name: fullName, phone, email, _loaded: true };
+            renderContactMiniList();
+          })
+          .catch(() => {
+            me._newOppContactMeta[contactValue] = { full_name: "", phone: "", email: "", _loaded: true };
+          })
+          .finally(() => {
+            delete me._newOppContactPhoneReq[contactValue];
+          });
+      });
+
+      if (!uniqueContacts.length) {
+        $display.html('<span class="new-opp-contact-empty">No contacts added.</span>');
+        return;
+      }
+
+      const contactsHtml = uniqueContacts
+        .map((contactValue) => {
+          const displayName = String(me._newOppContactMeta?.[contactValue]?.full_name || "").trim();
+          const safeContact = frappe.utils.escape_html(contactValue);
+          const safeDisplayName = frappe.utils.escape_html(displayName || "Contact");
+          const phoneValue = String(me._newOppContactMeta?.[contactValue]?.phone || "").trim();
+          const emailValue = String(me._newOppContactMeta?.[contactValue]?.email || "").trim();
+          const safePhone = frappe.utils.escape_html(phoneValue);
+          const safeEmail = frappe.utils.escape_html(emailValue);
+          const details = [safePhone, safeEmail].filter(Boolean).join(" • ");
+          const isTpoc = Number(me._newOppContactMeta?.[contactValue]?.tpoc || 0) === 1;
+          const isExpanded = Boolean(me._newOppContactExpanded?.[contactValue]);
+          return `
+            <div class="new-opp-contact-entry" data-contact="${safeContact}">
+              <div class="new-opp-contact-entry-top">
+                <span class="new-opp-contact-entry-name" title="${safeDisplayName}">
+                  <i class="fa fa-check-circle new-opp-contact-tpoc ${isTpoc ? "is-active" : "is-inactive"}" title="POC"></i>
+                  <span class="new-opp-contact-name-toggle">${safeDisplayName}</span>
+                  <i class="fa fa-trash new-opp-contact-delete" title="Delete" style="margin-left:8px;cursor:pointer;"></i>
+                </span>
+              </div>
+              <div class="new-opp-contact-entry-details ${isExpanded ? "" : "d-none"}">
+                ${phoneValue ? `<div class="new-opp-contact-entry-meta" title="${safePhone}">${safePhone}</div>` : ""}
+                ${emailValue ? `<div class="new-opp-contact-entry-meta" title="${safeEmail}">${safeEmail}</div>` : ""}
+                ${!details ? `<div class="new-opp-contact-entry-meta text-muted">No details</div>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      $display.html(contactsHtml);
+    };
+
+    const validateMinimumContacts = async () => {
+      const contactIds = Array.from(new Set(
+        (Array.isArray(me._newOppContactList) ? me._newOppContactList : [])
+          .map((value) => String(value || "").trim())
+          .filter(Boolean)
+      ));
+
+      if (contactIds.length < 2) {
+        frappe.msgprint(__("Please add at least 2 contact persons."));
+        return false;
+      }
+
+      const details = await Promise.all(contactIds.map(async (contactId) => {
+        const cached = me._newOppContactMeta?.[contactId] || {};
+        let fullName = String(cached.full_name || "").trim();
+        let phone = String(cached.phone || "").trim();
+
+        if (!fullName || !phone) {
+          try {
+            const res = await frappe.db.get_value("Contact", contactId, [
+              "full_name",
+              "first_name",
+              "last_name",
+              "mobile_no",
+              "phone",
+            ]);
+            const msg = res?.message || {};
+            fullName = String(
+              fullName
+              || msg.full_name
+              || [msg.first_name, msg.last_name].filter(Boolean).join(" ")
+              || contactId
+            ).trim();
+            phone = String(phone || msg.mobile_no || msg.phone || "").trim();
+          } catch (e) {
+            fullName = fullName || contactId;
+          }
+        }
+
+        return {
+          contact_id: contactId,
+          full_name: fullName || contactId,
+          phone,
+        };
+      }));
+
+      const names = details
+        .map((entry) => String(entry.full_name || "").trim().toLowerCase())
+        .filter(Boolean);
+
+      const phones = details
+        .map((entry) => String(entry.phone || "").replace(/\s+/g, "").trim())
+        .filter(Boolean);
+
+      if (new Set(names).size < 2) {
+        frappe.msgprint(__("Please select 2 contacts with different names."));
+        return false;
+      }
+
+      if (phones.length < 2) {
+        frappe.msgprint(__("Both contacts must have mobile numbers."));
+        return false;
+      }
+
+      if (new Set(phones).size < 2) {
+        frappe.msgprint(__("Please select 2 contacts with different mobile numbers."));
+        return false;
+      }
+
+      return true;
+    };
+
+    $scope
+      .off("new-opp-contact-changed")
+      .on("new-opp-contact-changed", function () {
+        renderContactMiniList();
+      });
+
+    const renderSalesTeamMiniList = () => {
+      const $display = $scope.find("#new-opp-sales-team-display");
+      if (!$display.length) return;
+
+      const salesTeamList = me.getNewOpportunitySalesTeam();
+      if (!salesTeamList.length) {
+        $display.html('<span class="new-opp-contact-empty">No sales person selected.</span>');
+        return;
+      }
+
+      const html = salesTeamList
+        .map((entry) => {
+          const salesPersonValue = String(entry?.sales_person || "").trim();
+          const mobileNo = String(entry?.mobile_no || "").trim();
+          const emailId = String(entry?.email_id || "").trim();
+          const allocatedPercentage = Number(entry?.allocated_percentage || 100) || 100;
+
+          const safeValue = frappe.utils.escape_html(salesPersonValue || "Sales Person");
+          const safeMobile = frappe.utils.escape_html(mobileNo);
+          const safeEmail = frappe.utils.escape_html(emailId);
+          const safeAllocated = frappe.utils.escape_html(`${allocatedPercentage}%`);
+          return `
+            <div class="new-opp-contact-entry" data-sales-person="${safeValue}">
+              <div class="new-opp-contact-entry-top">
+                <span class="new-opp-contact-entry-name" title="${safeValue}">
+                  <span class="new-opp-sales-name">${safeValue}</span>
+                </span>
+                <i class="fa fa-trash new-opp-sales-delete" title="Delete"></i>
+              </div>
+              <div class="new-opp-contact-entry-details">
+                ${mobileNo ? `<div class="new-opp-contact-entry-meta" title="${safeMobile}">${safeMobile}</div>` : ""}
+                ${emailId ? `<div class="new-opp-contact-entry-meta" title="${safeEmail}">${safeEmail}</div>` : ""}
+                <div class="new-opp-contact-entry-meta" title="Allocation ${safeAllocated}">Allocation: ${safeAllocated}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      $display.html(html);
+    };
+
+    $scope
+      .off("new-opp-sales-team-changed")
+      .on("new-opp-sales-team-changed", function () {
+        renderSalesTeamMiniList();
+      });
+
+    if (me._newOppPartyControl?.$input?.length) {
+      me._newOppPartyControl.$input
+        .off("change.newOppSalesPrefill")
+        .on("change.newOppSalesPrefill", function () {
+          prefillSalesTeamFromCustomer();
+        });
+
+      me._newOppPartyControl.$input
+        .off("awesomplete-selectcomplete.newOppSalesPrefill link-change.newOppSalesPrefill")
+        .on("awesomplete-selectcomplete.newOppSalesPrefill link-change.newOppSalesPrefill", function () {
+          prefillSalesTeamFromCustomer();
+        });
+    }
+
+    if (me._newOppPartyControl && !me._newOppPartyControl._salesPrefillHooked) {
+      const existingOnChange = me._newOppPartyControl.df.onchange;
+      me._newOppPartyControl.df.onchange = function () {
+        if (typeof existingOnChange === "function") {
+          existingOnChange.call(this);
+        }
+        prefillSalesTeamFromCustomer();
+      };
+      me._newOppPartyControl._salesPrefillHooked = true;
+    }
+
+    $scope
+      .off("new-opp-party-changed")
+      .on("new-opp-party-changed", function () {
+        prefillSalesTeamFromCustomer();
+      });
+
+    $scope
+      .off("click", ".new-opp-contact-tpoc")
+      .on("click", ".new-opp-contact-tpoc", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const contactValue = String($(this).closest(".new-opp-contact-entry").data("contact") || "").trim();
+        if (!contactValue) return;
+
+        const isTpoc = Number(me._newOppContactMeta?.[contactValue]?.tpoc || 0) === 1;
+        me._newOppContactMeta[contactValue] = {
+          ...(me._newOppContactMeta?.[contactValue] || {}),
+          tpoc: isTpoc ? 0 : 1,
+        };
+        renderContactMiniList();
+      });
+
+    $scope
+      .off("click", ".new-opp-contact-name-toggle")
+      .on("click", ".new-opp-contact-name-toggle", function (e) {
+        e.preventDefault();
+        const contactValue = String($(this).closest(".new-opp-contact-entry").data("contact") || "").trim();
+        if (!contactValue) return;
+        me._newOppContactExpanded[contactValue] = !Boolean(me._newOppContactExpanded[contactValue]);
+        renderContactMiniList();
+      });
+
+    $scope
+      .off("click", ".new-opp-contact-delete")
+      .on("click", ".new-opp-contact-delete", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const contactValue = String($(this).closest(".new-opp-contact-entry").data("contact") || "").trim();
+        if (!contactValue) return;
+
+        removeContactValue(contactValue);
+
+        if (String(me._newOppSelectedContact || "").trim() === contactValue) {
+          me._newOppSelectedContact = "";
+        }
+        delete me._newOppContactExpanded[contactValue];
+
+        renderContactMiniList();
+      });
+
+    $scope
+      .off("click", ".new-opp-sales-delete")
+      .on("click", ".new-opp-sales-delete", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const salesPersonValue = String($(this).closest(".new-opp-contact-entry").data("sales-person") || "").trim();
+        if (!salesPersonValue) return;
+
+        const nextValues = me
+          .getNewOpportunitySalesTeam()
+          .filter((entry) => String(entry?.sales_person || "").trim() !== salesPersonValue);
+
+        me.setNewOpportunitySalesTeam(nextValues);
+        renderSalesTeamMiniList();
+      });
+
+    $scope
+      .off("new-opp-items-visibility-refresh")
+      .on("new-opp-items-visibility-refresh", function () {
+        refreshNewOppItemsVisibility();
+      });
+
+    $scope
+      .off("click", "#new-opp-add-item")
+      .on("click", "#new-opp-add-item", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard();
+      });
+
+    $scope
+      .off("click", "#new-opp-add-first-item")
+      .on("click", "#new-opp-add-first-item", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard();
+      });
+
+    $scope
+      .off("click", "#new-opp-add-item-wizard")
+      .on("click", "#new-opp-add-item-wizard", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard();
+      });
+
+    $scope
+      .off("click", "#new-opp-add-item-renewal")
+      .on("click", "#new-opp-add-item-renewal", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard("Renewal");
+      });
+
+    $scope
+      .off("click", "#new-opp-add-item-additional")
+      .on("click", "#new-opp-add-item-additional", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard("Additional");
+      });
+
+
+    $scope
+      .off("click", ".new-opp-remove-item")
+      .on("click", ".new-opp-remove-item", function (e) {
+        e.preventDefault();
+        const $mainRow = $(this).closest("tr.new-opp-item-main-row");
+        removeItemMainRow($mainRow);
+      });
+
+    $scope
+      .off("click", ".new-opp-delete-row")
+      .on("click", ".new-opp-delete-row", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const $mainRow = $(this).closest("tr.new-opp-item-main-row");
+        if (!$mainRow.length) return;
+
+        frappe.confirm(
+          __("Are you sure you want to delete this item row?"),
+          () => {
+            removeItemMainRow($mainRow);
+          }
+        );
+      });
+
+    $scope
+      .off("click", ".new-opp-edit-row")
+      .on("click", ".new-opp-edit-row", async function (e) {
+        e.preventDefault();
+        const $rowElement = $(this).closest("tr.new-opp-item-main-row");
+        if (!$rowElement.length) return;
+        me.setActiveNewOppRowHighlight($rowElement);
+
+        // Collect row data for edit mode
+        const stored = {
+          ...($rowElement.data("sourceItemFields") || {}),
+          ...($rowElement.data("extraItemFields") || {}),
+          ...($rowElement.data("currentItemValues") || {}),
+          ...($rowElement.data("manualItemValues") || {}),
+        };
+
+        const editItemData = {
+          opportunity_type: String(stored.opportunity_type || "New").trim() || "New",
+          item_code: String(stored.item_code || "").trim(),
+          item_name: String(stored.item_name || "").trim(),
+          qty: Number(stored.qty || 1),
+          rate: Number(stored.rate || 0),
+          amount: Number(stored.amount || 0),
+          brand: String(stored.brand || "").trim(),
+          item_group: String(stored.item_group || "").trim(),
+          description: String(stored.description || "").trim(),
+          hsncode: String(stored.hsncode || "").trim(),
+          spq_rate: Number(stored.spq_rate || 0),
+          spq_amount: Number(stored.spq_amount || 0),
+          margin: Number(stored.margin || 0),
+          uom: String(stored.uom || "").trim(),
+          supplier: String(stored.supplier || stored.supplier_name || "").trim(),
+          forecast: String(stored.forecast || "Include").trim() || "Include",
+          renewal_id: String(stored.renewal_id || "").trim(),
+          sales_stage: String(stored.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+          expected_date: String(stored.expected_date || "").trim(),
+          orc: Number(stored.orc || 0) ? 1 : 0,
+          commission_type: String(stored.commission_type || "").trim(),
+          rate_value: Number(stored.rate_value || 0),
+          _rowElement: $rowElement,  // Pass row element for update
+        };
+
+        me.openNewOppItemWizard(null, editItemData);
+      });
+
+    $scope
+      .off("input", ".new-opp-item-qty, .new-opp-item-rate, .new-opp-item-spq-rate")
+      .on("input", ".new-opp-item-qty, .new-opp-item-rate, .new-opp-item-spq-rate", function () {
+        recalcItemAmount($(this).closest("tr"));
+      });
+
+    $scope
+      .off("change", ".new-opp-item-orc")
+      .on("change", ".new-opp-item-orc", function () {
+        toggleOrcDependentFields($(this).closest("tr"));
+      });
+
+    $scope
+      .off("click", "input[type='date']")
+      .on("click", "input[type='date']", function () {
+        openDatePicker(this);
+      });
+
+    $scope
+      .off("input", ".new-opp-item-qty, .new-opp-item-rate, .new-opp-item-spq-rate")
+      .on("input", ".new-opp-item-qty, .new-opp-item-rate, .new-opp-item-spq-rate", function () {
+        recalcItemAmount($(this).closest("tr"));
+      });
+
+    $scope
+      .off("change", ".new-opp-item-orc")
+      .on("change", ".new-opp-item-orc", function () {
+        toggleOrcDependentFields($(this).closest("tr"));
+      });
+
+    $scope
+      .off("click", "input[type='date']")
+      .on("click", "input[type='date']", function () {
+        openDatePicker(this);
+      });
+
+    $scope
+      .off("focusin", "input[type='date']")
+      .on("focusin", "input[type='date']", function () {
+        openDatePicker(this);
+      });
+
+    $scope
+      .off("input", ".new-opp-item-code")
+      .on("input", ".new-opp-item-code", function () {
+        const $row = $(this).closest("tr");
+        const itemCode = getRowItemCode($row);
+        const existingTimer = $row.data("itemCodeAutofillTimer");
+        if (existingTimer) clearTimeout(existingTimer);
+
+        if (!itemCode) return;
+        const timer = setTimeout(() => {
+          autofillItemRowByCode($row, itemCode);
+        }, 250);
+        $row.data("itemCodeAutofillTimer", timer);
+      });
+
+    $scope
+      .off("change blur", ".new-opp-item-code")
+      .on("change blur", ".new-opp-item-code", async function () {
+        const $row = $(this).closest("tr");
+        const itemCode = getRowItemCode($row);
+        await autofillItemRowByCode($row, itemCode);
+      });
+
+    $scope
+      .off("awesomplete-selectcomplete link-change", ".new-opp-item-code")
+      .on("awesomplete-selectcomplete link-change", ".new-opp-item-code", async function () {
+        const $row = $(this).closest("tr");
+        const itemCode = getRowItemCode($row);
+        await autofillItemRowByCode($row, itemCode);
+      });
+
+    $scope
+      .off("click", "#new-opp-contact-quick-add")
+      .on("click", "#new-opp-contact-quick-add", function (e) {
+        e.preventDefault();
+        const selectedCustomer = me.getNewOpportunityPartyName();
+        if (!selectedCustomer) {
+          frappe.msgprint(__("Please select a Customer first."));
+          return;
+        }
+
+        const dialog = new frappe.ui.Dialog({
+          title: __("Add Contact Person"),
+          fields: [
+            {
+              label: "Contact",
+              fieldname: "contact_person",
+              fieldtype: "Link",
+              options: "Contact",
+              reqd: 1,
+              get_query: () => ({
+                filters: { company_name: selectedCustomer },
+              }),
+            },
+            {
+              label: "Mobile No",
+              fieldname: "mobile_no",
+              fieldtype: "Data",
+              read_only: 1,
+            },
+            {
+              label: "Email ID",
+              fieldname: "email_id",
+              fieldtype: "Data",
+              read_only: 1,
+            },
+            {
+              label: "POC",
+              fieldname: "tpoc",
+              fieldtype: "Check",
+              description: "Is this contact a Point of Contact?",
+              default: 0,
+            },
+          ],
+          primary_action_label: __("Add"),
+          primary_action(values) {
+            const contactPerson = String(values.contact_person || "").trim();
+            if (!contactPerson) return;
+
+            const phoneValue = String(values.mobile_no || "").trim();
+            const emailValue = String(values.email_id || "").trim();
+            const fullName = String(dialog._contactFullName || "").trim();
+            me._newOppContactMeta[contactPerson] = {
+              full_name: fullName,
+              phone: phoneValue,
+              email: emailValue,
+              tpoc: Number(values.tpoc || 0),
+              _loaded: true,
+            };
+            me._newOppContactExpanded[contactPerson] = false;
+
+            me.setNewOpportunityContact(contactPerson);
+            addContactValue(contactPerson);
+
+            renderContactMiniList();
+
+            dialog.hide();
+          },
+        });
+
+        dialog.fields_dict.contact_person.df.onchange = async function () {
+          const contactName = String(dialog.get_value("contact_person") || "").trim();
+          if (!contactName) {
+            dialog._contactFullName = "";
+            dialog.set_value("mobile_no", "");
+            dialog.set_value("email_id", "");
+            return;
+          }
+
+          const res = await frappe.db.get_value("Contact", contactName, ["full_name", "first_name", "last_name", "mobile_no", "phone", "email_id"]);
+          const fullName = String(
+            res?.message?.full_name
+            || [res?.message?.first_name, res?.message?.last_name].filter(Boolean).join(" ")
+            || ""
+          ).trim();
+          const phone = String(res?.message?.mobile_no || res?.message?.phone || "").trim();
+          const email = String(res?.message?.email_id || "").trim();
+          dialog._contactFullName = fullName || "";
+          dialog.set_value("mobile_no", phone || "");
+          dialog.set_value("email_id", email || "");
+        };
+
+        dialog.show();
+      });
+
+    renderContactMiniList();
+
+    // Render inline sales person display — name only; click name to expand email/mobile
+    const renderSalesPersonDisplay = async (salesPersonName) => {
+      const $display = $scope.find("#new-opp-sales-person-display");
+      if (!$display.length) return;
+
+      if (!salesPersonName) {
+        $display.html("");
+        me.setNewOpportunitySalesTeam([]);
+        return;
+      }
+
+      const resolved = await resolveSalesPersonContact(salesPersonName);
+      const safeName = frappe.utils.escape_html(salesPersonName);
+      const safeMobile = frappe.utils.escape_html(resolved.mobile_no || "");
+      const safeEmail = frappe.utils.escape_html(resolved.email_id || "");
+      const isExpanded = Boolean(me._newOppSalesPersonExpanded);
+
+      $display.html(`
+				<div class="new-opp-contact-entry" data-sales-person-inline="${safeName}">
+					<div class="new-opp-contact-entry-top">
+						<span class="new-opp-contact-entry-name" title="${safeName}">
+							<span class="new-opp-sales-person-name-toggle">${safeName}</span>
+						</span>
+					</div>
+					<div class="new-opp-contact-entry-details ${isExpanded ? "" : "d-none"}">
+						${safeMobile ? `<div class="new-opp-contact-entry-meta" title="${safeMobile}">${safeMobile}</div>` : ""}
+						${safeEmail ? `<div class="new-opp-contact-entry-meta" title="${safeEmail}">${safeEmail}</div>` : ""}
+						${!safeMobile && !safeEmail ? `<div class="new-opp-contact-entry-meta text-muted">No details</div>` : ""}
+					</div>
+				</div>
+			`);
+
+      me.setNewOpportunitySalesTeam([{
+        sales_person: salesPersonName,
+        mobile_no: resolved.mobile_no || "",
+        email_id: resolved.email_id || "",
+        allocated_percentage: 100,
+      }]);
+    };
+
+    // Click to expand/collapse sales person details
+    $scope
+      .off("click", ".new-opp-sales-person-name-toggle")
+      .on("click", ".new-opp-sales-person-name-toggle", function (e) {
+        e.preventDefault();
+        me._newOppSalesPersonExpanded = !Boolean(me._newOppSalesPersonExpanded);
+        $(this).closest(".new-opp-contact-entry")
+          .find(".new-opp-contact-entry-details")
+          .toggleClass("d-none", !me._newOppSalesPersonExpanded);
+      });
+
+    // Hook into the sales person link control after it's rendered
+    const wireNewOppSalesPersonControl = () => {
+      const ctrl = me._newOppSalesPersonControl;
+      if (!ctrl || ctrl._salesPersonChangeHooked) return;
+      ctrl._salesPersonChangeHooked = true;
+
+      const handleChange = async () => {
+        const val = String(ctrl.get_value?.() || "").trim();
+        await renderSalesPersonDisplay(val);
+      };
+
+      if (ctrl.$input?.length) {
+        ctrl.$input
+          .off("awesomplete-selectcomplete.salesPersonChange link-change.salesPersonChange change.salesPersonChange")
+          .on("awesomplete-selectcomplete.salesPersonChange link-change.salesPersonChange change.salesPersonChange", handleChange);
+      }
+
+      const existingOnChange = ctrl.df.onchange;
+      ctrl.df.onchange = async function () {
+        if (typeof existingOnChange === "function") existingOnChange.call(this);
+        await handleChange();
+      };
+    };
+
+    wireNewOppSalesPersonControl();
+    // Retry once after short delay in case control isn't fully ready
+    setTimeout(wireNewOppSalesPersonControl, 300);
+
+    $scope
+      .off("click", "#new-opp-cancel")
+      .on("click", "#new-opp-cancel", function (e) {
+        e.preventDefault();
+        frappe.set_route(OPP_CFG.ROUTE);
+      });
+
+    $scope
+      .off("click", "#new-opp-back")
+      .on("click", "#new-opp-back", function (e) {
+        e.preventDefault();
+        const current = me._newOppCurrentStep || 1;
+        if (current > 1) me.gotoNewWizardStep(current - 1);
+      });
+
+    $scope
+      .off("click", "#new-opp-next")
+      .on("click", "#new-opp-next", function (e) {
+        e.preventDefault();
+        const current = me._newOppCurrentStep || 1;
+        if (current === 1) {
+          const partyName = me.getNewOpportunityPartyName();
+          if (!partyName) {
+            frappe.show_alert({ message: __("Please select a Customer before proceeding."), indicator: "red" }, 4);
+            return;
+          }
+        }
+        me.gotoNewWizardStep(current + 1);
+      });
+
+    $scope
+      .off("click", ".new-opp-wizard-step")
+      .on("click", ".new-opp-wizard-step", function (e) {
+        e.preventDefault();
+        const targetStep = parseInt($(this).data("step"), 10);
+        if (!Number.isFinite(targetStep) || targetStep < 1) return;
+
+        const totalSteps = $scope.find(".new-opp-wizard-step").length || 4;
+        const safeStep = Math.min(Math.max(targetStep, 1), totalSteps);
+
+        if (safeStep > 1) {
+          const partyName = me.getNewOpportunityPartyName();
+          if (!partyName) {
+            frappe.show_alert({ message: __("Please select a Customer before proceeding."), indicator: "red" }, 4);
+            return;
+          }
+        }
+
+        me.gotoNewWizardStep(safeStep);
+      });
+
+    $scope
+      .off("click", "#new-opp-save")
+      .on("click", "#new-opp-save", async function (e) {
+        e.preventDefault();
+
+        const contactValidationPassed = await validateMinimumContacts();
+        if (!contactValidationPassed) {
+          return;
+        }
+
+        const partyName = me.getNewOpportunityPartyName();
+        const salesStage = "Initial Analysis";
+        const subject = ($scope.find("#new-opp-subject").val() || "").trim();
+        const description = ($scope.find("#new-opp-description").val() || "").trim();
+        const transactionDate = frappe.datetime.nowdate();
+        const opportunityOwner = frappe.session.user || "";
+        const company = me.getNewOpportunityCompany();
+        const primaryContact = me.getNewOpportunityContact();
+        const salesTeamList = me.getNewOpportunitySalesTeam();
+        const salesPerson = String(salesTeamList[0]?.sales_person || "").trim();
+        const opportunityFrom = "Customer";
+        const title = subject || [partyName || "Customer", frappe.datetime.nowdate()]
+          .filter(Boolean)
+          .join(" - ");
+
+        const contactList = Array.from(new Set(
+          (Array.isArray(me._newOppContactList) ? me._newOppContactList : [])
+            .map((value) => String(value || "").trim())
+            .filter(Boolean)
+        ));
+
+        const resolveContactRows = async (contactIds = []) => {
+          const uniqueIds = Array.from(new Set(
+            (Array.isArray(contactIds) ? contactIds : [])
+              .map((value) => String(value || "").trim())
+              .filter(Boolean)
+          ));
+
+          return Promise.all(uniqueIds.map(async (contactId) => {
+            const cached = me._newOppContactMeta?.[contactId] || {};
+            let fullName = String(cached.full_name || "").trim();
+            let phone = String(cached.phone || "").trim();
+            let email = String(cached.email || "").trim();
+            let designation = String(cached.designation || cached.desgination || "").trim();
+            const tpoc = Number(cached.tpoc || 0) === 1 ? 1 : 0;
+
+            if (!fullName || !phone || !email || !designation) {
+              try {
+                const res = await frappe.db.get_value("Contact", contactId, [
+                  "full_name",
+                  "first_name",
+                  "last_name",
+                  "mobile_no",
+                  "phone",
+                  "email_id",
+                  "designation",
+                ]);
+                const msg = res?.message || {};
+                fullName = String(
+                  fullName
+                  || msg.full_name
+                  || [msg.first_name, msg.last_name].filter(Boolean).join(" ")
+                  || contactId
+                ).trim();
+                phone = String(phone || msg.mobile_no || msg.phone || "").trim();
+                email = String(email || msg.email_id || "").trim();
+                designation = String(designation || msg.designation || "").trim();
+              } catch (e) {
+                fullName = fullName || contactId;
+              }
+            }
+
+            return {
+              contact_id: contactId,
+              full_name: fullName || contactId,
+              phone,
+              email,
+              designation,
+              tpoc,
+            };
+          }));
+        };
+
+        const itemRows = $scope
+          .find("#new-opp-items-table-body tr.new-opp-item-main-row")
+          .map((_, row) => {
+            const $row = $(row);
+            const manualValues = { ...($row.data("manualItemValues") || {}) };
+            const stored = {
+              ...($row.data("sourceItemFields") || {}),
+              ...($row.data("extraItemFields") || {}),
+              ...manualValues,
+            };
+            const pickText = (selector, fallbackKey = "") => {
+              const $field = $row.find(selector);
+              const current = String($field.val() || "").trim();
+              if (current) return current;
+              return String(stored[fallbackKey] || "").trim();
+            };
+            const pickNumber = (selector, fallbackKey = "") => {
+              const manualVal = manualValues[fallbackKey];
+              if (manualVal !== undefined && manualVal !== null && manualVal !== "") {
+                return parseNumber(manualVal);
+              }
+              const $field = $row.find(selector);
+              const raw = String($field.val() || "").trim();
+              if (raw) return parseNumber(raw);
+              return parseNumber(stored[fallbackKey]);
+            };
+            const itemCodeControl = $row.data("itemCodeControl");
+            const item_code = String((itemCodeControl?.get_value?.() || $row.find(".new-opp-item-code").val() || "")).trim();
+            const item_name = pickText(".new-opp-item-name", "item_name");
+            const qty = pickNumber(".new-opp-item-qty", "qty");
+            const rate = pickNumber(".new-opp-item-rate", "rate");
+            const amount = pickNumber(".new-opp-item-amount", "amount") || (qty * rate);
+            const brand = pickText(".new-opp-item-brand", "brand");
+            const item_group = pickText(".new-opp-item-group", "item_group");
+            const description = pickText(".new-opp-item-description", "description");
+            const hsncode = pickText(".new-opp-item-hsncode", "hsncode");
+            const spq_rate = pickNumber(".new-opp-item-spq-rate", "spq_rate");
+            const spq_amount = pickNumber(".new-opp-item-spq-amount", "spq_amount") || (qty * spq_rate);
+            const margin = pickNumber(".new-opp-item-margin", "margin") || (amount - spq_amount);
+            const uom = pickText(".new-opp-item-uom", "uom");
+            const supplier = pickText(".new-opp-item-supplier", "supplier") || pickText(".new-opp-item-supplier", "supplier_name");
+            const opportunity_type = pickText(".new-opp-item-opportunity-type", "opportunity_type");
+            const forecast = pickText(".new-opp-item-forecast", "forecast");
+            const renewal_id = getRowRenewalId($row) || String(stored.renewal_id || "").trim();
+            const sales_stage = pickText(".new-opp-item-sales-stage", "sales_stage");
+            const expected_date = pickText(".new-opp-item-expected-date", "expected_date");
+            const orc = $row.find(".new-opp-item-orc").length ? ($row.find(".new-opp-item-orc").is(":checked") ? 1 : 0) : (Number(stored.orc || 0) ? 1 : 0);
+            const commission_type = pickText(".new-opp-item-commission-type", "commission_type");
+            const rate_value = pickNumber(".new-opp-item-rate-value", "rate_value");
+            const _extra_fields = { ...($row.data("extraItemFields") || {}) };
+            if (!item_code) return null;
+            return {
+              item_code,
+              item_name,
+              rate,
+              qty,
+              amount,
+              brand,
+              item_group,
+              description,
+              hsncode,
+              spq_rate,
+              spq_amount,
+              margin,
+              uom,
+              supplier,
+              opportunity_type,
+              forecast,
+              renewal_id,
+              sales_stage,
+              expected_date,
+              orc,
+              commission_type,
+              rate_value,
+              _extra_fields,
+            };
+          })
+          .get()
+          .filter(Boolean);
+
+        const invalidSpqRow = itemRows.find((row) => !(Number(row?.spq_rate || 0) > 0));
+        if (invalidSpqRow) {
+          const itemLabel = String(invalidSpqRow.item_code || invalidSpqRow.item_name || "row").trim();
+          frappe.msgprint(__(`SPQ Rate must be greater than 0 for item: ${itemLabel}`));
+          return;
+        }
+
+        const invalidMarginRow = itemRows.find((row) => !(Number(row?.margin || 0) > 0));
+        if (invalidMarginRow) {
+          const itemLabel = String(invalidMarginRow.item_code || invalidMarginRow.item_name || "row").trim();
+          frappe.msgprint(__(`Margin must be greater than 0 for item: ${itemLabel}`));
+          return;
+        }
+
+        const invalidExpectedDateRow = itemRows.find((row) => !String(row?.expected_date || "").trim());
+        if (invalidExpectedDateRow) {
+          const itemLabel = String(invalidExpectedDateRow.item_code || invalidExpectedDateRow.item_name || "row").trim();
+          frappe.msgprint(__(`Expected Closing Date is mandatory for item: ${itemLabel}`));
+          return;
+        }
+
+        const getLatestItemExpectedDate = (rows = []) => {
+          const validDates = (Array.isArray(rows) ? rows : [])
+            .map((row) => String(row?.expected_date || "").trim())
+            .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value));
+
+          if (!validDates.length) return "";
+          validDates.sort((left, right) => left.localeCompare(right));
+          return validDates[validDates.length - 1] || "";
+        };
+
+        if (!partyName) {
+          frappe.msgprint(__("Please fill Party"));
+          return;
+        }
+
+        await frappe.model.with_doctype(OPP_CFG.DOCTYPE);
+        const meta = frappe.get_meta(OPP_CFG.DOCTYPE);
+        const hasField = (fieldname) => Boolean(meta?.fields?.some((df) => df.fieldname === fieldname));
+        const getTableOptions = (fieldname) => {
+          const df = meta?.fields?.find((entry) => entry.fieldname === fieldname && entry.fieldtype === "Table");
+          return df?.options || "";
+        };
+
+        const doc = {
+          doctype: OPP_CFG.DOCTYPE,
+          [OPP_CFG.TITLE_FIELD]: title,
+          opportunity_from: opportunityFrom,
+          party_name: partyName,
+        };
+
+        const setParentFieldIfExists = (fieldCandidates, value) => {
+          const normalizedValue = String(value || "").trim();
+          if (!normalizedValue) return false;
+
+          const candidates = Array.isArray(fieldCandidates) ? fieldCandidates : [fieldCandidates];
+          for (const fieldname of candidates) {
+            if (!fieldname || !hasField(fieldname)) continue;
+            doc[fieldname] = normalizedValue;
+            return true;
+          }
+          return false;
+        };
+
+        if (salesStage) doc[OPP_CFG.STATUS_FIELD] = salesStage;
+        if (subject && hasField("subject")) doc.subject = subject;
+        if (description && hasField("description")) doc.description = description;
+        if (description && !hasField("description") && hasField("remarks")) doc.remarks = description;
+        if (typeof transactionDate !== "undefined" && transactionDate && hasField("transaction_date")) doc.transaction_date = transactionDate;
+        if (opportunityOwner && hasField("opportunity_owner")) doc.opportunity_owner = opportunityOwner;
+        if (company && hasField("company")) doc.company = company;
+
+        const latestItemExpectedDate = getLatestItemExpectedDate(itemRows);
+        if (latestItemExpectedDate) {
+          const expectedCloseFieldCandidates = [
+            OPP_CFG.EXPECTED_CLOSE_FIELD,
+            "expected_closing",
+            "expected_closing_date",
+            "expected_date",
+            "closure_date",
+            "closing_date",
+          ].filter(Boolean);
+
+          setParentFieldIfExists(expectedCloseFieldCandidates, latestItemExpectedDate);
+        }
+
+        const uniqueContacts = Array.from(new Set(contactList));
+        const contactDetails = await resolveContactRows(uniqueContacts);
+        const selectedContact = contactDetails.find((entry) => entry.contact_id === String(primaryContact || "").trim());
+        const tpocContact = contactDetails.find((entry) => Number(entry.tpoc || 0) === 1);
+        const finalPrimaryContact = selectedContact || tpocContact || contactDetails[0] || null;
+
+        if (finalPrimaryContact?.contact_id) {
+          setParentFieldIfExists("contact_person", finalPrimaryContact.contact_id);
+          setParentFieldIfExists(["contact_email", "email_id", "email"], finalPrimaryContact.email);
+          setParentFieldIfExists(["contact_mobile", "mobile_no", "phone", "phone_no"], finalPrimaryContact.phone);
+        }
+
+        const contactTableField =
+          meta?.fields?.find((df) => df.fieldtype === "Table" && df.fieldname === "contact_list")
+          || meta?.fields?.find((df) => df.fieldtype === "Table" && df.fieldname === "contacts")
+          || meta?.fields?.find((df) => df.fieldtype === "Table" && /(contact|party_contact)/i.test(df.fieldname || ""));
+
+        if (contactDetails.length && contactTableField) {
+          const childDoctype = contactTableField.options || "Renewal Contacts";
+          await frappe.model.with_doctype(childDoctype);
+          const childMeta = frappe.get_meta(childDoctype);
+          const childFieldCandidates = ["contact", "contact_person", "contact_name", "party_contact", "name1", "user_name"];
+          const childFieldname = childFieldCandidates.find((fieldname) =>
+            childMeta?.fields?.some((df) => df.fieldname === fieldname)
+          );
+
+          const hasChildField = (fieldname) => Boolean(childMeta?.fields?.some((df) => df.fieldname === fieldname));
+          const setChildField = (target, fieldCandidates, value) => {
+            const candidates = Array.isArray(fieldCandidates) ? fieldCandidates : [fieldCandidates];
+            for (const fieldname of candidates) {
+              if (!fieldname || !hasChildField(fieldname)) continue;
+              target[fieldname] = value;
+              return true;
+            }
+            return false;
+          };
+
+          if (childFieldname || hasChildField("user_name")) {
+            doc[contactTableField.fieldname] = contactDetails.map((entry) => {
+              const child = {
+                doctype: childDoctype,
+              };
+
+              if (childFieldname) {
+                child[childFieldname] = childFieldname === "user_name"
+                  ? (entry.contact_id || "")
+                  : entry.contact_id;
+              }
+
+              setChildField(child, "user_name", entry.contact_id || "");
+              setChildField(child, ["full_name", "contact_name", "person_name"], entry.full_name || "");
+              setChildField(child, ["email_id", "contact_email", "email"], entry.email || "");
+              setChildField(child, ["mobile_no", "contact_mobile", "phone", "phone_no"], entry.phone || "");
+              setChildField(child, ["designation", "desgination"], entry.designation || "");
+              setChildField(child, ["tpoc", "is_tpoc", "is_primary_contact", "is_primary"], Number(entry.tpoc || 0) === 1 ? 1 : 0);
+              return child;
+            });
+          }
+        }
+
+        if (salesTeamList.length && hasField("sales_team")) {
+          const salesChildDoctype = getTableOptions("sales_team") || "Sales Team";
+          await frappe.model.with_doctype(salesChildDoctype);
+          const salesChildMeta = frappe.get_meta(salesChildDoctype);
+          const hasSalesField = (fieldname) => Boolean(salesChildMeta?.fields?.some((df) => df.fieldname === fieldname));
+          const setSalesField = (target, fieldCandidates, value) => {
+            const candidates = Array.isArray(fieldCandidates) ? fieldCandidates : [fieldCandidates];
+            for (const fieldname of candidates) {
+              if (!fieldname || !hasSalesField(fieldname)) continue;
+              target[fieldname] = value;
+              return true;
+            }
+            return false;
+          };
+
+          doc.sales_team = salesTeamList.map((entry) => {
+            const salesPersonValue = String(entry?.sales_person || "").trim();
+            if (!salesPersonValue) return null;
+
+            const allocated = Number(entry?.allocated_percentage || 100) || 100;
+            const child = {
+              doctype: salesChildDoctype,
+            };
+
+            setSalesField(child, ["sales_person", "sales_person_name"], salesPersonValue);
+            setSalesField(child, ["mobile_no", "mobile", "contact_mobile", "phone"], String(entry?.mobile_no || "").trim());
+            setSalesField(child, ["email_id", "contact_email", "email"], String(entry?.email_id || "").trim());
+            setSalesField(child, ["allocated_percentage", "allocation_percentage", "allocated", "contribution_percentage"], allocated);
+            return child;
+          }).filter(Boolean);
+        }
+
+        if (itemRows.length && hasField("items")) {
+          const itemChildDoctype = getTableOptions("items") || "Opportunity Item";
+          await frappe.model.with_doctype(itemChildDoctype);
+          const itemMeta = frappe.get_meta(itemChildDoctype);
+          const hasItemField = (fieldname) => Boolean(itemMeta?.fields?.some((df) => df.fieldname === fieldname));
+
+          const setIfField = (target, fieldCandidates, value) => {
+            const candidates = Array.isArray(fieldCandidates) ? fieldCandidates : [fieldCandidates];
+            for (const fieldname of candidates) {
+              if (!fieldname || !hasItemField(fieldname)) continue;
+              target[fieldname] = value;
+              return true;
+            }
+            return false;
+          };
+
+          doc.items = itemRows.map((row) => {
+            const child = {
+              doctype: itemChildDoctype,
+              item_code: row.item_code,
+              qty: row.qty,
+              rate: row.rate,
+              amount: row.amount,
+            };
+
+            setIfField(child, "item_name", row.item_name);
+            setIfField(child, "brand", row.brand);
+            setIfField(child, "item_group", row.item_group);
+            setIfField(child, "description", row.description);
+            setIfField(child, ["hsncode", "hsn_code", "gst_hsn_code"], row.hsncode);
+            setIfField(child, ["spq_rate", "buying_rate", "purchase_rate"], row.spq_rate);
+            setIfField(child, ["spq_amount", "buying_amount", "purchase_amount"], row.spq_amount);
+            setIfField(child, "margin", row.margin);
+            setIfField(child, ["uom", "stock_uom"], row.uom);
+            setIfField(child, ["supplier", "supplier_name", "custom_supplier"], row.supplier);
+            setIfField(child, "opportunity_type", row.opportunity_type);
+            setIfField(child, "forecast", row.forecast);
+            setIfField(child, "renewal_id", row.renewal_id);
+            setIfField(child, "sales_stage", row.sales_stage);
+            setIfField(child, ["expected_date", "schedule_date", "closure_date", "closing_date"], row.expected_date);
+            setIfField(child, "orc", row.orc);
+            setIfField(child, "commission_type", row.commission_type);
+            setIfField(child, "rate_value", row.rate_value);
+
+            Object.entries(row._extra_fields || {}).forEach(([fieldname, value]) => {
+              if (!fieldname || !hasItemField(fieldname)) return;
+              if (Object.prototype.hasOwnProperty.call(child, fieldname)) return;
+              child[fieldname] = value;
+            });
+            return child;
+          });
+        }
+
+        const $saveBtn = $scope.find("#new-opp-save");
+        const originalLabel = $saveBtn.text();
+        $saveBtn.prop("disabled", true).text("Creating...");
+
+        try {
+          const response = await frappe.call({
+            method: "frappe.client.insert",
+            args: { doc },
+          });
+
+          const message = response?.message;
+          const insertedName = String(
+            (typeof message === "string" && message)
+            || message?.name
+            || message?.docname
+            || message?.docs?.[0]?.name
+            || ""
+          ).trim();
+
+          frappe.show_alert({ message: __("Opportunity created"), indicator: "green" });
+
+          if (insertedName) {
+            frappe.set_route(OPP_CFG.ROUTE, insertedName);
+          } else {
+            frappe.set_route(OPP_CFG.ROUTE);
+          }
+        } catch (e) {
+          frappe.msgprint(__("Failed to create Opportunity. Please try again."));
+          $saveBtn.prop("disabled", false).text(originalLabel);
+        }
+      });
+
+    refreshNewOppItemsVisibility();
+  }
+
+  openNewOppItemWizardInline(presetOpportunityType = null, editItemData = null) {
+    const me = this;
+    const $scope = $(this.page.wrapper);
+    this._inlineWizardSessionCounter = Number(this._inlineWizardSessionCounter || 0) + 1;
+    const wizardSessionId = this._inlineWizardSessionCounter;
+    this._activeInlineWizardSessionId = wizardSessionId;
+    const isSessionActive = () => this._activeInlineWizardSessionId === wizardSessionId;
+    const inDetailView = $scope.find(".opportunity-list-details:visible").length > 0;
+    const $section = inDetailView
+      ? $scope.find("#detail-item-wizard-inline-section")
+      : $scope.find("#new-opp-item-wizard-inline-section");
+    const $body = inDetailView
+      ? $scope.find("#detail-item-wizard-inline-body")
+      : $scope.find("#new-opp-item-wizard-inline-body");
+    const normalizeOpportunityType = (value) => {
+      const normalized = String(value || "").trim();
+      return ["Renewal", "Additional"].includes(normalized) ? normalized : "New";
+    };
+
+    if (!$section.length || !$body.length) {
+      frappe.msgprint(__("Inline item wizard container is not available."));
+      return;
+    }
+
+    if (this._newOppItemWizardOpen) {
+      if (editItemData || presetOpportunityType) {
+        this._activeInlineWizardSessionId = null;
+        $body.off(".newOppInlineWizard");
+        $body.empty();
+        $section.addClass("d-none");
+        this._newOppItemWizardOpen = false;
+        return this.openNewOppItemWizardInline(presetOpportunityType, editItemData);
+      }
+      if (inDetailView && editItemData) {
+        this.setActiveDetailItemHighlight(editItemData?._editRowName, editItemData?._editRowIdx);
+      }
+      if (!inDetailView && editItemData?._rowElement) {
+        this.setActiveNewOppRowHighlight(editItemData._rowElement);
+      }
+      $section.removeClass("d-none");
+      return;
+    }
+
+    this._newOppItemWizardOpen = true;
+    const isEditMode = Boolean(editItemData);
+    if (inDetailView && isEditMode) {
+      this.setActiveDetailItemHighlight(editItemData?._editRowName, editItemData?._editRowIdx);
+    }
+    if (!inDetailView && isEditMode && editItemData?._rowElement) {
+      this.setActiveNewOppRowHighlight(editItemData._rowElement);
+    }
+    let currentWizardStep = isEditMode ? 2 : 1;
+    let itemCodeControl = null;
+    let renewalControl = null;
+    let inlineDescriptionControl = null;
+    let suppressRenewalControlChange = false;
+
+    let itemData = {
+      opportunity_type: normalizeOpportunityType(presetOpportunityType),
+      item_code: "",
+      item_name: "",
+      qty: 1,
+      rate: 0,
+      amount: 0,
+      brand: "",
+      item_group: "",
+      description: "",
+      hsncode: "",
+      spq_rate: 0,
+      spq_amount: 0,
+      margin: 0,
+      uom: "",
+      supplier: "",
+      forecast: "Include",
+      renewal_id: "",
+      sales_stage: "Initial Analysis",
+      expected_date: frappe.datetime.nowdate(),
+      orc: 0,
+      commission_type: "",
+      rate_value: 0,
+      _editRowElement: editItemData?._rowElement,
+    };
+
+    if (isEditMode) {
+      Object.assign(itemData, editItemData);
+      itemData.opportunity_type = normalizeOpportunityType(itemData.opportunity_type);
+      // Keep original HTML so the rich text editor can render it properly
+      itemData.description = itemData.description || itemData.description_html || "";
+    }
+
+    const isRenewalLikeType = () => ["Renewal", "Additional"].includes(normalizeOpportunityType(itemData.opportunity_type));
+
+    const updateItemCalculations = () => {
+      const qty = Number(itemData.qty || 1);
+      const rate = Number(itemData.rate || 0);
+      const spqRate = Number(itemData.spq_rate || 0);
+      itemData.amount = qty * rate;
+      itemData.spq_amount = qty * spqRate;
+      itemData.margin = itemData.amount - itemData.spq_amount;
+    };
+
+    const toPlainText = (value) => me.richTextToDisplayText(value);
+    const getMinWizardStep = () => (isEditMode ? 2 : 1);
+
+    const getDescriptionPreviewText = (value, maxLength = 180) => {
+      const text = String(value || "").trim();
+      if (!text) return "No description";
+      if (text.length <= maxLength) return text;
+      return `${text.slice(0, maxLength).trimEnd()}...`;
+    };
+
+    const syncInlineFormData = () => {
+      const $root = $body;
+      const pickFieldValue = (selector, fallback = "") => {
+        const $visible = $root.find(`${selector}:visible`).first();
+        if ($visible.length) {
+          const value = $visible.val();
+          if (typeof value !== "undefined" && value !== null) return value;
+        }
+
+        const $first = $root.find(selector).first();
+        if ($first.length) {
+          const value = $first.val();
+          if (typeof value !== "undefined" && value !== null) return value;
+        }
+
+        return fallback;
+      };
+
+      const pickCheckboxValue = (selector, fallback = false) => {
+        const $visible = $root.find(`${selector}:visible`).first();
+        if ($visible.length) {
+          return $visible.is(":checked");
+        }
+
+        const $first = $root.find(selector).first();
+        if ($first.length) {
+          return $first.is(":checked");
+        }
+
+        return fallback;
+      };
+
+      const selectedOpportunityType = String(pickFieldValue("#inline-wizard-opportunity-type", itemData.opportunity_type) || itemData.opportunity_type || "").trim();
+      itemData.opportunity_type = normalizeOpportunityType(selectedOpportunityType || itemData.opportunity_type);
+      const qtyVal = Number(pickFieldValue("#inline-wizard-qty", itemData.qty));
+      itemData.qty = Number.isFinite(qtyVal) && qtyVal > 0 ? qtyVal : 1;
+      itemData.rate = Number(pickFieldValue("#inline-wizard-rate", itemData.rate)) || 0;
+      itemData.spq_rate = Number(pickFieldValue("#inline-wizard-spq-rate", itemData.spq_rate)) || 0;
+      itemData.expected_date = String(pickFieldValue("#inline-wizard-expected-date", itemData.expected_date) || "").trim();
+      itemData.forecast = String(pickFieldValue("#inline-wizard-forecast", itemData.forecast || "Include") || itemData.forecast || "Include").trim() || "Include";
+      itemData.sales_stage = String(pickFieldValue("#inline-wizard-sales-stage", itemData.sales_stage || "Initial Analysis") || itemData.sales_stage || "Initial Analysis").trim() || "Initial Analysis";
+      itemData.orc = pickCheckboxValue("#inline-wizard-orc", Number(itemData.orc || 0) === 1) ? 1 : 0;
+      itemData.commission_type = String(pickFieldValue("#inline-wizard-commission-type", itemData.commission_type) || "").trim();
+      itemData.rate_value = Number(pickFieldValue("#inline-wizard-rate-value", itemData.rate_value)) || 0;
+      itemData.description = String(pickFieldValue("#inline-wizard-description", itemData.description) || "").trim();
+      itemData.supplier = String($root.find("#inline-wizard-supplier").val() || itemData.supplier || "").trim();
+      itemData.renewal_id = String((renewalControl?.get_value?.() || itemData.renewal_id || "")).trim();
+
+      const selectedItemCode = String(itemCodeControl?.get_value?.() || itemData.item_code || "").trim();
+      if (selectedItemCode) itemData.item_code = selectedItemCode;
+
+      updateItemCalculations();
+    };
+
+    const closeInlineWizard = () => {
+      $body.off(".newOppInlineWizard");
+      $body.empty();
+      $section.addClass("d-none");
+      itemCodeControl = null;
+      renewalControl = null;
+      if (inDetailView && isEditMode) {
+        me.clearActiveDetailItemHighlight();
+      }
+      if (!inDetailView && isEditMode) {
+        me.clearActiveNewOppRowHighlight();
+      }
+      if (isSessionActive()) {
+        me._activeInlineWizardSessionId = null;
+      }
+      me._newOppItemWizardOpen = false;
+    };
+
+    const ensureItemCodeControl = () => {
+      const $host = $body.find("#inline-wizard-item-code-control:visible").first().length
+        ? $body.find("#inline-wizard-item-code-control:visible").first()
+        : $body.find("#inline-wizard-item-code-control").first();
+      if (!$host.length || !frappe?.ui?.form?.make_control) return;
+
+      $host.empty();
+      itemCodeControl = frappe.ui.form.make_control({
+        parent: $host,
+        only_input: true,
+        df: {
+          fieldtype: "Link",
+          fieldname: "inline_wizard_item_code",
+          options: "Item",
+          label: "",
+          placeholder: __("Select Item"),
+          get_query: () => ({ filters: { disabled: 0 } }),
+          onchange: async () => {
+            if (!isSessionActive()) return;
+            const code = String(itemCodeControl?.get_value?.() || "").trim();
+            if (!code) return;
+            const isNewItem = code !== itemData.item_code;
+            const meta = await me.getItemAutofill(code);
+            if (!isSessionActive()) return;
+            if (!meta) return;
+            itemData.item_code = code;
+            itemData.item_name = meta.item_name || code;
+            itemData.brand = meta.brand || "";
+            itemData.item_group = meta.item_group || "";
+            itemData.description_html = String(meta.description_html || meta.description || "");
+            if (isNewItem) {
+              itemData.description = String(toPlainText(itemData.description_html) || "").trim();
+              itemData.rate = Number(meta.rate || 0);
+              itemData.spq_rate = Number(meta.buying_rate || 0);
+            }
+            itemData.uom = meta.uom || "";
+            itemData.hsncode = meta.hsncode || "";
+            refreshInlineItemMetaFields();
+          }
+        },
+        render_input: true,
+      });
+      $host.data("control", itemCodeControl);
+
+      const applyInlineAutofillFromControl = async () => {
+        if (!isSessionActive()) return;
+        const selectedCode = String(itemCodeControl?.get_value?.() || itemCodeControl?.$input?.val?.() || "").trim();
+        if (!selectedCode || selectedCode === itemData.item_code) return;
+
+        const meta = await me.getItemAutofill(selectedCode);
+        if (!isSessionActive()) return;
+        if (!meta) return;
+
+        itemData.item_code = selectedCode;
+        itemData.item_name = meta.item_name || selectedCode;
+        itemData.brand = meta.brand || "";
+        itemData.item_group = meta.item_group || "";
+        itemData.description_html = String(meta.description_html || meta.description || "");
+        itemData.description = String(toPlainText(itemData.description_html) || "").trim();
+        itemData.uom = meta.uom || "";
+        itemData.hsncode = meta.hsncode || "";
+        itemData.rate = Number(meta.rate || 0);
+        itemData.spq_rate = Number(meta.buying_rate || 0);
+        updateItemCalculations();
+        refreshInlineItemMetaFields();
+      };
+
+      if (itemData.item_code) itemCodeControl.set_value(itemData.item_code);
+      me.configureItemAdvancedSearch(itemCodeControl);
+      me.attachInlineLinkPortal(itemCodeControl);
+      itemCodeControl.$input
+        ?.off("awesomplete-selectcomplete.inlineWizard change.inlineWizard blur.inlineWizard")
+        ?.on("awesomplete-selectcomplete.inlineWizard change.inlineWizard blur.inlineWizard", () => {
+          setTimeout(() => {
+            applyInlineAutofillFromControl();
+          }, 60);
+        });
+    };
+
+    const ensureRenewalControl = () => {
+      const $renewalHost = $body.find("#inline-wizard-renewal-id-control:visible").first().length
+        ? $body.find("#inline-wizard-renewal-id-control:visible").first()
+        : $body.find("#inline-wizard-renewal-id-control").first();
+      if (!$renewalHost.length || !frappe?.ui?.form?.make_control) {
+        renewalControl = null;
+        return;
+      }
+
+      if (!isRenewalLikeType()) {
+        $renewalHost.empty();
+        renewalControl = null;
+        return;
+      }
+
+      $renewalHost.empty();
+      renewalControl = frappe.ui.form.make_control({
+        parent: $renewalHost,
+        only_input: true,
+        df: {
+          fieldtype: "Link",
+          fieldname: "inline_wizard_renewal_id",
+          options: me._newOppRenewalDoctype || "Renewal List",
+          label: "",
+          placeholder: __("Select Renewal ID"),
+          get_query: () => {
+            const customerName = String(me.getNewOpportunityPartyName() || "").trim();
+            const customerField = String(me._newOppRenewalCustomerFilterField || "").trim();
+            if (!customerName || !customerField) return {};
+            return { filters: { [customerField]: customerName } };
+          },
+          onchange: async () => {
+            if (!isSessionActive()) return;
+            if (suppressRenewalControlChange) return;
+            const incomingRenewalId = String(renewalControl?.get_value?.() || "").trim();
+            // Skip if the renewal ID hasn't actually changed — this prevents rate reset on step navigation
+            if (incomingRenewalId === itemData.renewal_id) return;
+            itemData.renewal_id = incomingRenewalId;
+            if (!itemData.renewal_id) return;
+            try {
+              const renewalDoctype = String(renewalControl?.df?.options || "Renewal List").trim() || "Renewal List";
+              const renewalDoc = await frappe.db.get_doc(renewalDoctype, itemData.renewal_id);
+              if (!isSessionActive()) return;
+              const preset = await me.extractRenewalItemPreset(
+                renewalDoc,
+                itemData.renewal_id,
+                String(itemData.opportunity_type || "Renewal").trim() || "Renewal"
+              );
+              if (!isSessionActive()) return;
+              if (preset?.item_code) {
+                const prevRate = Number(itemData.rate || 0);
+                const prevSpqRate = Number(itemData.spq_rate || 0);
+                Object.assign(itemData, {
+                  ...preset,
+                  opportunity_type: String(itemData.opportunity_type || preset.opportunity_type || "Renewal").trim(),
+                });
+                // Preserve user-set rates if the preset has no rate
+                if (prevRate > 0 && !Number(itemData.rate)) itemData.rate = prevRate;
+                if (prevSpqRate > 0 && !Number(itemData.spq_rate)) itemData.spq_rate = prevSpqRate;
+                refreshInlineItemMetaFields();
+              }
+            } catch (e) {
+              frappe.msgprint(__("Unable to fetch selected renewal."));
+            }
+          },
+        },
+        render_input: true,
+      });
+      if (itemData.renewal_id) {
+        suppressRenewalControlChange = true;
+        renewalControl.set_value(itemData.renewal_id);
+        setTimeout(() => {
+          suppressRenewalControlChange = false;
+        }, 200);
+      }
+      me.attachInlineLinkPortal(renewalControl);
+    };
+
+    const ensureInlineDescriptionEditor = () => {
+      // Description is now a plain textarea — no Quill control needed.
+    };
+
+    const getSubmitPayload = () => {
+      syncInlineFormData();
+      const payload = {
+        ...itemData,
+        opportunity_type: normalizeOpportunityType(itemData.opportunity_type),
+        item_code: String(itemData.item_code || "").trim(),
+        item_name: String(itemData.item_name || "").trim(),
+        qty: Number(itemData.qty || 1),
+        rate: Number(itemData.rate || 0),
+        spq_rate: Number(itemData.spq_rate || 0),
+        expected_date: String(itemData.expected_date || "").trim(),
+        supplier: String(itemData.supplier || "").trim(),
+        renewal_id: String(itemData.renewal_id || "").trim(),
+        sales_stage: String(itemData.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+        forecast: String(itemData.forecast || "Include").trim() || "Include",
+        description: String(itemData.description || "").trim(),
+        commission_type: String(itemData.commission_type || "").trim(),
+        rate_value: Number(itemData.rate_value || 0),
+        orc: Number(itemData.orc || 0) ? 1 : 0,
+      };
+
+      payload.amount = Number(payload.qty * payload.rate);
+      payload.spq_amount = Number(payload.qty * payload.spq_rate);
+      payload.margin = Number(payload.amount - payload.spq_amount);
+      return payload;
+    };
+
+    const refreshInlineComputedFields = () => {
+      if (!isSessionActive()) return;
+      const $amount = $body.find("#inline-wizard-amount");
+      const $margin = $body.find("#inline-wizard-margin");
+      if ($amount.length) $amount.val(fmtCurrency(itemData.amount));
+      if ($margin.length) $margin.val(fmtCurrency(itemData.margin));
+    };
+
+    const refreshInlineProgressiveFields = () => {
+      if (!isSessionActive()) return;
+      // In edit mode all pricing fields are shown at once — no progressive reveal needed
+      if (isEditMode) {
+        $body.find("#inline-wizard-rate-field, #inline-wizard-spq-rate-field, #inline-wizard-expected-date-field").removeClass("d-none");
+        return;
+      }
+      const qtyVal = Number($body.find("#inline-wizard-qty").val());
+      const rateVal = Number($body.find("#inline-wizard-rate").val());
+      const buyingRateVal = Number($body.find("#inline-wizard-spq-rate").val());
+
+      const showRate = Number.isFinite(qtyVal) && qtyVal > 0;
+      const showBuyingRate = showRate && Number.isFinite(rateVal) && rateVal > 0;
+      const showExpectedDate = showBuyingRate && Number.isFinite(buyingRateVal) && buyingRateVal > 0;
+
+      $body.find("#inline-wizard-rate-field").toggleClass("d-none", !showRate);
+      $body.find("#inline-wizard-spq-rate-field").toggleClass("d-none", !showBuyingRate);
+      $body.find("#inline-wizard-expected-date-field").toggleClass("d-none", !showExpectedDate);
+    };
+
+    const toggleInlineOrcFields = () => {
+      if (!isSessionActive()) return;
+      const shouldShow = Boolean(itemData.orc);
+      $body.find("#inline-wizard-commission-field, #inline-wizard-rate-value-field").toggleClass("d-none", !shouldShow);
+    };
+
+    const setFieldReadonly = (selector, readonly = true) => {
+      $body.find(selector).prop("readonly", readonly);
+    };
+
+    const refreshInlineItemMetaFields = () => {
+      if (!isSessionActive()) return;
+      const escapedItemName = frappe.utils.escape_html(itemData.item_name || "");
+      // Only update the item name field in the item step (step 2)
+      const $itemStepNameDisplay = $body.find("[data-inline-panel='2'] .new-opp-display-value, [data-inline-panel='edit-1'] .new-opp-display-value");
+      if ($itemStepNameDisplay.length) {
+        $itemStepNameDisplay.text(escapedItemName || "-").attr("title", escapedItemName);
+      }
+
+      const $rateField = $body.find("#inline-wizard-rate");
+      if ($rateField.length && !$rateField.is(":focus")) {
+        $rateField.val(itemData.rate ?? 0);
+      }
+
+      const $spqField = $body.find("#inline-wizard-spq-rate");
+      if ($spqField.length && !$spqField.is(":focus")) {
+        $spqField.val(itemData.spq_rate ?? 0);
+      }
+
+      const $descTextarea = $body.find("#inline-wizard-description");
+      if ($descTextarea.length && !$descTextarea.is(":focus")) {
+        const currentVal = String($descTextarea.val() || "").trim();
+        if (!currentVal && itemData.description) {
+          $descTextarea.val(String(toPlainText(itemData.description) || ""));
+        }
+      }
+
+      const $supplierField = $body.find("#inline-wizard-supplier");
+      if ($supplierField.length) {
+        $supplierField.val(String(itemData.supplier || "").trim());
+      }
+
+      if (renewalControl && itemData.renewal_id) {
+        suppressRenewalControlChange = true;
+        renewalControl.set_value(itemData.renewal_id);
+        setTimeout(() => { suppressRenewalControlChange = false; }, 200);
+      }
+
+      const $descDisplay = $body.find(".new-opp-item-description-preview");
+      if ($descDisplay.length) {
+        const plainDesc = toPlainText(itemData.description || "");
+        const desc = getDescriptionPreviewText(plainDesc);
+        $descDisplay.text(desc).attr("title", plainDesc);
+      }
+
+      refreshInlineComputedFields();
+    };
+
+    const refreshInlineSummaryFields = () => {
+      if (!isSessionActive()) return;
+      // Do NOT call syncInlineFormData here, it overwrites values with item_name if fields are not filled
+      const summaryPairs = [
+        ["#inline-summary-item-name", String(itemData.item_name || "").trim() || "-"],
+        ["#inline-summary-qty", Number.isFinite(Number(itemData.qty)) ? String(itemData.qty) : "-"],
+        ["#inline-summary-rate", Number.isFinite(Number(itemData.rate)) ? fmtCurrency(itemData.rate) : "-"],
+        ["#inline-summary-buying-rate", Number.isFinite(Number(itemData.spq_rate)) ? fmtCurrency(itemData.spq_rate) : "-"],
+        ["#inline-summary-amount", Number.isFinite(Number(itemData.amount)) ? fmtCurrency(itemData.amount) : "-"],
+        ["#inline-summary-buying-amount", Number.isFinite(Number(itemData.spq_amount)) ? fmtCurrency(itemData.spq_amount) : "-"],
+        ["#inline-summary-margin", Number.isFinite(Number(itemData.margin)) ? fmtCurrency(itemData.margin) : "-"],
+      ];
+      console.log("[DEBUG] Inline Summary Values:", summaryPairs.map(([sel, val]) => ({ sel, val })), itemData);
+      summaryPairs.forEach(([selector, value]) => {
+        const $target = $body.find(selector);
+        if ($target.length) {
+          $target.text(value).attr("title", value);
+        }
+      });
+    };
+
+    const renderInlineWizard = () => {
+      if (!isSessionActive()) return;
+      $section.removeClass("d-none");
+
+      const escapedItemName = frappe.utils.escape_html(itemData.item_name || "");
+      const showStep1 = !isEditMode;
+      const minWizardStep = getMinWizardStep();
+      const maxWizardStep = isEditMode ? 3 : 7;
+      const panel1Class = currentWizardStep === 1 && showStep1 ? "" : "d-none";
+      const panel2Class = !isEditMode && currentWizardStep === 2 ? "" : "d-none";
+      const panel3Class = !isEditMode && currentWizardStep === 3 ? "" : "d-none";
+      const panel4Class = !isEditMode && currentWizardStep === 4 ? "" : "d-none";
+      const panel5Class = !isEditMode && currentWizardStep === 5 ? "" : "d-none";
+      const panel6Class = !isEditMode && currentWizardStep === 6 ? "" : "d-none";
+      const panel7Class = !isEditMode && currentWizardStep === 7 ? "" : "d-none";
+      const editPanel1Class = isEditMode && currentWizardStep === 2 ? "" : "d-none";
+      const editPanel2Class = isEditMode && currentWizardStep === 3 ? "" : "d-none";
+      const renewalRowClass = isRenewalLikeType() ? "" : "d-none";
+      const orcClass = itemData.orc ? "" : "d-none";
+
+      // Pre-compute stepper HTML to avoid nested template literals
+      const stepperHtml = isEditMode
+        ? `<div class="new-opp-item-wizard-inline-step ${currentWizardStep === 2 ? "is-active" : ""} ${currentWizardStep > 2 ? "is-done" : ""}"><span class="dot">1</span><span>Details</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 3 ? "is-active" : ""}"><span class="dot">2</span><span>More</span></div>`
+        : `<div class="new-opp-item-wizard-inline-step ${showStep1 ? "" : "d-none"} ${currentWizardStep === 1 ? "is-active" : ""} ${currentWizardStep > 1 ? "is-done" : ""}"><span class="dot">1</span><span>Type</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 2 ? "is-active" : ""} ${currentWizardStep > 2 ? "is-done" : ""}"><span class="dot">2</span><span>Item</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 3 ? "is-active" : ""} ${currentWizardStep > 3 ? "is-done" : ""}"><span class="dot">3</span><span>Pricing</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 4 ? "is-active" : ""} ${currentWizardStep > 4 ? "is-done" : ""}"><span class="dot">4</span><span>Forecast</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 5 ? "is-active" : ""} ${currentWizardStep > 5 ? "is-done" : ""}"><span class="dot">5</span><span>ORC</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 6 ? "is-active" : ""} ${currentWizardStep > 6 ? "is-done" : ""}"><span class="dot">6</span><span>Stage</span></div><div class="new-opp-item-wizard-inline-step ${currentWizardStep === 7 ? "is-active" : ""}"><span class="dot">7</span><span>Summary</span></div>`;
+
+      $body.html(`
+				<div class="new-opp-item-wizard-inline-stepper">
+					${stepperHtml}
+				</div>
+
+				<div class="${panel1Class}" data-inline-panel="1">
+					<div class="new-opp-inline-type-grid">
+						<div class="new-opp-inline-type-card ${itemData.opportunity_type === "New" ? "is-selected" : ""}" data-type="New">
+							<div class="type-title">Add Row</div>
+							<div class="type-subtitle">Create a brand new line item</div>
+						</div>
+						<div class="new-opp-inline-type-card ${itemData.opportunity_type === "Renewal" ? "is-selected" : ""}" data-type="Renewal">
+							<div class="type-title">Add Renewal</div>
+							<div class="type-subtitle">Pick from existing renewal record</div>
+						</div>
+						<div class="new-opp-inline-type-card ${itemData.opportunity_type === "Additional" ? "is-selected" : ""}" data-type="Additional">
+							<div class="type-title">Add Additional</div>
+							<div class="type-subtitle">Add-on item linked to renewal</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="${panel2Class}" data-inline-panel="2">
+					<div class="new-opp-row two-col">
+						<div class="new-opp-field">
+							<label>Item Code <span style="color:#eb9091">*</span></label>
+							<div id="inline-wizard-item-code-control" class="new-opp-link-control"></div>
+						</div>
+						<div class="new-opp-field">
+							<label>Item Name</label>
+							<div class="new-opp-display-value" title="${escapedItemName}" style="font-weight: 500; color: #333; padding: 8px; background: #f8f9fa; border-radius: 4px;">${escapedItemName || "-"}</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="${panel3Class}" data-inline-panel="3">
+					<div class="new-opp-row four-col">
+						<div class="new-opp-field"><label>Qty <span style="color:#eb9091">*</span></label><input id="inline-wizard-qty" type="number" min="1" step="any" class="form-control" value="${itemData.qty ?? 1}"></div>
+						<div id="inline-wizard-rate-field" class="new-opp-field d-none"><label>Rate <span style="color:#eb9091">*</span></label><input id="inline-wizard-rate" type="number" min="0" step="0.01" class="form-control" value="${itemData.rate ?? 0}"></div>
+						<div id="inline-wizard-spq-rate-field" class="new-opp-field d-none"><label>Buying Rate</label><input id="inline-wizard-spq-rate" type="number" min="0" step="0.01" class="form-control" value="${itemData.spq_rate ?? 0}"></div>
+						<div id="inline-wizard-expected-date-field" class="new-opp-field d-none"><label>Expected Closing Date <span style="color:#eb9091">*</span></label><input id="inline-wizard-expected-date" type="date" class="form-control" value="${itemData.expected_date || ""}"></div>
+					</div>
+					<div class="new-opp-inline-sub-card ${renewalRowClass}">
+						<div class="new-opp-field" style="margin-bottom:0;">
+							<label>Renewal ID</label>
+							<div id="inline-wizard-renewal-id-control" class="new-opp-link-control"></div>
+						</div>
+					</div>
+				</div>
+
+				<div class="${panel4Class}" data-inline-panel="4">
+					<div class="new-opp-row one-col">
+						<div class="new-opp-field">
+							<label>Forecast</label>
+							<select id="inline-wizard-forecast" class="form-control">
+								<option value="Include" ${itemData.forecast === "Include" ? "selected" : ""}>Include</option>
+								<option value="Exclude" ${itemData.forecast === "Exclude" ? "selected" : ""}>Exclude</option>
+							</select>
+						</div>
+					</div>
+					<div class="new-opp-row one-col"><div class="new-opp-field"><label>Description</label><textarea id="inline-wizard-description" class="form-control" rows="10" placeholder="Description..." style="resize:vertical;min-height:200px;">${frappe.utils.escape_html(toPlainText(itemData.description || ""))}</textarea></div></div>
+				</div>
+
+				<div class="${panel5Class}" data-inline-panel="5">
+					<div class="new-opp-row three-col">
+						<div class="new-opp-field"><label>ORC</label><div><input id="inline-wizard-orc" type="checkbox" ${itemData.orc ? "checked" : ""}> Enable ORC</div></div>
+						<div id="inline-wizard-commission-field" class="new-opp-field ${orcClass}"><label>Commission Type</label><select id="inline-wizard-commission-type" class="form-control"><option value="" ${itemData.commission_type === "" ? "selected" : ""}>Select</option><option value="Unit Rate" ${itemData.commission_type === "Unit Rate" ? "selected" : ""}>Unit Rate</option><option value="Value" ${itemData.commission_type === "Value" ? "selected" : ""}>Value</option></select></div>
+						<div id="inline-wizard-rate-value-field" class="new-opp-field ${orcClass}"><label>Rate Value</label><input id="inline-wizard-rate-value" type="number" min="0" step="0.01" class="form-control" value="${itemData.rate_value ?? 0}"></div>
+					</div>
+				</div>
+
+				<div class="${panel6Class}" data-inline-panel="6">
+					<div class="new-opp-row two-col">
+						<div class="new-opp-field">
+							<label>Opportunity Type</label>
+							<select id="inline-wizard-opportunity-type" class="form-control">
+								<option value="New" ${itemData.opportunity_type === "New" ? "selected" : ""}>New</option>
+								<option value="Renewal" ${itemData.opportunity_type === "Renewal" ? "selected" : ""}>Renewal</option>
+								<option value="Additional" ${itemData.opportunity_type === "Additional" ? "selected" : ""}>Additional</option>
+							</select>
+						</div>
+						<div class="new-opp-field">
+							<label>Sales Stage</label>
+							<select id="inline-wizard-sales-stage" class="form-control">
+								<option value="Initial Analysis" ${itemData.sales_stage === "Initial Analysis" ? "selected" : ""}>Initial Analysis</option>
+								<option value="POC/Demos/Webinar/Session" ${itemData.sales_stage === "POC/Demos/Webinar/Session" ? "selected" : ""}>POC/Demos/Webinar/Session</option>
+								<option value="Prospecting" ${itemData.sales_stage === "Prospecting" ? "selected" : ""}>Prospecting</option>
+								<option value="Proposal" ${itemData.sales_stage === "Proposal" ? "selected" : ""}>Proposal</option>
+								<option value="Negotiation" ${itemData.sales_stage === "Negotiation" ? "selected" : ""}>Negotiation</option>
+								<option value="Order Committed" ${itemData.sales_stage === "Order Committed" ? "selected" : ""}>Order Committed</option>
+								<option value="Closed Won" ${itemData.sales_stage === "Closed Won" ? "selected" : ""}>Closed Won</option>
+								<option value="Closed Lost" ${itemData.sales_stage === "Closed Lost" ? "selected" : ""}>Closed Lost</option>
+								<option value="Dead" ${itemData.sales_stage === "Dead" ? "selected" : ""}>Dead</option>
+							</select>
+						</div>
+					</div>
+					<div class="new-opp-row one-col">
+						<div class="new-opp-field"><label>Supplier</label><input id="inline-wizard-supplier" type="text" class="form-control" value="${frappe.utils.escape_html(itemData.supplier || "")}" placeholder="Supplier"></div>
+					</div>
+				</div>
+
+				<div class="${panel7Class}" data-inline-panel="7">
+					<div class="new-opp-inline-sub-card">
+						   <div class="new-opp-row one-col" style="margin-bottom:0;">
+							   <div class="new-opp-field"><label>Item Name</label><div id="inline-summary-item-name" class="new-opp-display-value">-</div></div>
+						   </div>
+						   <div class="new-opp-row three-col" style="margin-bottom:0; margin-top:12px;">
+							   <div class="new-opp-field"><label>Qty</label><div id="inline-summary-qty" class="new-opp-display-value">-</div></div>
+							   <div class="new-opp-field"><label>Selling Rate</label><div id="inline-summary-rate" class="new-opp-display-value">-</div></div>
+							   <div class="new-opp-field"><label>Buying Rate</label><div id="inline-summary-buying-rate" class="new-opp-display-value">-</div></div>
+						   </div>
+						   <div class="new-opp-row three-col" style="margin-bottom:0; margin-top:12px;">
+							   <div class="new-opp-field"><label>Amount</label><div id="inline-summary-amount" class="new-opp-display-value">-</div></div>
+							   <div class="new-opp-field"><label>Buying Amount</label><div id="inline-summary-buying-amount" class="new-opp-display-value">-</div></div>
+							   <div class="new-opp-field"><label>ORC Amount</label><div id="inline-summary-orc" class="new-opp-display-value">-</div></div>
+							   <div class="new-opp-field"><label>Margin</label><div id="inline-summary-margin" class="new-opp-display-value">-</div></div>
+						   </div>
+					</div>
+				</div>
+
+				<!-- Edit-mode step 1: item + pricing + type + stage -->
+				<div class="${editPanel1Class}" data-inline-panel="edit-1">
+					<div class="new-opp-inline-sub-card">
+						<div class="new-opp-inline-card-title">Item Details</div>
+						<div class="new-opp-row two-col">
+							<div class="new-opp-field">
+								<label>Item Code <span style="color:#eb9091">*</span></label>
+								<div id="inline-wizard-item-code-control" class="new-opp-link-control"></div>
+							</div>
+							<div class="new-opp-field">
+								<label>Item Name</label>
+								<div class="new-opp-display-value" title="${escapedItemName}" style="font-weight:500;color:#333;padding:8px;background:#f8f9fa;border-radius:4px;">${escapedItemName || "-"}</div>
+							</div>
+						</div>
+						<div class="new-opp-row four-col" style="margin-bottom:0;">
+							<div class="new-opp-field"><label>Qty <span style="color:#eb9091">*</span></label><input id="inline-wizard-qty" type="number" min="1" step="any" class="form-control" value="${itemData.qty ?? 1}"></div>
+							<div id="inline-wizard-rate-field" class="new-opp-field"><label>Rate <span style="color:#eb9091">*</span></label><input id="inline-wizard-rate" type="number" min="0" step="0.01" class="form-control" value="${itemData.rate ?? 0}"></div>
+							<div id="inline-wizard-spq-rate-field" class="new-opp-field"><label>Buying Rate</label><input id="inline-wizard-spq-rate" type="number" min="0" step="0.01" class="form-control" value="${itemData.spq_rate ?? 0}"></div>
+							<div id="inline-wizard-expected-date-field" class="new-opp-field"><label>Expected Closing Date <span style="color:#eb9091">*</span></label><input id="inline-wizard-expected-date" type="date" class="form-control" value="${itemData.expected_date || ""}"></div>
+						</div>
+					</div>
+
+					<div class="new-opp-inline-sub-card">
+						<div class="new-opp-inline-card-title">Opportunity Type</div>
+						<div class="new-opp-row two-col" style="margin-bottom:0;">
+							<div class="new-opp-field">
+								<label>Opportunity Type</label>
+								<select id="inline-wizard-opportunity-type" class="form-control">
+									<option value="New" ${itemData.opportunity_type === "New" ? "selected" : ""}>New</option>
+									<option value="Renewal" ${itemData.opportunity_type === "Renewal" ? "selected" : ""}>Renewal</option>
+									<option value="Additional" ${itemData.opportunity_type === "Additional" ? "selected" : ""}>Additional</option>
+								</select>
+							</div>
+							<div class="new-opp-field ${renewalRowClass}"><label>Renewal ID</label><div id="inline-wizard-renewal-id-control" class="new-opp-link-control"></div></div>
+						</div>
+					</div>
+
+					
+					<div class="new-opp-inline-sub-card">
+						<div class="new-opp-inline-card-title">ORC Details</div>
+						<div class="new-opp-row three-col" style="margin-bottom:0;">
+							<div class="new-opp-field"><label>ORC</label><div><input id="inline-wizard-orc" type="checkbox" ${itemData.orc ? "checked" : ""}> Enable ORC</div></div>
+							<div id="inline-wizard-commission-field" class="new-opp-field ${orcClass}"><label>Commission Type</label><select id="inline-wizard-commission-type" class="form-control"><option value="" ${itemData.commission_type === "" ? "selected" : ""}>Select</option><option value="Unit Rate" ${itemData.commission_type === "Unit Rate" ? "selected" : ""}>Unit Rate</option><option value="Value" ${itemData.commission_type === "Value" ? "selected" : ""}>Value</option></select></div>
+							<div id="inline-wizard-rate-value-field" class="new-opp-field ${orcClass}"><label>Rate Value</label><input id="inline-wizard-rate-value" type="number" min="0" step="0.01" class="form-control" value="${itemData.rate_value ?? 0}"></div>
+						</div>
+					</div>
+				</div>
+
+				<!-- Edit-mode step 2: supplier + ORC -->
+				<div class="${editPanel2Class}" data-inline-panel="edit-2">
+				<div class="new-opp-inline-sub-card">
+						<div class="new-opp-inline-card-title">Stage & Forecast</div>
+						<div class="new-opp-row two-col" style="margin-bottom:0;">
+							<div class="new-opp-field">
+								<label>Forecast</label>
+								<select id="inline-wizard-forecast" class="form-control">
+									<option value="Include" ${itemData.forecast === "Include" ? "selected" : ""}>Include</option>
+									<option value="Exclude" ${itemData.forecast === "Exclude" ? "selected" : ""}>Exclude</option>
+								</select>
+							</div>
+							<div class="new-opp-field">
+								<label>Sales Stage</label>
+								<select id="inline-wizard-sales-stage" class="form-control">
+									<option value="Initial Analysis" ${itemData.sales_stage === "Initial Analysis" ? "selected" : ""}>Initial Analysis</option>
+									<option value="POC/Demos/Webinar/Session" ${itemData.sales_stage === "POC/Demos/Webinar/Session" ? "selected" : ""}>POC/Demos/Webinar/Session</option>
+									<option value="Prospecting" ${itemData.sales_stage === "Prospecting" ? "selected" : ""}>Prospecting</option>
+									<option value="Proposal" ${itemData.sales_stage === "Proposal" ? "selected" : ""}>Proposal</option>
+									<option value="Negotiation" ${itemData.sales_stage === "Negotiation" ? "selected" : ""}>Negotiation</option>
+									<option value="Order Committed" ${itemData.sales_stage === "Order Committed" ? "selected" : ""}>Order Committed</option>
+									<option value="Closed Won" ${itemData.sales_stage === "Closed Won" ? "selected" : ""}>Closed Won</option>
+									<option value="Closed Lost" ${itemData.sales_stage === "Closed Lost" ? "selected" : ""}>Closed Lost</option>
+									<option value="Dead" ${itemData.sales_stage === "Dead" ? "selected" : ""}>Dead</option>
+								</select>
+							</div>
+						</div>
+					</div>
+				<div class="new-opp-row one-col" style="margin-bottom:0;"><div class="new-opp-field"><label>Description</label><textarea id="inline-wizard-description" class="form-control" rows="10" placeholder="Description..." style="resize:vertical;min-height:200px;background-color:#ffffff;">${frappe.utils.escape_html(toPlainText(itemData.description || ""))}</textarea></div></div>
+					
+					
+					
+				</div>
+
+				<div class="new-opp-item-wizard-inline-actions">
+					<button type="button" class="btn btn-default" id="inline-wizard-cancel">Cancel</button>
+					<div class="new-opp-item-wizard-inline-actions-right">
+						<button type="button" class="btn btn-default ${currentWizardStep <= minWizardStep ? "d-none" : ""}" id="inline-wizard-back">Back</button>
+						<button type="button" class="btn btn-primary1 ${currentWizardStep >= maxWizardStep ? "d-none" : ""}" id="inline-wizard-next">Next</button>
+						<button type="button" class="btn btn-primary1 ${currentWizardStep < maxWizardStep ? "d-none" : ""}" id="inline-wizard-save">${isEditMode ? "Update Item" : "Add Item"}</button>
+					</div>
+				</div>
+			`);
+
+      ensureItemCodeControl();
+      ensureRenewalControl();
+      ensureInlineDescriptionEditor();
+      refreshInlineProgressiveFields();
+      refreshInlineSummaryFields();
+
+      $body
+        .off(".newOppInlineWizard")
+        .on("click.newOppInlineWizard", ".new-opp-inline-type-card", async function () {
+          if (!isSessionActive()) return;
+          const nextType = normalizeOpportunityType($(this).data("type") || "New");
+          const previousData = { ...itemData };
+          itemData.opportunity_type = nextType;
+
+          if (nextType === "New") {
+            itemData.renewal_id = "";
+          }
+
+          if (!isEditMode) {
+            currentWizardStep = 2;
+          }
+
+          renderInlineWizard();
+
+          setTimeout(async () => {
+            if (!isSessionActive()) return;
+            if (nextType === "New") {
+              const control = $body.find("#inline-wizard-item-code-control").data("control") || itemCodeControl;
+              if (control?.open_advanced_search) {
+                control.open_advanced_search();
+              }
+              return;
+            }
+
+            const loaded = await me.loadPresetForWizard(nextType, itemData);
+            if (!isSessionActive()) return;
+            if (!loaded) {
+              itemData = { ...previousData };
+              if (!isEditMode) currentWizardStep = 1;
+              renderInlineWizard();
+              return;
+            }
+
+            currentWizardStep = 2;
+            renderInlineWizard();
+          }, 120);
+        })
+        .on("input.newOppInlineWizard change.newOppInlineWizard", "#inline-wizard-qty, #inline-wizard-rate, #inline-wizard-spq-rate", function () {
+          syncInlineFormData();
+          refreshInlineProgressiveFields();
+          refreshInlineComputedFields();
+          refreshInlineSummaryFields();
+        })
+        .on("change.newOppInlineWizard", "#inline-wizard-forecast, #inline-wizard-sales-stage, #inline-wizard-orc, #inline-wizard-commission-type, #inline-wizard-opportunity-type", function () {
+          syncInlineFormData();
+          toggleInlineOrcFields();
+          refreshInlineSummaryFields();
+        })
+        .on("input.newOppInlineWizard", "#inline-wizard-rate-value, #inline-wizard-supplier", function () {
+          syncInlineFormData();
+          refreshInlineSummaryFields();
+        })
+        .on("click.newOppInlineWizard", "#inline-wizard-cancel", function (e) {
+          e.preventDefault();
+          closeInlineWizard();
+        })
+        .on("click.newOppInlineWizard", "#inline-wizard-back", function (e) {
+          e.preventDefault();
+          syncInlineFormData();
+          currentWizardStep = Math.max(getMinWizardStep(), currentWizardStep - 1);
+          renderInlineWizard();
+        })
+        .on("click.newOppInlineWizard", "#inline-wizard-next", async function (e) {
+          e.preventDefault();
+          if (!isSessionActive()) return;
+          syncInlineFormData();
+
+          if (currentWizardStep === 1 && isRenewalLikeType()) {
+            if (!itemData.item_code) {
+              const loaded = await me.loadPresetForWizard(itemData.opportunity_type, itemData);
+              if (!isSessionActive()) return;
+              if (!loaded) {
+                frappe.msgprint(__("Could not load " + itemData.opportunity_type + ". Please select an item or choose a different type."));
+                return;
+              }
+              currentWizardStep = 2;
+              renderInlineWizard();
+              return;
+            }
+          }
+
+          if (currentWizardStep === 2 && !String(itemData.item_code || "").trim()) {
+            frappe.msgprint(__("Please select an Item Code before proceeding."));
+            return;
+          }
+
+          if (!isEditMode && currentWizardStep === 3 && !String(itemData.expected_date || "").trim()) {
+            frappe.msgprint(__("Expected Closing Date is mandatory."));
+            return;
+          }
+
+          if (isEditMode && currentWizardStep === 2) {
+            if (!String(itemData.item_code || "").trim()) {
+              frappe.msgprint(__("Please select an Item Code before proceeding."));
+              return;
+            }
+            if (!String(itemData.expected_date || "").trim()) {
+              frappe.msgprint(__("Expected Closing Date is mandatory."));
+              return;
+            }
+          }
+
+          currentWizardStep = Math.min(maxWizardStep, currentWizardStep + 1);
+          renderInlineWizard();
+        })
+        .on("click.newOppInlineWizard", "#inline-wizard-save", async function (e) {
+          e.preventDefault();
+          const submitPayload = getSubmitPayload();
+          if (!String(submitPayload.item_code || "").trim()) {
+            frappe.msgprint(__("Please select an Item Code before adding the item."));
+            return;
+          }
+
+          if (!String(submitPayload.expected_date || "").trim()) {
+            frappe.msgprint(__("Expected Date is mandatory."));
+            return;
+          }
+
+          if (isEditMode) {
+            await me.updateItemFromWizard(submitPayload);
+            frappe.show_alert({ message: __("Item updated successfully"), indicator: "green" });
+          } else {
+            await me.addItemFromWizard(submitPayload);
+            frappe.show_alert({ message: __("Item added successfully"), indicator: "green" });
+          }
+
+          closeInlineWizard();
+        });
+    };
+
+    const initialize = async () => {
+      const presetType = String(presetOpportunityType || "").trim();
+      if (!isEditMode && ["Renewal", "Additional"].includes(presetType)) {
+        itemData.opportunity_type = presetType;
+        const loaded = await me.loadPresetForWizard(presetType, itemData);
+        if (!isSessionActive()) return;
+        if (loaded) {
+          currentWizardStep = 2;
+        }
+      }
+      if (!isSessionActive()) return;
+      updateItemCalculations();
+
+      renderInlineWizard();
+    };
+
+    initialize();
+  }
+
+  openNewOppItemWizard(presetOpportunityType = null, editItemData = null) {
+    return this.openNewOppItemWizardInline(presetOpportunityType, editItemData);
+
+    const me = this;
+    const $scope = $(this.page.wrapper);
+    const hasVisibleWizard = $(".modal:visible, .frappe-dialog:visible").filter(function () {
+      const text = $(this).text() || "";
+      return text.includes("Add Item via Wizard") || text.includes("Edit Item via Wizard");
+    }).length > 0;
+
+    if (this._newOppItemWizardOpen && hasVisibleWizard) return;
+    this._newOppItemWizardOpen = true;
+
+    let currentWizardStep = editItemData ? 2 : 1;  // Skip type selection if editing
+    const isEditMode = Boolean(editItemData);
+    let itemData = {
+      opportunity_type: presetOpportunityType || "New",
+      item_code: "",
+      item_name: "",
+      qty: 1,
+      rate: 0,
+      amount: 0,
+      brand: "",
+      item_group: "",
+      description: "",
+      hsncode: "",
+      spq_rate: 0,
+      spq_amount: 0,
+      margin: 0,
+      uom: "",
+      forecast: "Include",
+      renewal_id: "",
+      sales_stage: "Initial Analysis",
+      expected_date: frappe.datetime.nowdate(),
+      orc: 0,
+      commission_type: "",
+      rate_value: 0,
+      // Edit mode: Store original row reference
+      _editRowElement: editItemData?._rowElement,
+    };
+
+    // Pre-fill data if in edit mode
+    if (editItemData) {
+      Object.assign(itemData, editItemData);
+      // Keep original HTML so the rich text editor renders it properly
+      itemData.description = itemData.description || itemData.description_html || "";
+      currentWizardStep = 2;
+    }
+
+    const updateItemCalculations = () => {
+      const qty = Number(itemData.qty || 1);
+      const rate = Number(itemData.rate || 0);
+      const spqRate = Number(itemData.spq_rate || 0);
+      itemData.amount = qty * rate;
+      itemData.spq_amount = qty * spqRate;
+      itemData.margin = itemData.amount - itemData.spq_amount;
+    };
+
+    const syncWizardFormData = ($dialog) => {
+      if (!$dialog?.length) return;
+
+      const qtyVal = Number($dialog.find("#wizard-qty").val());
+      itemData.qty = Number.isFinite(qtyVal) && qtyVal > 0 ? qtyVal : 1;
+      itemData.rate = Number($dialog.find("#wizard-rate").val()) || 0;
+      itemData.spq_rate = Number($dialog.find("#wizard-spq-rate").val()) || 0;
+      itemData.expected_date = String($dialog.find("#wizard-expected-date").val() || "").trim();
+      itemData.forecast = String($dialog.find("#wizard-forecast").val() || itemData.forecast || "Include").trim() || "Include";
+      itemData.sales_stage = String($dialog.find("#wizard-sales-stage").val() || itemData.sales_stage || "Initial Analysis").trim() || "Initial Analysis";
+      itemData.orc = $dialog.find("#wizard-orc").is(":checked") ? 1 : 0;
+      itemData.commission_type = String($dialog.find("#wizard-commission-type").val() || "").trim();
+      itemData.rate_value = Number($dialog.find("#wizard-rate-value").val()) || 0;
+      itemData.description = String($dialog.find("#wizard-description").val() || "").trim();
+      itemData.renewal_id = String($dialog.find("#wizard-renewal-id-display").val() || itemData.renewal_id || "").trim();
+
+      updateItemCalculations();
+    };
+
+    const getWizardSubmitPayload = ($dialog) => {
+      syncWizardFormData($dialog);
+
+      const itemCodeControl = $dialog.find("#wizard-item-code-control").data("control");
+      const selectedItemCode = String(itemCodeControl?.get_value?.() || itemData.item_code || "").trim();
+      if (selectedItemCode) {
+        itemData.item_code = selectedItemCode;
+      }
+
+      const payload = {
+        ...itemData,
+        item_code: String(itemData.item_code || "").trim(),
+        item_name: String(itemData.item_name || "").trim(),
+        qty: Number(itemData.qty || 1),
+        rate: Number(itemData.rate || 0),
+        spq_rate: Number(itemData.spq_rate || 0),
+        expected_date: String(itemData.expected_date || "").trim(),
+        renewal_id: String(itemData.renewal_id || "").trim(),
+        sales_stage: String(itemData.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+        forecast: String(itemData.forecast || "Include").trim() || "Include",
+        description: String(itemData.description || "").trim(),
+        commission_type: String(itemData.commission_type || "").trim(),
+        rate_value: Number(itemData.rate_value || 0),
+        orc: Number(itemData.orc || 0) ? 1 : 0,
+      };
+
+      payload.amount = Number(payload.qty * payload.rate);
+      payload.spq_amount = Number(payload.qty * payload.spq_rate);
+      payload.margin = Number(payload.amount - payload.spq_amount);
+
+      return payload;
+    };
+
+    const wizardToPlainText = (value) => me.richTextToDisplayText(value);
+
+    const wizardFormatCurrency = (value) => {
+      const num = Number(value || 0);
+      if (!Number.isFinite(num)) return "0.00";
+      try {
+        if (typeof format_currency === "function") {
+          return format_currency(num);
+        }
+      } catch (e) {
+        // Ignore and fall back to locale formatting.
+      }
+      return num.toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    };
+
+    const wizardParseNumber = (value) => {
+      const cleaned = String(value ?? "").replace(/[^0-9.-]/g, "");
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? num : 0;
+    };
+
+    const setWizardCurrencyInputValue = ($input, value, format = true) => {
+      if (!$input?.length) return;
+      const numericValue = wizardParseNumber(value);
+      $input.data("numericValue", numericValue);
+      $input.val(format ? wizardFormatCurrency(numericValue) : String(numericValue || 0));
+    };
+
+    const getWizardCurrencyInputValue = ($input) => {
+      if (!$input?.length) return 0;
+      const currentValue = String($input.val() ?? "").trim();
+      if (currentValue !== "") {
+        const parsedCurrentValue = wizardParseNumber(currentValue);
+        $input.data("numericValue", parsedCurrentValue);
+        return parsedCurrentValue;
+      }
+
+      const storedValue = Number($input.data("numericValue"));
+      if (Number.isFinite(storedValue)) {
+        return storedValue;
+      }
+
+      const numericValue = wizardParseNumber($input.val());
+      $input.data("numericValue", numericValue);
+      return numericValue;
+    };
+
+    let wizardDialog = null;
+    let wizardRenewalControl = null;
+
+    const cleanupOrphanBackdrops = () => {
+      const hasVisibleModal = $(".modal.show:visible, .frappe-dialog.modal.show:visible").length > 0;
+      if (!hasVisibleModal) {
+        $(".modal-backdrop").remove();
+        $("body").removeClass("modal-open").css("padding-right", "");
+      }
+    };
+
+    const moveFocusOutOfWizardDialog = (dialog) => {
+      const wrapperEl = dialog?.$wrapper?.get?.(0);
+      const activeEl = document.activeElement;
+      if (wrapperEl && activeEl && wrapperEl.contains(activeEl) && typeof activeEl.blur === "function") {
+        activeEl.blur();
+      }
+
+      const fallbackTarget =
+        $scope.find("#new-opp-add-item:visible").get(0)
+        || $scope.find("#new-opp-add-item-renewal:visible").get(0)
+        || $scope.find("#new-opp-add-item-additional:visible").get(0)
+        || this.page?.wrapper
+        || document.body;
+
+      if (fallbackTarget && typeof fallbackTarget.focus === "function") {
+        try {
+          fallbackTarget.focus({ preventScroll: true });
+        } catch (e) {
+          fallbackTarget.focus();
+        }
+      }
+    };
+
+    const isRenewalLikeType = () => ["Renewal", "Additional"].includes(String(itemData.opportunity_type || "").trim());
+
+    const ensureWizardRenewalControl = ($dialog) => {
+      if (!isRenewalLikeType()) {
+        wizardRenewalControl = null;
+        return;
+      }
+
+      const $renewalControl = $dialog.find("#wizard-renewal-id-control");
+      if (!$renewalControl.length || !frappe?.ui?.form?.make_control) {
+        wizardRenewalControl = null;
+        return;
+      }
+
+      // Recreate the control if the container was rerendered or left empty.
+      if (wizardRenewalControl && !$renewalControl.children().length) {
+        wizardRenewalControl = null;
+      }
+
+      if (wizardRenewalControl) {
+        wizardRenewalControl.set_value(itemData.renewal_id || "");
+        $renewalControl.data('control', wizardRenewalControl);
+        return;
+      }
+
+      $renewalControl.empty();
+
+      wizardRenewalControl = frappe.ui.form.make_control({
+        parent: $renewalControl,
+        only_input: true,
+        df: {
+          fieldtype: "Link",
+          fieldname: "wizard_renewal_id",
+          options: me._newOppRenewalDoctype || "Renewal",
+          label: "",
+          placeholder: __("Select Renewal ID"),
+          get_query: () => {
+            const customerName = String(me.getNewOpportunityPartyName() || "").trim();
+            const customerField = String(me._newOppRenewalCustomerFilterField || "").trim();
+            if (!customerName || !customerField) return {};
+            return {
+              filters: {
+                [customerField]: customerName,
+              },
+            };
+          },
+          onchange: async () => {
+            itemData.renewal_id = String(wizardRenewalControl?.get_value?.() || "").trim();
+            if (!itemData.renewal_id) return;
+
+            try {
+              const renewalDoctype = String(wizardRenewalControl?.df?.options || "Renewal").trim() || "Renewal";
+              const renewalDoc = await frappe.db.get_doc(renewalDoctype, itemData.renewal_id);
+              const preset = await me.extractRenewalItemPreset(
+                renewalDoc,
+                itemData.renewal_id,
+                String(itemData.opportunity_type || "Renewal").trim() || "Renewal"
+              );
+              if (!preset?.item_code) {
+                frappe.msgprint(__("No valid item found in selected renewal."));
+                return;
+              }
+
+              Object.assign(itemData, {
+                ...preset,
+                opportunity_type: String(itemData.opportunity_type || preset.opportunity_type || "Renewal").trim(),
+              });
+              updateItemCalculations();
+              updateWizardStepUI(wizardDialog);
+            } catch (e) {
+              frappe.msgprint(__("Unable to fetch selected renewal."));
+            }
+          },
+        },
+        render_input: true,
+      });
+      wizardRenewalControl.set_value(itemData.renewal_id || "");
+      $renewalControl.data('control', wizardRenewalControl);
+      me.attachInlineLinkPortal(wizardRenewalControl);
+    };
+
+    const updateWizardStepUI = (dialog) => {
+      const $dialog = $(dialog.$wrapper);
+      $dialog.find(".wizard-step").each(function () {
+        const step = Number($(this).data("step") || 0);
+        $(this)
+          .toggleClass("active", step === currentWizardStep)
+          .toggleClass("completed", step < currentWizardStep);
+      });
+
+      $dialog.find(".wizard-connector").each(function (idx) {
+        $(this).toggleClass("completed", idx + 1 < currentWizardStep);
+      });
+
+      $dialog.find(".wizard-panel").each(function () {
+        const panel = Number($(this).data("panel") || 0);
+        $(this).toggleClass("d-none", panel !== currentWizardStep);
+      });
+
+      $dialog
+        .find("#wizard-renewal-section-step2")
+        .toggle(isRenewalLikeType());
+
+      $dialog
+        .find("#wizard-change-renewal-section")
+        .toggle(isRenewalLikeType());
+
+      $dialog
+        .find(".orc-dependent")
+        .toggle(Boolean(itemData.orc));
+
+      $dialog.find("#wizard-item-name-label").text(itemData.item_name || "—");
+      $dialog.find("#wizard-item-name-label").attr("title", itemData.item_name || "");
+      $dialog.find("#wizard-qty").val(itemData.qty ?? 1);
+      $dialog.find("#wizard-rate").val(itemData.rate ?? 0);
+      $dialog.find("#wizard-amount").val(wizardFormatCurrency(itemData.amount));
+      $dialog.find("#wizard-margin").val(wizardFormatCurrency(itemData.margin));
+      $dialog.find("#wizard-spq-rate").val(itemData.spq_rate ?? 0);
+      $dialog.find("#wizard-expected-date").val(itemData.expected_date || "");
+      $dialog.find("#wizard-renewal-id-display").val(itemData.renewal_id || "");
+      $dialog.find("#wizard-forecast").val(itemData.forecast || "Include");
+      $dialog.find("#wizard-sales-stage").val(itemData.sales_stage || "Initial Analysis");
+      $dialog.find("#wizard-orc").prop("checked", Boolean(itemData.orc));
+      $dialog.find("#wizard-commission-type").val(itemData.commission_type || "");
+      $dialog.find("#wizard-rate-value").val(itemData.rate_value ?? 0);
+      $dialog.find("#wizard-description").val(String(itemData.description || "").trim());
+
+      // Sync Link control values
+      setTimeout(() => {
+        const itemCodeControl = $dialog.find('#wizard-item-code-control').data('control');
+        if (itemCodeControl?.set_value && itemData.item_code) {
+          itemCodeControl.set_value(itemData.item_code);
+        }
+        if (wizardRenewalControl?.set_value) {
+          wizardRenewalControl.set_value(itemData.renewal_id || "");
+        }
+      }, 100);
+
+      dialog.set_primary_action(
+        currentWizardStep === 3 ? __(isEditMode ? "Update Item" : "Add Item") : __("Next"),
+        dialog._wizardPrimaryAction
+      );
+
+      const secondaryLabel = (isEditMode || currentWizardStep === 1) ? __("Cancel") : __("Back");
+      const $secondaryBtn = typeof dialog.get_secondary_btn === "function"
+        ? dialog.get_secondary_btn()
+        : $dialog.find(".modal-footer .btn-modal-secondary, .modal-footer .btn-secondary").first();
+
+      if ($secondaryBtn?.length) {
+        $secondaryBtn.text(secondaryLabel);
+      }
+
+      ensureWizardRenewalControl($dialog);
+    };
+
+    const renderWizardStep = () => {
+      if (wizardDialog?.$wrapper?.length) {
+        updateWizardStepUI(wizardDialog);
+        return;
+      }
+
+      const dialog = new frappe.ui.Dialog({
+        title: __(isEditMode ? "Edit Item via Wizard" : "Add Item via Wizard"),
+        size: "large",
+        fields: [
+          {
+            fieldtype: "HTML",
+            fieldname: "wizard_content",
+            options: `
+							<style>
+								#wizard-item-code-control { width: 100% !important; }
+								#wizard-item-code-control .frappe-control { width: 100% !important; }
+								#wizard-item-code-control .form-group { margin-bottom: 0 !important; }
+								#wizard-item-code-control .control-input-wrapper { margin: 0 !important; }
+								#wizard-item-code-control .form-control { width: 100% !important; }
+								#wizard-item-code-control input.input-with-feedback { width: 100% !important; }
+								#wizard-item-code-control input.input-with-feedback { min-height: 38px !important; }
+								#wizard-item-code-control .awesomplete { width: 100% !important; }
+							</style>
+							<div class="new-item-wizard">
+								<div class="wizard-steps mb-4" style="${isEditMode ? 'display:none;' : ''}">
+									<div class="d-flex justify-content-center">
+										<div class="wizard-step ${currentWizardStep >= 1 ? 'active' : ''} ${currentWizardStep > 1 ? 'completed' : ''}" data-step="1">
+											<span class="step-number">1</span>
+											<span class="step-label">Type</span>
+										</div>
+										<div class="wizard-connector ${currentWizardStep > 1 ? 'completed' : ''}"></div>
+										<div class="wizard-step ${currentWizardStep >= 2 ? 'active' : ''} ${currentWizardStep > 2 ? 'completed' : ''}" data-step="2">
+											<span class="step-number">2</span>
+											<span class="step-label">Basic Info</span>
+										</div>
+										<div class="wizard-connector ${currentWizardStep > 2 ? 'completed' : ''}"></div>
+										<div class="wizard-step ${currentWizardStep >= 3 ? 'active' : ''} ${currentWizardStep > 3 ? 'completed' : ''}" data-step="3">
+											<span class="step-number">3</span>
+											<span class="step-label">Details</span>
+										</div>
+									</div>
+								</div>
+								<div class="wizard-panels">
+									<div class="wizard-panel ${(currentWizardStep === 1 && !isEditMode) ? '' : 'd-none'}" data-panel="1">
+										<div class="text-center mb-4">
+											<h5>Select Item Type</h5>
+											<p class="text-muted">Choose the type of item you want to add</p>
+										</div>
+										<div class="row justify-content-center">
+											<div class="col-md-4 mb-3">
+												<div class="item-type-card ${itemData.opportunity_type === 'New' ? 'selected' : ''}" data-type="New">
+													<div class="card h-100">
+														<div class="card-body text-center">
+															<i class="fa fa-plus-circle fa-3x text-primary mb-3"></i>
+															<h6>Add New Item</h6>
+															<p class="text-muted small">Add a new product or service</p>
+														</div>
+													</div>
+												</div>
+											</div>
+											<div class="col-md-4 mb-3">
+												<div class="item-type-card ${itemData.opportunity_type === 'Renewal' ? 'selected' : ''}" data-type="Renewal">
+													<div class="card h-100">
+														<div class="card-body text-center">
+															<i class="fa fa-refresh fa-3x text-success mb-3"></i>
+															<h6>Renewal Item</h6>
+															<p class="text-muted small">Renew existing subscription/service</p>
+														</div>
+													</div>
+												</div>
+											</div>
+											<div class="col-md-4 mb-3">
+												<div class="item-type-card ${itemData.opportunity_type === 'Additional' ? 'selected' : ''}" data-type="Additional">
+													<div class="card h-100">
+														<div class="card-body text-center">
+															<i class="fa fa-plus fa-3x text-info mb-3"></i>
+															<h6>Additional Item</h6>
+															<p class="text-muted small">Add-on to existing service</p>
+														</div>
+													</div>
+												</div>
+											</div>
+										</div>
+									</div>
+									<div class="wizard-panel ${currentWizardStep === 2 ? '' : 'd-none'}" data-panel="2">
+										<div class="text-center mb-4">
+											<h5>Basic Information</h5>
+											<p class="text-muted">Enter the basic details for the item</p>
+										</div>
+										<div class="row">
+											<div class="col-md-6 mb-3">
+												<label class="form-label">Item Code <span class="text-danger">*</span></label>
+												<div id="wizard-item-code-control" style="width:100%;"></div>
+											</div>
+											<div class="col-md-6 mb-3">
+												<label class="form-label">Item Name</label>
+												<div class="form-control" style="background-color:#f8f9fa; color:#555; font-weight:500; border:1px solid #dee2e6; cursor:default; display:flex; align-items:center; min-height:38px; padding:0.375rem 0.75rem; overflow:hidden;">
+													<span id="wizard-item-name-label" title="${frappe.utils.escape_html(itemData.item_name || '')}" style="display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${frappe.utils.escape_html(itemData.item_name) || '—'}</span>
+												</div>
+											</div>
+										</div>
+										<div class="row">
+											<div class="col-md-3 mb-3">
+												<label class="form-label">Quantity <span class="text-danger">*</span></label>
+												<input type="number" class="form-control" id="wizard-qty" value="${itemData.qty}" min="1" step="any">
+											</div>
+											<div class="col-md-3 mb-3">
+												<label class="form-label">Rate <span class="text-danger">*</span></label>
+												<div class="input-group">
+													<div class="input-group-prepend">
+														<span class="input-group-text">₹</span>
+													</div>
+													<input type="number" class="form-control" id="wizard-rate" value="${itemData.rate}" min="0" step="0.01">
+												</div>
+											</div>
+											<div class="col-md-3 mb-3">
+												<label class="form-label">Amount</label>
+												<input type="text" class="form-control" id="wizard-amount" value="${wizardFormatCurrency(itemData.amount)}" readonly>
+											</div>
+											<div class="col-md-3 mb-3">
+												<label class="form-label">Margin</label>
+												<input type="text" class="form-control" id="wizard-margin" value="${wizardFormatCurrency(itemData.margin)}" readonly>
+											</div>
+											<div class="col-md-6 mb-3">
+												<label class="form-label">SPQ Rate</label>
+												<div class="input-group">
+													<div class="input-group-prepend">
+														<span class="input-group-text">₹</span>
+													</div>
+													<input type="number" class="form-control" id="wizard-spq-rate" value="${itemData.spq_rate}" min="0" step="0.01">
+												</div>
+											</div>
+											<div class="col-md-6 mb-3 pl-md-3">
+												<label class="form-label">Expected Date <span class="text-danger">*</span></label>
+												<input type="date" class="form-control" id="wizard-expected-date" value="${itemData.expected_date}">
+											</div>
+											<div class="col-md-6 mb-3" id="wizard-renewal-section-step2" style="${itemData.opportunity_type === 'Renewal' || itemData.opportunity_type === 'Additional' ? '' : 'display:none;'}">
+												<label class="form-label">Renewal ID <span class="text-danger">*</span></label>
+												<input type="text" class="form-control mb-2" id="wizard-renewal-id-display" value="${frappe.utils.escape_html(itemData.renewal_id || '')}" readonly>
+											</div>
+											<div class="col-md-6 mb-3" id="wizard-change-renewal-section" style="${itemData.opportunity_type === 'Renewal' || itemData.opportunity_type === 'Additional' ? '' : 'display:none;'}">
+												<label class="form-label">&nbsp;</label>
+												<button type="button" class="btn btn-sm btn-outline-secondary w-100" id="wizard-change-renewal">
+													<i class="fa fa-pencil"></i> Change Renewal
+												</button>
+											</div>
+										</div>
+									</div>
+									<div class="wizard-panel ${currentWizardStep === 3 ? '' : 'd-none'}" data-panel="3">
+										<div class="text-center mb-4">
+											<h5>Additional Details</h5>
+											<p class="text-muted">Configure additional item settings</p>
+										</div>
+										<div class="row">
+											<div class="col-md-6 mb-3">
+												<label class="form-label">Forecast</label>
+												<select class="form-control" id="wizard-forecast">
+													<option value="Include" ${itemData.forecast === 'Include' ? 'selected' : ''}>Include</option>
+													<option value="Exclude" ${itemData.forecast === 'Exclude' ? 'selected' : ''}>Exclude</option>
+												</select>
+											</div>
+											<div class="col-md-6 mb-3">
+												<label class="form-label">Sales Stage</label>
+												<select class="form-control" id="wizard-sales-stage">
+													<option value="Initial Analysis" ${itemData.sales_stage === 'Initial Analysis' ? 'selected' : ''}>Initial Analysis</option>
+													<option value="POC/Demos/Webinar/Session" ${itemData.sales_stage === 'POC/Demos/Webinar/Session' ? 'selected' : ''}>POC/Demos/Webinar/Session</option>
+													<option value="Prospecting" ${itemData.sales_stage === 'Prospecting' ? 'selected' : ''}>Prospecting</option>
+													<option value="Proposal" ${itemData.sales_stage === 'Proposal' ? 'selected' : ''}>Proposal</option>
+													<option value="Negotiation" ${itemData.sales_stage === 'Negotiation' ? 'selected' : ''}>Negotiation</option>
+													<option value="Order Committed" ${itemData.sales_stage === 'Order Committed' ? 'selected' : ''}>Order Committed</option>
+													<option value="Closed Won" ${itemData.sales_stage === 'Closed Won' ? 'selected' : ''}>Closed Won</option>
+													<option value="Closed Lost" ${itemData.sales_stage === 'Closed Lost' ? 'selected' : ''}>Closed Lost</option>
+													<option value="Dead" ${itemData.sales_stage === 'Dead' ? 'selected' : ''}>Dead</option>
+												</select>
+											</div>
+											<div class="col-md-6 mb-3">
+												<label class="form-label">ORC</label>
+												<div class="form-check">
+													<input type="checkbox" class="form-check-input" id="wizard-orc" ${itemData.orc ? 'checked' : ''}>
+													<label class="form-check-label" for="wizard-orc">Enable ORC</label>
+												</div>
+											</div>
+											<div class="col-md-6 mb-3 orc-dependent" style="${itemData.orc ? '' : 'display:none;'}">
+												<label class="form-label">Commission Type</label>
+												<select class="form-control" id="wizard-commission-type">
+													<option value="" ${itemData.commission_type === '' ? 'selected' : ''}>Select</option>
+													<option value="Unit Rate" ${itemData.commission_type === 'Unit Rate' ? 'selected' : ''}>Unit Rate</option>
+													<option value="Value" ${itemData.commission_type === 'Value' ? 'selected' : ''}>Value</option>
+												</select>
+											</div>
+											<div class="col-md-6 mb-3 orc-dependent" style="${itemData.orc ? '' : 'display:none;'}">
+												<label class="form-label">Rate Value</label>
+												<input type="number" class="form-control" id="wizard-rate-value" value="${itemData.rate_value}" min="0" step="0.01">
+											</div>
+											<div class="col-md-12 mb-3">
+												<label class="form-label">Description</label>
+												<textarea class="form-control" id="wizard-description" rows="3">${frappe.utils.escape_html(itemData.description)}</textarea>
+											</div>
+										</div>
+									</div>
+								</div>
+							</div>
+						`
+          }
+        ],
+        primary_action_label: currentWizardStep === 3 ? __(isEditMode ? "Update Item" : "Add Item") : __("Next"),
+        primary_action: async () => {
+          const $dialog = $(dialog.$wrapper);
+          const activeElement = document.activeElement;
+          if (activeElement && $dialog.get(0)?.contains(activeElement) && typeof activeElement.blur === "function") {
+            activeElement.blur();
+          }
+          syncWizardFormData($dialog);
+
+          if (currentWizardStep < 3) {
+            currentWizardStep++;
+            updateWizardStepUI(dialog);
+          } else {
+            const submitPayload = getWizardSubmitPayload($dialog);
+            if (!String(submitPayload.item_code || "").trim()) {
+              frappe.msgprint(__("Please select an Item Code before adding the item."));
+              return;
+            }
+
+            if (isEditMode) {
+              await me.updateItemFromWizard(submitPayload);
+              frappe.show_alert({ message: __("Item updated successfully"), indicator: "green" });
+            } else {
+              await me.addItemFromWizard(submitPayload);
+              frappe.show_alert({ message: __("Item added successfully"), indicator: "green" });
+            }
+            dialog.hide();
+          }
+        },
+        secondary_action_label: (isEditMode || currentWizardStep === 1) ? __("Cancel") : __("Back"),
+        secondary_action: () => {
+          if (isEditMode || currentWizardStep === 1) {
+            me._newOppItemWizardOpen = false;
+            dialog.hide();
+          } else {
+            syncWizardFormData($(dialog.$wrapper));
+            currentWizardStep--;
+            updateWizardStepUI(dialog);
+          }
+        }
+      });
+      dialog._wizardPrimaryAction = dialog.primary_action;
+      dialog._wizardSecondaryAction = dialog.secondary_action;
+
+      const originalHide = dialog.hide.bind(dialog);
+      dialog.hide = function () {
+        me._newOppItemWizardOpen = false;
+        moveFocusOutOfWizardDialog(dialog);
+        const result = originalHide();
+        setTimeout(() => cleanupOrphanBackdrops(), 0);
+        return result;
+      };
+      wizardDialog = dialog;
+      $(dialog.$wrapper).addClass("new-item-wizard-dialog");
+
+      // Add wizard styles
+      const style = document.createElement('style');
+      style.textContent = `
+				.new-item-wizard-dialog .modal-header .btn-modal-close,
+				.new-item-wizard-dialog .modal-header .close {
+					color: #1d4ed8;
+					opacity: 1;
+				}
+				.new-item-wizard-dialog .modal-header .btn-modal-close:hover,
+				.new-item-wizard-dialog .modal-header .close:hover {
+					color: #1e40af;
+				}
+				.new-item-wizard .wizard-steps { margin-bottom: 2rem; }
+				.new-item-wizard .wizard-step {
+					display: flex;
+					flex-direction: column;
+					align-items: center;
+					padding: 1rem;
+					border-radius: 50%;
+					background: #f8f9fa;
+					border: 2px solid #dee2e6;
+					width: 80px;
+					height: 80px;
+					justify-content: center;
+					transition: all 0.3s ease;
+				}
+				.new-item-wizard .wizard-step.active {
+					background: #007bff;
+					border-color: #007bff;
+					color: white;
+				}
+				.new-item-wizard .wizard-step.completed {
+					background: #28a745;
+					border-color: #28a745;
+					color: white;
+				}
+				.new-item-wizard .wizard-connector {
+					width: 60px;
+					height: 2px;
+					background: #dee2e6;
+					margin: 40px 10px 0;
+					transition: background 0.3s ease;
+				}
+				.new-item-wizard .wizard-connector.completed {
+					background: #28a745;
+				}
+				.new-item-wizard .step-number {
+					font-size: 1.2rem;
+					font-weight: bold;
+					margin-bottom: 0.25rem;
+				}
+				.new-item-wizard .step-label {
+					font-size: 0.8rem;
+					text-align: center;
+				}
+				.new-item-wizard .item-type-card {
+					cursor: pointer;
+					transition: all 0.3s ease;
+				}
+				.new-item-wizard .item-type-card:hover {
+					transform: translateY(-5px);
+					box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+				}
+				.new-item-wizard .item-type-card.selected .card {
+					border-color: #007bff;
+					box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
+				}
+				.new-item-wizard .wizard-panel {
+					min-height: 300px;
+				}
+			`;
+      document.head.appendChild(style);
+
+      // Setup event handlers
+      setTimeout(async () => {
+        const $dialog = $(dialog.$wrapper);
+
+        $dialog
+          .off('click.wizardClose', '.btn-modal-close, .close')
+          .on('click.wizardClose', '.btn-modal-close, .close', function (e) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            dialog.hide();
+          });
+
+        // Step 1: Item type selection
+        $dialog.off('click.wizard', '.item-type-card').on('click.wizard', '.item-type-card', async function () {
+          const type = $(this).data('type');
+          const previousData = { ...itemData };
+          itemData.opportunity_type = type;
+          $dialog.find('.item-type-card').removeClass('selected');
+          $(this).addClass('selected');
+
+          // Auto-load renewal/additional presets if applicable
+          let shouldAdvanceToStep2 = false;
+          if (type === 'Renewal' || type === 'Additional') {
+            const loaded = await me.loadPresetForWizard(type, itemData);
+            if (!loaded) {
+              itemData = { ...previousData };
+              $dialog.find('.item-type-card').removeClass('selected');
+              $dialog.find(`.item-type-card[data-type="${frappe.utils.escape_html(String(previousData.opportunity_type || 'New'))}"]`).addClass('selected');
+            } else {
+              shouldAdvanceToStep2 = true;
+            }
+          } else {
+            itemData.renewal_id = "";
+            shouldAdvanceToStep2 = true;
+          }
+
+          if (!isEditMode && shouldAdvanceToStep2) {
+            currentWizardStep = 2;
+          }
+
+          updateWizardStepUI(dialog);
+
+          if (!isEditMode && shouldAdvanceToStep2 && type === 'New') {
+            setTimeout(() => {
+              const control = $dialog.find('#wizard-item-code-control').data('control');
+              if (control?.open_advanced_search) {
+                control.open_advanced_search();
+              }
+            }, 120);
+          }
+        });
+
+        // Step 2: Basic info
+        const $itemCodeControl = $dialog.find('#wizard-item-code-control');
+        if ($itemCodeControl.length && frappe?.ui?.form?.make_control) {
+          const itemCodeControl = frappe.ui.form.make_control({
+            parent: $itemCodeControl,
+            only_input: true,
+            df: {
+              fieldtype: "Link",
+              fieldname: "wizard_item_code",
+              options: "Item",
+              label: "",
+              placeholder: __("Select Item"),
+              get_query: () => ({ filters: { disabled: 0 } }),
+              onchange: async () => {
+                const code = itemCodeControl.get_value();
+                if (code) {
+                  const meta = await me.getItemAutofill(code);
+                  if (meta) {
+                    // Only auto-fill rate/spq_rate when the item code actually changes.
+                    // If the same code is set programmatically (e.g. by updateWizardStepUI),
+                    // skip rate/spq_rate so manually entered values are preserved.
+                    const isNewItem = code !== itemData.item_code;
+                    itemData.item_code = code;
+                    itemData.item_name = meta.item_name || code;
+                    itemData.brand = meta.brand || "";
+                    itemData.item_group = meta.item_group || "";
+                    itemData.description_html = String(meta.description_html || meta.description || "");
+                    itemData.description = String(wizardToPlainText(itemData.description_html) || "").trim();
+                    itemData.uom = meta.uom || "";
+                    itemData.hsncode = meta.hsncode || "";
+                    if (isNewItem) {
+                      itemData.rate = Number(meta.rate || 0);
+                      itemData.spq_rate = Number(meta.buying_rate || 0);
+                    }
+                    updateItemCalculations();
+
+                    $dialog.find('#wizard-item-name-label').text(itemData.item_name);
+                    $dialog.find('#wizard-item-name-label').attr('title', itemData.item_name || '');
+                    if (isNewItem) {
+                      $dialog.find('#wizard-rate').val(itemData.rate);
+                      $dialog.find('#wizard-spq-rate').val(itemData.spq_rate);
+                    }
+                    $dialog.find('#wizard-amount').val(wizardFormatCurrency(itemData.amount));
+                    $dialog.find('#wizard-margin').val(wizardFormatCurrency(itemData.margin));
+                    $dialog.find('#wizard-description').val(String(wizardToPlainText(itemData.description_html || itemData.description || "") || "").trim());
+                  }
+                }
+              },
+            },
+            render_input: true,
+          });
+          $itemCodeControl.data('control', itemCodeControl);
+          me.configureItemAdvancedSearch(itemCodeControl);
+          me.attachInlineLinkPortal(itemCodeControl);
+
+          const applyItemAutofillFromControl = async () => {
+            const selectedCode = String(itemCodeControl.get_value?.() || itemCodeControl.$input?.val?.() || "").trim();
+            if (!selectedCode || selectedCode === itemData.item_code) return;
+
+            const meta = await me.getItemAutofill(selectedCode);
+            if (!meta) return;
+
+            itemData.item_code = selectedCode;
+            itemData.item_name = meta.item_name || selectedCode;
+            itemData.brand = meta.brand || "";
+            itemData.item_group = meta.item_group || "";
+            itemData.description_html = String(meta.description_html || meta.description || "");
+            itemData.description = String(wizardToPlainText(itemData.description_html) || "").trim();
+            itemData.uom = meta.uom || "";
+            itemData.hsncode = meta.hsncode || "";
+            itemData.rate = Number(meta.rate || 0);
+            itemData.spq_rate = Number(meta.buying_rate || 0);
+            updateItemCalculations();
+
+            $dialog.find('#wizard-item-name-label').text(itemData.item_name);
+            $dialog.find('#wizard-item-name-label').attr('title', itemData.item_name || '');
+            $dialog.find('#wizard-rate').val(itemData.rate);
+            $dialog.find('#wizard-spq-rate').val(itemData.spq_rate);
+            $dialog.find('#wizard-amount').val(wizardFormatCurrency(itemData.amount));
+            $dialog.find('#wizard-margin').val(wizardFormatCurrency(itemData.margin));
+            $dialog.find('#wizard-description').val(String(wizardToPlainText(itemData.description_html || itemData.description || "") || "").trim());
+          };
+
+          itemCodeControl.$input
+            ?.off("awesomplete-selectcomplete.wizardAutoFill change.wizardAutoFill blur.wizardAutoFill")
+            ?.on("awesomplete-selectcomplete.wizardAutoFill change.wizardAutoFill blur.wizardAutoFill", () => {
+              setTimeout(() => {
+                applyItemAutofillFromControl();
+              }, 60);
+            });
+        }
+
+        // Quantity and rate change handlers
+        $dialog.find('#wizard-qty, #wizard-rate, #wizard-spq-rate').on('input change', function () {
+          itemData.qty = Number($dialog.find('#wizard-qty').val()) || 1;
+          itemData.rate = Number($dialog.find('#wizard-rate').val()) || 0;
+          itemData.spq_rate = Number($dialog.find('#wizard-spq-rate').val()) || 0;
+          updateItemCalculations();
+          $dialog.find('#wizard-amount').val(wizardFormatCurrency(itemData.amount));
+          $dialog.find('#wizard-margin').val(wizardFormatCurrency(itemData.margin));
+        });
+
+        $dialog.find('#wizard-expected-date').on('change', function () {
+          itemData.expected_date = $(this).val();
+        });
+
+        // Step 3: Additional details
+        $dialog.find('#wizard-forecast').on('change', function () {
+          itemData.forecast = $(this).val();
+        });
+
+        $dialog.find('#wizard-sales-stage').on('change', function () {
+          itemData.sales_stage = $(this).val();
+        });
+
+        $dialog.find('#wizard-orc').on('change', function () {
+          itemData.orc = $(this).is(':checked') ? 1 : 0;
+          $dialog.find('.orc-dependent').toggle(itemData.orc);
+        });
+
+        $dialog.find('#wizard-commission-type').on('change', function () {
+          itemData.commission_type = $(this).val();
+        });
+
+        $dialog.find('#wizard-rate-value').on('input', function () {
+          itemData.rate_value = Number($(this).val()) || 0;
+        });
+
+        $dialog.find('#wizard-description').on('input', function () {
+          itemData.description = $(this).val();
+        });
+
+        // Setup Change Renewal button
+        $dialog.off('click', '#wizard-change-renewal').on('click', '#wizard-change-renewal', async function (e) {
+          e.preventDefault();
+          const preset = await me.pickRenewalPresetItem(String(itemData.opportunity_type || "Renewal").trim(), me.getNewOpportunityPartyName());
+          if (preset?.item_code) {
+            Object.assign(itemData, {
+              ...preset,
+              opportunity_type: String(itemData.opportunity_type || preset.opportunity_type || "Renewal").trim(),
+            });
+            updateItemCalculations();
+
+            // Sync item code to control
+            const itemCodeControl = $dialog.find('#wizard-item-code-control').data('control');
+            if (itemCodeControl?.set_value && itemData.item_code) {
+              itemCodeControl.set_value(itemData.item_code);
+            }
+
+            ensureWizardRenewalControl($dialog);
+            updateWizardStepUI(dialog);
+          }
+        });
+
+        const shouldAutoPickRenewal = !isEditMode && ["Renewal", "Additional"].includes(String(presetOpportunityType || "").trim());
+        if (shouldAutoPickRenewal) {
+          const loaded = await me.loadPresetForWizard(String(presetOpportunityType || "").trim(), itemData);
+          if (!loaded) {
+            itemData.opportunity_type = "New";
+            itemData.renewal_id = "";
+            $dialog.find('.item-type-card').removeClass('selected');
+            $dialog.find('.item-type-card[data-type="New"]').addClass('selected');
+          }
+        }
+
+        ensureWizardRenewalControl($dialog);
+        updateWizardStepUI(dialog);
+      }, 100);
+
+      dialog.show();
+    };
+
+    renderWizardStep();
+  }
+
+  async addItemFromWizard(itemData) {
+    const addItemRow = this._addNewOppItemRow;
+    if (typeof addItemRow !== "function") {
+      throw new Error("New opportunity item row helper is not available.");
+    }
+
+    const normalizedItem = {
+      ...itemData,
+      item_code: String(itemData?.item_code || "").trim(),
+      item_name: String(itemData?.item_name || "").trim(),
+      supplier: String(itemData?.supplier || "").trim(),
+      qty: Number(itemData?.qty || 1),
+      rate: Number(itemData?.rate || 0),
+      spq_rate: Number(itemData?.spq_rate || 0),
+      forecast: String(itemData?.forecast || "Include").trim() || "Include",
+      sales_stage: String(itemData?.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+      opportunity_type: String(itemData?.opportunity_type || "New").trim() || "New",
+      expected_date: String(itemData?.expected_date || "").trim(),
+      description: String(itemData?.description || "").trim(),
+      renewal_id: String(itemData?.renewal_id || "").trim(),
+      commission_type: String(itemData?.commission_type || "").trim(),
+      rate_value: Number(itemData?.rate_value || 0),
+      orc: Number(itemData?.orc || 0) ? 1 : 0,
+    };
+
+    normalizedItem.amount = Number(normalizedItem.qty * normalizedItem.rate);
+    normalizedItem.spq_amount = Number(normalizedItem.qty * normalizedItem.spq_rate);
+    normalizedItem.margin = Number(normalizedItem.amount - normalizedItem.spq_amount);
+
+    await addItemRow(normalizedItem);
+    $(this.page.wrapper).trigger("new-opp-items-visibility-refresh");
+  }
+
+  async updateItemFromWizard(itemData) {
+    const isDetailEdit = String(itemData?._editContext || "").trim() === "detail";
+    if (isDetailEdit) {
+      const docname = String(this._currentOpportunityName || "").trim();
+      if (!docname) {
+        throw new Error("Opportunity is not loaded for detail edit.");
+      }
+
+      const normalizedItem = {
+        ...itemData,
+        item_code: String(itemData?.item_code || "").trim(),
+        item_name: String(itemData?.item_name || "").trim(),
+        supplier: String(itemData?.supplier || "").trim(),
+        qty: Number(itemData?.qty || 1),
+        rate: Number(itemData?.rate || 0),
+        spq_rate: Number(itemData?.spq_rate || 0),
+        forecast: String(itemData?.forecast || "Include").trim() || "Include",
+        sales_stage: String(itemData?.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+        opportunity_type: String(itemData?.opportunity_type || "New").trim() || "New",
+        expected_date: String(itemData?.expected_date || "").trim(),
+        description: String(itemData?.description || "").trim(),
+        renewal_id: String(itemData?.renewal_id || "").trim(),
+        commission_type: String(itemData?.commission_type || "").trim(),
+        rate_value: Number(itemData?.rate_value || 0),
+        orc: Number(itemData?.orc || 0) ? 1 : 0,
+      };
+
+      normalizedItem.amount = Number(normalizedItem.qty * normalizedItem.rate);
+      normalizedItem.spq_amount = Number(normalizedItem.qty * normalizedItem.spq_rate);
+      normalizedItem.margin = Number(normalizedItem.amount - normalizedItem.spq_amount);
+
+      const latestDoc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, docname);
+      const rows = Array.isArray(latestDoc.items) ? latestDoc.items : [];
+      const editRowName = String(itemData?._editRowName || "").trim();
+      const editRowIdx = Number(itemData?._editRowIdx);
+
+      const targetRow = (editRowName ? rows.find((row) => String(row?.name || "").trim() === editRowName) : null)
+        || (Number.isFinite(editRowIdx) && editRowIdx >= 0 ? rows[editRowIdx] : null);
+      if (!targetRow) {
+        throw new Error("Unable to locate the item row for detail edit.");
+      }
+
+      Object.assign(targetRow, {
+        item_code: normalizedItem.item_code,
+        item_name: normalizedItem.item_name,
+        supplier: normalizedItem.supplier,
+        supplier_name: normalizedItem.supplier,
+        custom_supplier: normalizedItem.supplier,
+        qty: normalizedItem.qty,
+        rate: normalizedItem.rate,
+        amount: normalizedItem.amount,
+        spq_rate: normalizedItem.spq_rate,
+        buying_rate: normalizedItem.spq_rate,
+        purchase_rate: normalizedItem.spq_rate,
+        spq_amount: normalizedItem.spq_amount,
+        buying_amount: normalizedItem.spq_amount,
+        purchase_amount: normalizedItem.spq_amount,
+        margin: normalizedItem.margin,
+        forecast: normalizedItem.forecast,
+        custom_forecast: normalizedItem.forecast,
+        sales_stage: normalizedItem.sales_stage,
+        opportunity_type: normalizedItem.opportunity_type,
+        custom_opportunity_type: normalizedItem.opportunity_type,
+        renewal_id: normalizedItem.renewal_id,
+        expected_date: normalizedItem.expected_date,
+        schedule_date: normalizedItem.expected_date,
+        closure_date: normalizedItem.expected_date,
+        closing_date: normalizedItem.expected_date,
+        description: normalizedItem.description,
+        brand: String(itemData?.brand || targetRow.brand || "").trim(),
+        item_group: String(itemData?.item_group || targetRow.item_group || "").trim(),
+        uom: String(itemData?.uom || targetRow.uom || targetRow.stock_uom || "").trim(),
+        hsncode: String(itemData?.hsncode || targetRow.hsncode || targetRow.hsn_code || targetRow.gst_hsn_code || "").trim(),
+        orc: normalizedItem.orc,
+        commission_type: normalizedItem.commission_type,
+        rate_value: normalizedItem.rate_value,
+      });
+
+      const saveRes = await frappe.call({
+        method: "frappe.client.save",
+        args: { doc: latestDoc },
+        freeze: true,
+        freeze_message: __("Updating item..."),
+      });
+
+      if (saveRes?.message) {
+        this._currentOpportunityDoc = saveRes.message;
+      }
+
+      await this.load_doc_details(docname);
+      frappe.show_alert({ message: __("Item updated successfully"), indicator: "green" });
+      return;
+    }
+
+    const $scope = $(this.page.wrapper);
+    const $rowElement = itemData._editRowElement;
+    if (!$rowElement || !$rowElement.length) {
+      throw new Error("Row element not found for update.");
+    }
+
+    const normalizedItem = {
+      ...itemData,
+      item_code: String(itemData?.item_code || "").trim(),
+      item_name: String(itemData?.item_name || "").trim(),
+      supplier: String(itemData?.supplier || "").trim(),
+      qty: Number(itemData?.qty || 1),
+      rate: Number(itemData?.rate || 0),
+      spq_rate: Number(itemData?.spq_rate || 0),
+      forecast: String(itemData?.forecast || "Include").trim() || "Include",
+      sales_stage: String(itemData?.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+      opportunity_type: String(itemData?.opportunity_type || "New").trim() || "New",
+      expected_date: String(itemData?.expected_date || "").trim(),
+      description: String(itemData?.description || "").trim(),
+      renewal_id: String(itemData?.renewal_id || "").trim(),
+      commission_type: String(itemData?.commission_type || "").trim(),
+      rate_value: Number(itemData?.rate_value || 0),
+      orc: Number(itemData?.orc || 0) ? 1 : 0,
+    };
+
+    normalizedItem.amount = Number(normalizedItem.qty * normalizedItem.rate);
+    normalizedItem.spq_amount = Number(normalizedItem.qty * normalizedItem.spq_rate);
+    normalizedItem.margin = Number(normalizedItem.amount - normalizedItem.spq_amount);
+
+    // Update the row display
+    $rowElement.find(".new-opp-display-item-name").text(normalizedItem.item_name || "-").attr("title", normalizedItem.item_name || "-");
+    $rowElement.find(".new-opp-display-item-code-sub").text(normalizedItem.item_code).attr("title", normalizedItem.item_code);
+    $rowElement.find(".new-opp-display-qty").text(fmtInt(normalizedItem.qty));
+    $rowElement.find(".new-opp-display-rate").text(fmtCurrency(normalizedItem.rate));
+    $rowElement.find(".new-opp-display-amount").text(fmtCurrency(normalizedItem.amount));
+    $rowElement.find(".new-opp-display-spq-rate").text(fmtCurrency(normalizedItem.spq_rate));
+    $rowElement.find(".new-opp-display-margin").text(fmtCurrency(normalizedItem.margin));
+    $rowElement.find(".new-opp-display-forecast").text(normalizedItem.forecast || "-").attr("title", normalizedItem.forecast || "-");
+    $rowElement.find(".new-opp-display-sales-stage").text(normalizedItem.sales_stage || "-").attr("title", normalizedItem.sales_stage || "-");
+    $rowElement.find(".new-opp-display-renewal-id").text(normalizedItem.renewal_id || "-").attr("title", normalizedItem.renewal_id || "-");
+
+    // Update hidden fields
+    $rowElement.find(".new-opp-item-code").val(normalizedItem.item_code);
+    $rowElement.find(".new-opp-item-name").val(normalizedItem.item_name);
+    $rowElement.find(".new-opp-item-qty").val(normalizedItem.qty);
+    $rowElement.find(".new-opp-item-rate").val(normalizedItem.rate);
+    $rowElement.find(".new-opp-item-amount").val(normalizedItem.amount);
+    $rowElement.find(".new-opp-item-spq-rate").val(normalizedItem.spq_rate);
+    $rowElement.find(".new-opp-item-spq-amount").val(normalizedItem.spq_amount);
+    $rowElement.find(".new-opp-item-margin").val(normalizedItem.margin);
+    $rowElement.find(".new-opp-item-forecast").val(normalizedItem.forecast);
+    $rowElement.find(".new-opp-item-sales-stage").val(normalizedItem.sales_stage);
+    $rowElement.find(".new-opp-item-opportunity-type").val(normalizedItem.opportunity_type);
+    $rowElement.find(".new-opp-item-expected-date").val(normalizedItem.expected_date);
+    $rowElement.find(".new-opp-item-renewal-id").val(normalizedItem.renewal_id);
+    $rowElement.find(".new-opp-item-orc").prop("checked", normalizedItem.orc ? true : false);
+    $rowElement.find(".new-opp-item-commission-type").val(normalizedItem.commission_type);
+    $rowElement.find(".new-opp-item-rate-value").val(normalizedItem.rate_value);
+    $rowElement.find(".new-opp-item-description").val(normalizedItem.description);
+    $rowElement.find(".new-opp-item-supplier").val(normalizedItem.supplier);
+
+    // Update internal data
+    $rowElement.data("currentItemValues", { ...normalizedItem });
+    $rowElement.data("manualItemValues", { ...normalizedItem });
+
+    $(this.page.wrapper).trigger("new-opp-items-visibility-refresh");
+  }
+
+  async loadPresetForWizard(type, itemData) {
+    const opportunityType = String(type || "").trim() || "Renewal";
+    itemData.opportunity_type = opportunityType;
+
+    if (!["Renewal", "Additional"].includes(opportunityType)) {
+      return true;
+    }
+
+    const customerName = String(
+      this.getNewOpportunityPartyName?.()
+      || this.getCurrentOpportunityCustomerName?.()
+      || ""
+    ).trim();
+    if (!customerName) {
+      frappe.msgprint(__("Please select a Customer first."));
+      return false;
+    }
+
+    const preset = await this.pickRenewalPresetItem(opportunityType, customerName);
+    if (!preset?.item_code) {
+      return false;
+    }
+
+    const previousRate = Number(itemData.rate || 0);
+    const previousSpqRate = Number(itemData.spq_rate || 0);
+
+    Object.assign(itemData, {
+      ...preset,
+      opportunity_type: opportunityType,
+      forecast: String(preset.forecast || itemData.forecast || "Include").trim() || "Include",
+      sales_stage: String(preset.sales_stage || itemData.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+      expected_date: String(preset.expected_date || itemData.expected_date || "").trim(),
+    });
+
+    if (previousRate > 0 && !Number(itemData.rate)) {
+      itemData.rate = previousRate;
+    }
+    if (previousSpqRate > 0 && !Number(itemData.spq_rate)) {
+      itemData.spq_rate = previousSpqRate;
+    }
+
+    itemData.amount = Number(itemData.qty || 0) * Number(itemData.rate || 0);
+    itemData.spq_amount = Number(itemData.qty || 0) * Number(itemData.spq_rate || 0);
+    itemData.margin = Number(itemData.amount || 0) - Number(itemData.spq_amount || 0);
+
+    return true;
+  }
+
+  ensureNewOpportunityControls() {
+    const $scope = $(this.page.wrapper);
+
+    const ensureLinkControl = (hostSelector, stateKey, options) => {
+      const $host = $scope.find(hostSelector);
+      if (!$host.length || !frappe?.ui?.form?.make_control) return;
+
+      const existingControl = this[stateKey];
+      if (existingControl) {
+        const wrapperEl = existingControl.$wrapper?.get?.(0);
+        const hostEl = $host.get(0);
+
+        if (wrapperEl && hostEl && !hostEl.contains(wrapperEl)) {
+          $host.empty().append(existingControl.$wrapper);
+        }
+
+        if (typeof existingControl.refresh === "function") {
+          existingControl.refresh();
+        }
+
+        this.attachInlineLinkPortal(existingControl);
+        return;
+      }
+
+      $host.empty();
+      this[stateKey] = frappe.ui.form.make_control({
+        parent: $host,
+        df: {
+          fieldtype: "Link",
+          fieldname: stateKey,
+          label: "",
+          options,
+        },
+        render_input: true,
+      });
+      this.attachInlineLinkPortal(this[stateKey]);
+    };
+
+    ensureLinkControl("#new-opp-party-name-control", "_newOppPartyControl", "Customer");
+    ensureLinkControl("#new-opp-company-control", "_newOppCompanyControl", "Company");
+    ensureLinkControl("#new-opp-sales-person-control", "_newOppSalesPersonControl", "Sales Person");
+  }
+
+  getNewOpportunityPartyName() {
+    if (this._newOppPartyControl?.get_value) {
+      return String(this._newOppPartyControl.get_value() || "").trim();
+    }
+    return "";
+  }
+
+  setNewOpportunityPartyName(value = "") {
+    if (this._newOppPartyControl?.set_value) {
+      this._newOppPartyControl.set_value(String(value || "").trim());
+    }
+    const $scope = $(this.page.wrapper);
+    $scope.trigger("new-opp-party-changed");
+  }
+
+  getNewOpportunityContact() {
+    return String(this._newOppSelectedContact || "").trim();
+  }
+
+  setNewOpportunityContact(value = "") {
+    const contactValue = String(value || "").trim();
+    this._newOppSelectedContact = contactValue;
+    const $scope = $(this.page.wrapper);
+    $scope.trigger("new-opp-contact-changed");
+  }
+
+  getNewOpportunityOwner() {
+    if (this._newOppOwnerControl?.get_value) {
+      return String(this._newOppOwnerControl.get_value() || "").trim();
+    }
+    return "";
+  }
+
+  setNewOpportunityOwner(value = "") {
+    if (this._newOppOwnerControl?.set_value) {
+      this._newOppOwnerControl.set_value(String(value || "").trim());
+    }
+  }
+
+  getNewOpportunityCompany() {
+    if (this._newOppCompanyControl?.get_value) {
+      return String(this._newOppCompanyControl.get_value() || "").trim();
+    }
+    return "";
+  }
+
+  setNewOpportunityCompany(value = "") {
+    if (this._newOppCompanyControl?.set_value) {
+      this._newOppCompanyControl.set_value(String(value || "").trim());
+    }
+  }
+
+  getNewOpportunitySalesPerson() {
+    return String(this._newOppSelectedSalesPerson || "").trim();
+  }
+
+  getNewOpportunitySalesTeam() {
+    const rows = Array.isArray(this._newOppSelectedSalesTeam)
+      ? this._newOppSelectedSalesTeam
+      : [];
+    return rows
+      .map((value) => {
+        if (typeof value === "string") {
+          const salesPerson = String(value || "").trim();
+          if (!salesPerson) return null;
+          return {
+            sales_person: salesPerson,
+            mobile_no: "",
+            email_id: "",
+            allocated_percentage: 100,
+          };
+        }
+
+        const salesPerson = String(value?.sales_person || "").trim();
+        if (!salesPerson) return null;
+
+        return {
+          sales_person: salesPerson,
+          mobile_no: String(value?.mobile_no || "").trim(),
+          email_id: String(value?.email_id || "").trim(),
+          allocated_percentage: Number(value?.allocated_percentage || 100) || 100,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  setNewOpportunitySalesTeam(values = []) {
+    const normalized = (Array.isArray(values) ? values : [values])
+      .map((value) => {
+        if (typeof value === "string") {
+          const salesPerson = String(value || "").trim();
+          if (!salesPerson) return null;
+          return {
+            sales_person: salesPerson,
+            mobile_no: "",
+            email_id: "",
+            allocated_percentage: 100,
+          };
+        }
+
+        const salesPerson = String(value?.sales_person || "").trim();
+        if (!salesPerson) return null;
+
+        return {
+          sales_person: salesPerson,
+          mobile_no: String(value?.mobile_no || "").trim(),
+          email_id: String(value?.email_id || "").trim(),
+          allocated_percentage: Number(value?.allocated_percentage || 100) || 100,
+        };
+      })
+      .filter(Boolean);
+
+    const uniqueMap = new Map();
+    normalized.forEach((entry) => {
+      uniqueMap.set(entry.sales_person, entry);
+    });
+
+    const unique = Array.from(uniqueMap.values());
+    this._newOppSelectedSalesTeam = unique;
+    this._newOppSelectedSalesPerson = unique[0]?.sales_person || "";
+
+    const $scope = $(this.page.wrapper);
+    $scope.trigger("new-opp-sales-team-changed");
+  }
+
+  setNewOpportunitySalesPerson(value = "") {
+    const salesPersonValue = String(value || "").trim();
+    this.setNewOpportunitySalesTeam(
+      salesPersonValue
+        ? [{ sales_person: salesPersonValue, mobile_no: "", email_id: "", allocated_percentage: 100 }]
+        : []
+    );
+  }
+
+  initNewOpportunityDefaults() {
+    const $scope = $(this.page.wrapper);
+
+    this.ensureNewOpportunityControls();
+
+    $scope.find("#new-opp-party-label").text("Customer");
+    this.setNewOpportunitySalesTeam([]);
+    this.setNewOpportunityPartyName("");
+    this.setNewOpportunityContact(this._currentContactId || "");
+    $scope.find("#new-opp-description").val("");
+    $scope.find("#new-opp-subject").val("");
+    this.setNewOpportunityCompany(frappe.defaults.get_default("Company") || "");
+    if (this._newOppSalesPersonControl?.set_value) {
+      this._newOppSalesPersonControl.set_value("");
+    }
+    $scope.find("#new-opp-sales-person-display").html("");
+    this._newOppContactList = [];
+    $scope.find("#new-opp-items-table-body").html("");
+    $scope.find("#new-opp-save").prop("disabled", false).text("Create Opportunity");
+    $scope.trigger("new-opp-contact-changed");
+    this.gotoNewWizardStep(1);
+  }
+
+  bindLineItemsFullWidth() {
+    $(window)
+      .off("resize.oppLineItemsWidth")
+      .on("resize.oppLineItemsWidth", () => {
+        this.updateLineItemsFullWidth();
+      });
+
+    const $scrollContainers = $(this.page.wrapper).find(".detail-card--lineitems .table-wrap, #new-opp-items-table-wrap, .new-opp-item-inline-editor-wrap");
+    const setLineItemsScroll = function () {
+      const scrollLeft = this.scrollLeft || 0;
+      const root = this.closest(".detail-card--lineitems, #new-opp-items-table-wrap") || this;
+      if (root && root.style) {
+        root.style.setProperty("--line-items-scroll", `${scrollLeft}px`);
+      }
+    };
+
+    $scrollContainers
+      .off("scroll.oppLineItemsSticky")
+      .on("scroll.oppLineItemsSticky", setLineItemsScroll);
+
+    setTimeout(() => this.updateLineItemsFullWidth(), 0);
+    setTimeout(() => this.updateLineItemsFullWidth(), 120);
+  }
+
+  updateLineItemsFullWidth() {
+    const $scope = $(this.page.wrapper);
+    const wrapper = $scope.find(".opportunity-list-details .detail-view-wrapper").get(0);
+    if (!wrapper) return;
+
+    if (window.matchMedia("(max-width: 1100px)").matches) {
+      wrapper.style.setProperty("--line-items-extra", "0px");
+      wrapper.style.setProperty("--line-items-shift", "0px");
+      return;
+    }
+
+    const panel = wrapper.querySelector(".detail-panel");
+    const lineItemsCard = wrapper.querySelector(".detail-card--lineitems");
+    if (!panel) {
+      wrapper.style.setProperty("--line-items-extra", "0px");
+      wrapper.style.setProperty("--line-items-shift", "0px");
+      return;
+    }
+
+    const styles = window.getComputedStyle(wrapper);
+    const gap = parseFloat(styles.columnGap || styles.gap || "0") || 0;
+    const panelRect = panel.getBoundingClientRect();
+    const extra = Math.max(0, Math.round(panelRect.width + gap));
+    wrapper.style.setProperty("--line-items-extra", `${extra}px`);
+
+    if (!lineItemsCard) {
+      wrapper.style.setProperty("--line-items-shift", "0px");
+      return;
+    }
+
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const lineRect = lineItemsCard.getBoundingClientRect();
+    const panelBottom = panelRect.bottom - wrapperRect.top;
+    const lineTop = lineRect.top - wrapperRect.top;
+    const shift = Math.max(0, Math.ceil(panelBottom - lineTop + 12));
+    wrapper.style.setProperty("--line-items-shift", `${shift}px`);
+  }
+
+  attachInlineLinkPortal(control) {
+    const $input = control?.$input;
+    if (!$input || !$input.length) return;
+
+    const inputEl = $input.get(0);
+    const host = inputEl?.closest(".awesomplete");
+    const listEl = host ? host.querySelector("ul") : null;
+    if (!listEl) return;
+
+    if (!listEl.classList.contains("inline-link-portal-list")) {
+      listEl.classList.add("inline-link-portal-list");
+      document.body.appendChild(listEl);
+    }
+
+    const positionList = () => {
+      const rect = inputEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) {
+        listEl.style.display = "none";
+        return;
+      }
+
+      const isOutOfView = rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth;
+      if (isOutOfView) {
+        listEl.style.display = "none";
+        return;
+      }
+
+      let top = rect.bottom + 4;
+      let maxH = window.innerHeight - top - 10;
+      if (maxH < 120) {
+        const aboveH = Math.min(260, Math.max(120, rect.top - 10));
+        top = Math.max(10, rect.top - aboveH - 4);
+        maxH = aboveH;
+      } else {
+        maxH = Math.min(260, maxH);
+      }
+
+      listEl.style.left = `${Math.round(rect.left)}px`;
+      listEl.style.top = `${Math.round(top)}px`;
+      listEl.style.width = `${Math.max(Math.round(rect.width), 220)}px`;
+      listEl.style.maxHeight = `${Math.round(maxH)}px`;
+      listEl.style.display = "block";
+    };
+
+    const hideList = () => {
+      listEl.style.display = "none";
+    };
+
+    $input.off("focus.inlinePortal input.inlinePortal keyup.inlinePortal click.inlinePortal blur.inlinePortal");
+    $input.on("focus.inlinePortal input.inlinePortal keyup.inlinePortal click.inlinePortal", () => {
+      setTimeout(positionList, 0);
+      setTimeout(positionList, 70);
+    });
+    $input.on("blur.inlinePortal", () => {
+      setTimeout(() => {
+        const active = document.activeElement;
+        if (active !== inputEl && !listEl.contains(active)) {
+          hideList();
+        }
+      }, 150);
+    });
+
+    if (!control.__inlinePortalScrollBound) {
+      const handleViewportChange = () => {
+        if (document.activeElement === inputEl) {
+          positionList();
+        } else {
+          hideList();
+        }
+      };
+      window.addEventListener("scroll", handleViewportChange, true);
+      window.addEventListener("resize", handleViewportChange, true);
+      control.__inlinePortalScrollBound = true;
+    }
+  }
+
+  ensureItemLinkSelectorPatched() {
+    const LinkSelector = frappe?.ui?.form?.LinkSelector;
+    if (!LinkSelector || LinkSelector.__renewalItemSearchPatched) return;
+
+    if (!document.getElementById("item-advanced-search-full-width-style")) {
+      const styleEl = document.createElement("style");
+      styleEl.id = "item-advanced-search-full-width-style";
+      styleEl.textContent = `
+				.item-advanced-search-full-width .modal-dialog {
+					width: min(90vw, 1400px) !important;
+					max-width: min(90vw, 1400px) !important;
+					margin: 20px auto !important;
+				}
+				.item-advanced-search-full-width .modal-content {
+					max-height: calc(100vh - 16px) !important;
+				}
+				.item-advanced-search-full-width .modal-body {
+					max-height: calc(100vh - 170px) !important;
+					overflow: auto !important;
+				}
+				.item-advanced-search-full-width .custom-item-advanced-search,
+				.item-advanced-search-full-width .custom-item-filter-row,
+				.item-advanced-search-full-width .frappe-control,
+				.item-advanced-search-full-width .awesomplete {
+					overflow: visible !important;
+				}
+				.item-advanced-search-full-width .awesomplete > ul {
+					z-index: 1065 !important;
+					max-height: 220px !important;
+					overflow-y: auto !important;
+				}
+			`;
+      document.head.appendChild(styleEl);
+    }
+
+    if (!frappe.__renewalItemLinkSearchPatched && typeof frappe.link_search === "function") {
+      const originalLinkSearch = frappe.link_search;
+      const customQueryMethod =
+        "renewal_module.custom_module.page.opportunity_list.opportunity_list.search_items_for_link";
+
+      frappe.link_search = function (doctype, args, callback, btn) {
+        const queryMethod = args?.query;
+        if (queryMethod !== customQueryMethod) {
+          return originalLinkSearch.call(this, doctype, args, callback, btn);
+        }
+
+        const safeArgs = Object.assign({}, args || {}, { doctype, searchfield: args?.searchfield || "name" });
+        let retried = false;
+
+        const execute = () => {
+          frappe.call({
+            method: "frappe.desk.search.search_widget",
+            type: "GET",
+            args: safeArgs,
+            btn,
+            callback: function (r) {
+              callback && callback(r?.message || []);
+            },
+            error: function (err) {
+              const message = String(err?.message || err?.exception || err?.statusText || "");
+              const canRetry = !retried && /(network changed|err_network_changed|failed to fetch|networkerror)/i.test(message);
+
+              if (canRetry) {
+                retried = true;
+                setTimeout(execute, 350);
+                return;
+              }
+
+              callback && callback([]);
+              frappe.show_alert({
+                message: __("Search interrupted by network/security layer. Please retry."),
+                indicator: "orange",
+              }, 5);
+            },
+          });
+        };
+
+        execute();
+      };
+
+      frappe.__renewalItemLinkSearchPatched = true;
+    }
+
+    const originalMake = LinkSelector.prototype.make;
+
+    LinkSelector.prototype.make = function () {
+      originalMake.call(this);
+
+      if (!this.custom_item_search || this.doctype !== "Item") return;
+
+      const txtField = this.dialog?.fields_dict?.txt;
+      const resultsField = this.dialog?.fields_dict?.results;
+      if (!txtField?.$wrapper?.length || !resultsField?.$wrapper?.length) return;
+
+      this.dialog.$wrapper?.addClass("item-advanced-search-full-width");
+
+      this.dialog.$wrapper.find(".custom-item-advanced-search").remove();
+      txtField.$wrapper.addClass("d-none");
+
+      const state = this.target?._itemAdvancedSearchState || {};
+      const $filters = $(
+        `<div class="custom-item-advanced-search mb-3" style="padding-bottom:12px;border-bottom:1px solid #e5e7eb;">
+					<div class="custom-item-filter-row" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;overflow:visible;">
+						<div style="min-width:170px;flex:1 1 170px;">
+							<label class="small text-muted d-block mb-1">Brand</label>
+							<div id="item-filter-brand-link-control"></div>
+						</div>
+						<div style="min-width:170px;flex:1 1 170px;">
+							<label class="small text-muted d-block mb-1">Item Group</label>
+							<div id="item-filter-item-group-link-control"></div>
+						</div>
+						<div style="min-width:190px;flex:1 1 190px;">
+							<label class="small text-muted d-block mb-1">Product</label>
+							<div id="item-filter-product-link-control"></div>
+						</div>
+						<div style="min-width:130px;flex:0 0 130px;">
+							<label class="small text-muted d-block mb-1">Tenure</label>
+							<select class="form-control form-control-sm" data-item-filter="tenure">
+								<option value="">Select</option>
+								<option value="Years">Years</option>
+								<option value="Months">Months</option>
+							</select>
+						</div>
+						<div style="min-width:150px;flex:0 0 150px;">
+							<label class="small text-muted d-block mb-1">Years/Months</label>
+							<input type="text" class="form-control form-control-sm" data-item-filter="years_months" placeholder="Enter value">
+						</div>
+					</div>
+				</div>`
+      );
+
+      $filters.find("[data-item-filter]").each(function () {
+        const fieldname = $(this).data("itemFilter");
+        $(this).val(state[fieldname] || "");
+      });
+
+      resultsField.$wrapper.before($filters);
+
+      const runSearch = () => {
+        this.start = 0;
+        this.search();
+      };
+
+      // Debounced auto-search for text inputs
+      let _searchTimer = null;
+      const debouncedSearch = () => {
+        clearTimeout(_searchTimer);
+        _searchTimer = setTimeout(runSearch, 400);
+      };
+
+      const linkControls = {};
+
+      const createLinkFilterControl = (hostId, fieldname, options, placeholder) => {
+        const $host = $filters.find(`#${hostId}`);
+        if (!$host.length || !frappe?.ui?.form?.make_control) return null;
+        $host.empty();
+
+        const linkControl = frappe.ui.form.make_control({
+          parent: $host,
+          only_input: true,
+          df: {
+            fieldtype: "Link",
+            fieldname: `item_filter_${fieldname}`,
+            options,
+            label: "",
+            placeholder,
+            get_query: () => {
+              if (options !== "Item") return {};
+
+              const brand = String(this.target?._itemAdvancedSearchState?.brand || "").trim();
+              const itemGroup = String(this.target?._itemAdvancedSearchState?.item_group || "").trim();
+
+              const filters = { disabled: 0 };
+              if (brand) filters.brand = brand;
+              if (itemGroup) filters.item_group = itemGroup;
+
+              return { filters };
+            },
+            onchange: () => {
+              const val = String(linkControl?.get_value?.() || "").trim();
+              if (this.target?._itemAdvancedSearchState) {
+                this.target._itemAdvancedSearchState[fieldname] = val;
+
+                if ((fieldname === "brand" || fieldname === "item_group") && this.target._itemAdvancedSearchState.product) {
+                  this.target._itemAdvancedSearchState.product = "";
+                  if (linkControls.product?.set_value) {
+                    linkControls.product.set_value("");
+                  }
+                }
+              }
+              debouncedSearch();
+            },
+          },
+          render_input: true,
+        });
+
+        if (state[fieldname]) {
+          linkControl.set_value(state[fieldname]);
+        }
+
+        linkControls[fieldname] = linkControl;
+        return linkControl;
+      };
+
+      createLinkFilterControl("item-filter-brand-link-control", "brand", "Brand", "Search brand");
+      createLinkFilterControl("item-filter-item-group-link-control", "item_group", "Item Group", "Search item group");
+      createLinkFilterControl("item-filter-product-link-control", "product", "Item", "Search product");
+
+      // Update state for all filter fields (input for text, change for select)
+      $filters.on("input change", "[data-item-filter]", (event) => {
+        const $el = $(event.currentTarget);
+        const fieldname = $el.data("itemFilter");
+        if (this.target?._itemAdvancedSearchState) {
+          this.target._itemAdvancedSearchState[fieldname] = String($el.val() || "").trim();
+        }
+        // Auto-search: immediately for select, debounced for text inputs
+        if ($el.is("select")) {
+          runSearch();
+        } else {
+          debouncedSearch();
+        }
+      });
+
+      // Enter key is handled by Link control/awesomplete for selection.
+    };
+
+    LinkSelector.__renewalItemSearchPatched = true;
+  }
+
+  configureItemAdvancedSearch(control) {
+    if (!control || control.__itemAdvancedSearchConfigured) return;
+
+    this.ensureItemLinkSelectorPatched();
+    control.__itemAdvancedSearchConfigured = true;
+    control._itemAdvancedSearchState = {
+      brand: "",
+      item_group: "",
+      product: "",
+      tenure: "",
+      years_months: "",
+    };
+
+    const originalSetCustomQuery =
+      typeof control.set_custom_query === "function"
+        ? control.set_custom_query.bind(control)
+        : null;
+
+    control.set_custom_query = (args) => {
+      if (originalSetCustomQuery) originalSetCustomQuery(args);
+
+      args.query = "renewal_module.custom_module.page.opportunity_list.opportunity_list.search_items_for_link";
+      args.filters = Object.assign({}, args.filters || {}, {
+        disabled: 0,
+        brand: control._itemAdvancedSearchState.brand || "",
+        item_group: control._itemAdvancedSearchState.item_group || "",
+        product: control._itemAdvancedSearchState.product || "",
+        tenure: control._itemAdvancedSearchState.tenure || "",
+        years_months: control._itemAdvancedSearchState.years_months || "",
+      });
+    };
+
+    control.open_advanced_search = function () {
+      const doctype = this.get_options();
+      if (!doctype) return false;
+
+      const linkSelector = new frappe.ui.form.LinkSelector({
+        doctype,
+        target: this,
+        txt: this.get_input_value(),
+        custom_item_search: true,
+      });
+
+      if (linkSelector?.dialog) {
+        linkSelector.dialog.set_size?.("extra-large");
+        const $wrapper = linkSelector.dialog.$wrapper;
+        $wrapper?.addClass("item-advanced-search-full-width");
+        $wrapper?.find(".modal-dialog").css({
+          width: "90vw",
+          maxWidth: "1400px",
+        });
+      }
+
+      return false;
+    };
+  }
+
+  // -------- DATA --------
+  async loadFilters() {
+    try {
+      const res = await frappe.call({ method: OPP_CFG.API.get_filters });
+      const filters = res && res.message ? res.message : {};
+      // owners list for custom multi-select
+      this.allOwners = filters.owners || [];
+      this.selectedOwners = [];
+      this.initializeOwnerDropdown();
+    } catch (e) {
+      console.error("loadFilters err:", e);
+      this.allOwners = [];
+    }
+  }
+
+  /**
+   * Fetch paged Opportunity rows with basic filters and advanced filters.
+   * - Accepts `override_filters` to force values during URL restore.
+   * - Updates counts and renders rows.
+   */
+  fetch_list_data({ reset = false, saved_filters = [], override_filters = {} } = {}) {
+    const me = this;
+    console.log("%c[Opportunity] fetch_list_data called", "color:#2e86de;", {
+      reset, saved_filters, override_filters
+    });
+
+    // sensible default
+    if (!me.page_length) me.page_length = 20;
+
+    // prevent overlapping requests (use the same guard as tickets)
+    if (me._fetch_in_progress || me._fetching) {
+      console.warn("[fetch_list_data] fetch already in progress — skipping");
+      return Promise.resolve();
+    }
+    me._fetch_in_progress = true;
+    me._fetching = true;
+
+    if (reset) {
+      me.all_rows = [];
+      me.visible_count = 0;
+    }
+
+    // ---- resolve current filter state (allow overrides) ----
+    const normalizeCSVorArray = (val) => {
+      if (val == null) return [];
+      if (Array.isArray(val)) return val.filter(Boolean);
+      return String(val)
+        .split(",")
+        .map(v => v.trim())
+        .filter(Boolean);
+    };
+
+    // Take from override_filters if present, else from component state
+    me.active_status = Object.prototype.hasOwnProperty.call(override_filters, "status")
+      ? (override_filters.status || "")
+      : (me.active_status || "");
+
+    // me.active_probability = Object.prototype.hasOwnProperty.call(override_filters, "probability")
+    //   ? (override_filters.probability || "")
+    //   : (me.active_probability || "");
+
+    // owners (array)
+    me.selectedOwners = Object.prototype.hasOwnProperty.call(override_filters, "owners")
+      ? normalizeCSVorArray(override_filters.owners)
+      : (me.selectedOwners || []);
+
+    const statusVal = me.active_status || "";
+    // const probBucket = me.active_probability || "";  // e.g., "50-75"
+    const owners = normalizeCSVorArray(me.selectedOwners);
+
+    // ---- normalize advanced filters (saved_filters) to [field, operator, value] ----
+    const normalizedFilters = (saved_filters || []).map(f => {
+      // Frappe filter array forms: [Doctype, field, operator, value, ...] OR [field, operator, value]
+      if (Array.isArray(f)) {
+        // For 4+ assume shape like [DT, field, operator, value, ...]; take [field, operator, value]
+        const arr = f.length >= 4 ? f.slice(1, 4) : f.slice(0, 3);
+        const [field, operatorRaw, valueRaw] = arr;
+        const operator = (operatorRaw || "=").toLowerCase();
+        let value = valueRaw;
+        if (operator === "between" && typeof value === "string" && value.includes(",")) {
+          value = value.split(",").map(v => v.trim());
+        }
+        return { field, operator, value };
+      }
+      // Object form: { field/fieldname, operator, value }
+      if (typeof f === "object" && f !== null) {
+        const field = f.fieldname || f.field || "";
+        const operator = (f.operator || "=").toLowerCase();
+        let value = f.value;
+        if (operator === "between" && typeof value === "string" && value.includes(",")) {
+          value = value.split(",").map(v => v.trim());
+        }
+        return { field, operator, value };
+      }
+      return {};
+    });
+
+    const filtersPayload = normalizedFilters.map(f => {
+      if (f.field && f.operator) {
+        let val = f.value;
+        if (f.operator === "between") {
+          if (typeof val === "string" && val.includes(",")) {
+            val = val.split(",").map(v => v.trim());
+          } else if (!Array.isArray(val)) {
+            val = [val, val];
+          }
+        }
+        return [f.field, f.operator, val];
+      }
+      return f;
+    });
+
+    console.log("%c[Opportunity][DEBUG] → filtersPayload:", "color:#27ae60;", filtersPayload);
+
+    // ---- backend call ----
+    return new Promise((resolve, reject) => {
+      frappe.call({
+        method: OPP_CFG.API.get_list_data,
+        args: {
+          start: reset ? 0 : (me.all_rows ? me.all_rows.length : 0),
+          page_length: me.page_length,
+          status: statusVal,
+          // probability: probBucket,   // handled server-side as buckets
+          owners,
+          filters: JSON.stringify(filtersPayload)
+        },
+        callback: (r) => {
+          try {
+            const { data = [], total = 0 } = (r && r.message) || {};
+            // Always trust server-provided total
+            me.total_records = Number.isFinite(total) ? parseInt(total, 10) : (Array.isArray(data) ? data.length : 0);
+
+            if (reset) {
+              me.all_rows = Array.isArray(data) ? data.slice() : [];
+            } else if (Array.isArray(data) && data.length > 0) {
+              me.all_rows = [...(me.all_rows || []), ...data];
+            }
+
+            // visible count is bounded by total
+            me.visible_count = Math.min((me.all_rows || []).length, me.total_records);
+
+            // If server says total is zero, clear arrays
+            if (me.total_records === 0) {
+              me.all_rows = [];
+              me.visible_count = 0;
+            }
+
+            // mirror for any client-side post-filtering (kept aligned with tickets page)
+            me.filtered_rows = (me.all_rows || []).slice();
+
+            // Optional: update counters if present
+            const visEl = document.getElementById("visible-count");
+            const totEl = document.getElementById("total-count");
+            if (visEl) visEl.innerHTML = me.visible_count.toLocaleString();
+            if (totEl) totEl.innerHTML = me.total_records.toLocaleString();
+            const countHeader = document.getElementById("count-header");
+            if (countHeader) {
+              countHeader.setAttribute(
+                "title",
+                `${me.visible_count.toLocaleString()} of ${me.total_records.toLocaleString()}`
+              );
+            }
+
+            // render rows
+            me.render_rows?.(true);
+            resolve();
+          } catch (err) {
+            reject(err);
+          } finally {
+            me._fetch_in_progress = false;
+            me._fetching = false;
+          }
+        },
+        error: (err) => {
+          console.error("%c[Opportunity][DEBUG] → frappe.call error:", "color:red;", err);
+          me._fetch_in_progress = false;
+          me._fetching = false;
+          reject(err);
+        }
+      });
+    });
+  }
+
+  // -------- TABLE RENDER --------
+  render_rows(useFiltered = false) {
+    const wrapper = this.page.wrapper[0] || this.page.wrapper;
+    const tbody = wrapper.querySelector(".opportunities-table tbody");
+    const loadMoreBtn = wrapper.querySelector(".btn-more");
+    const visEl = document.getElementById("visible-count");
+    const totEl = document.getElementById("total-count");
+
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    const data = useFiltered ? (this.filtered_rows || []) : (this.all_rows || []);
+    if (!data.length) {
+      tbody.insertAdjacentHTML("beforeend", `
+        <tr><td colspan="11" class="text-center text-muted py-4">No opportunities found.</td></tr>
+      `);
+      if (loadMoreBtn) loadMoreBtn.style.display = "none";
+      if (visEl) visEl.textContent = 0;
+      if (totEl) totEl.textContent = this.total_records || 0;
+      return;
+    }
+
+    this.visible_count = Math.min(this.visible_count || 0, this.total_records || data.length);
+    const visible = data.slice(0, this.visible_count);
+
+    visible.forEach(doc => {
+      const name = doc.name;
+      const title = doc[OPP_CFG.TITLE_FIELD] || name;
+      const party = doc[OPP_CFG.PARTY_NAME_FIELD] || doc.customer || doc.lead || "";
+      const stage = doc[OPP_CFG.STATUS_FIELD] || doc.status || "";
+      // const prob = (doc[OPP_CFG.PROBABILITY_FIELD] ?? "");
+      const amount = getOpportunityAmount(doc);
+      const exp = doc[OPP_CFG.EXPECTED_CLOSE_FIELD] || "";
+      const owner = doc[OPP_CFG.WORK_OWNER_FIELD] || doc.owner || "";
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="checkbox-cell"><input type="checkbox" class="form-check-input form-check-input-light"></td>
+        <td><a class="doc-link ids link-reset" data-doc-name="${frappe.utils.escape_html(name)}" href="/app/${OPP_CFG.ROUTE}/${encodeURIComponent(name)}">${frappe.utils.escape_html(name)}</a></td>
+        <td class="ellipsis" title="${frappe.utils.escape_html(title)}">${frappe.utils.escape_html(title)}</td>
+        <td class="ellipsis" title="${frappe.utils.escape_html(party)}">${frappe.utils.escape_html(party)}</td>
+        <td><span class="pill ${this.getStageClass(stage)}" title="${frappe.utils.escape_html(stage)}">${frappe.utils.escape_html(stage)}</span></td>
+        
+        <td class="ellipsis" title="${frappe.utils.escape_html(fmtCurrency(amount))}">${fmtCurrency(amount)}</td>
+        <td class="ellipsis" title="${exp}">${this.formatDate(exp)}</td>
+        <td class="ellipsis" title="${frappe.utils.escape_html(owner)}">${frappe.utils.escape_html(owner)}</td>
+        <td><div class="d-flex align-items-center" id="assigned_to_container_${name.replace(/[^a-zA-Z0-9]/g, "_")}"></div></td>
+        <td>
+          <div class="d-flex align-items-center justify-content-center gap-1 doc-link" data-doc-name="${frappe.utils.escape_html(name)}" style="cursor:pointer;">
+            <span title="${frappe.utils.escape_html(doc.modified || "")}">${this.formatModified(doc.modified)}</span>
+            <span class="d-flex align-items-center gap-1 ml-1" title="${doc.comment_count || 0}">
+              <i class="fa fa-comment fs-lg"></i>${doc.comment_count || 0}
+            </span>
+          </div>
+        </td>
+      `;
+      tbody.appendChild(tr);
+
+      // preserve checkbox state
+      const cb = tr.querySelector('input[type="checkbox"]');
+      if (this.selected.has(name)) cb.checked = true;
+
+      // assigned avatars
+      if (doc._assign) {
+        const containerId = `assigned_to_container_${name.replace(/[^a-zA-Z0-9]/g, "_")}`;
+        this.renderAssignedAvatars(containerId, doc._assign);
+      }
+    });
+
+    // counts & load more
+    if (visEl) visEl.textContent = Math.min(this.visible_count || 0, this.total_records || 0);
+    if (totEl) totEl.textContent = this.total_records || 0;
+    if (loadMoreBtn) loadMoreBtn.style.display = (this.visible_count >= (this.total_records || 0)) ? "none" : "inline-block";
+
+    this.scheduleFilterCountSync?.();
+
+    // Row link navigation + persist filters
+    $(wrapper).off("click", ".doc-link").on("click", ".doc-link", (e) => {
+      e.preventDefault();
+      const name = $(e.currentTarget).data("doc-name");
+      if (!name) return;
+      try {
+        localStorage.setItem(OPP_CFG.LS.last_filters, window.location.search || "");
+        localStorage.setItem(OPP_CFG.LS.page_len, String(this.page_length));
+      } catch { }
+      frappe.set_route(OPP_CFG.ROUTE, name);
+    });
+
+    // selection bar (optional: show actions when selected)
+    const table = wrapper.querySelector(".opportunities-table");
+    if (table) {
+      const selectAll = table.querySelector("#selectAllOpps");
+      if (selectAll) {
+        const all = table.querySelectorAll('tbody input[type="checkbox"]').length;
+        const checked = table.querySelectorAll('tbody input[type="checkbox"]:checked').length;
+        selectAll.checked = (all > 0 && all === checked);
+      }
+
+      table.addEventListener("change", (e) => {
+        if (e.target.matches('tbody input[type="checkbox"]')) {
+          const row = e.target.closest("tr");
+          const name = row.querySelector(".ids")?.textContent?.trim();
+          if (name) {
+            if (e.target.checked) this.selected.add(name);
+            else this.selected.delete(name);
+          }
+        }
+      });
+      if (selectAll) {
+        selectAll.addEventListener("change", (e) => {
+          const allRowCBs = table.querySelectorAll('tbody input[type="checkbox"]');
+          allRowCBs.forEach(cb => {
+            cb.checked = e.target.checked;
+            const row = cb.closest("tr");
+            const name = row.querySelector(".ids")?.textContent?.trim();
+            if (name) {
+              if (e.target.checked) this.selected.add(name);
+              else this.selected.delete(name);
+            }
+          });
+        });
+      }
+    }
+  }
+
+  async renderAssignedAvatars(containerId, assignJson) {
+    const container = document.getElementById(containerId);
+    if (!container || !assignJson) return;
+    let users = [];
+    try { users = JSON.parse(assignJson); } catch { return; }
+    if (!users.length) return;
+
+    const res = await frappe.call({ method: OPP_CFG.API.get_users_basic_info, args: { users } });
+    const docs = res.message || [];
+    const visible = docs.slice(0, 3);
+    const extra = docs.length - visible.length;
+
+    container.innerHTML = `
+      ${visible.map((u, i) => `
+        <div class="assign-avatar" title="${frappe.utils.escape_html(u.full_name || u.name)}" style="margin-left:${i === 0 ? 0 : "-8px"}">
+          ${u.user_image ? `<img src="${frappe.utils.get_file_link(u.user_image)}">`
+        : `<div class="assign-avatar assign-initials">${this.initials(u.full_name || u.name)}</div>`}
+        </div>`).join("")}
+      ${extra > 0 ? `
+        <div class="assign-avatar" style="margin-left:-8px;background:#6c757d;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;"
+          title="${docs.slice(3).map(u => u.full_name).join(", ")}">+${extra}</div>` : ""}
+    `;
+  }
+
+
+  async load_doc_details(name) {
+    const requestToken = `${name}::${Date.now()}`;
+    this._detailLoadRequestToken = requestToken;
+    this.setAnalyticsLoadingState();
+
+    const d = await frappe.call({
+      method: "frappe.client.get",
+      args: { doctype: OPP_CFG.DOCTYPE, name, fields: ["*"] }
+    }).then(r => r.message || {});
+
+    if (this._detailLoadRequestToken !== requestToken) return;
+
+    this._currentOpportunityName = d.name || name;
+    this._currentOpportunityDoc = d;
+
+    // Extract data
+    const titleVal = d[OPP_CFG.TITLE_FIELD] || d.name || "";
+    const party = d[OPP_CFG.PARTY_NAME_FIELD] || d.customer || d.lead || "";
+    const salesStage = d[OPP_CFG.STATUS_FIELD] || d.sales_stage || "";
+    const statusVal = d.status || d.workflow_state || "";
+    const amount = getOpportunityAmount(d);
+    const exp = d[OPP_CFG.EXPECTED_CLOSE_FIELD] || "";
+    const industryType = d.industry_type || d.industry || d.customer_group || "";
+    const companyDetails = d.company || d.company_name || d.organization || d[OPP_CFG.PARTY_NAME_FIELD] || d.customer || d.lead || "";
+    const description = String(d.description || d.remarks || "").trim();
+
+    // Update brand/header section
+    $("#detail-brand-name").text(titleVal);
+    $("#detail-status-badge").text(statusVal || salesStage || "-");
+    $("#detail-deal-id").text(d.name);
+    $("#detail-header-id").text(d.name || "-");
+    $("#detail-header-title").text(titleVal || "-").attr("title", titleVal || "-");
+
+    // Update amount
+    const amountFormatted = fmtCurrency(amount);
+    $("#detail-amount").text(amountFormatted);
+
+    // Update info grid
+    $("#detail-customer").text(party || "-");
+    $("#detail-status").text(statusVal || "-");
+    $("#detail-sales-stage").text(salesStage || "-");
+    $("#detail-closure-date").text(exp ? frappe.datetime.str_to_user(exp) : "-");
+    $("#detail-company-details").text(companyDetails || "-");
+    $("#detail-industry-type").text(industryType || "-");
+    this.setDescriptionSection(description);
+
+    // Contact person section (ticket-like interactive section)
+    await this.renderOpportunityContactSection(d);
+    if (this._detailLoadRequestToken !== requestToken) return;
+    await this.renderOpportunitySalesTeamSection(d);
+    if (this._detailLoadRequestToken !== requestToken) return;
+    this.hideRightPanelPersonCard();
+    await this.ensureItemCodeSuggestions();
+    if (this._detailLoadRequestToken !== requestToken) return;
+
+    // Render items/products table if available
+    await this.renderOpportunityItems(d);
+    this.bindOpportunityItemRowActions();
+    if (this._detailLoadRequestToken !== requestToken) return;
+
+    // Render dynamic charts
+    const analytics = await this.getOpportunityAnalytics(d.name || name);
+    if (this._detailLoadRequestToken !== requestToken) return;
+    this.renderBrandwiseChart(d, analytics);
+    this.renderOpenWonLostChart(d, analytics);
+    this.renderSalesProfitChart(d, analytics);
+
+    // Assigned avatars (from _assign)
+    if (d._assign) {
+      const users = JSON.parse(d._assign || "[]");
+      const map = await this.fetchUsersBasic(users);
+    }
+
+    function getInitials(name) {
+      const p = (name || "User").trim().split(/\s+/);
+      return ((p[0]?.[0] || "U") + (p[p.length - 1]?.[0] || "")).toUpperCase();
+    }
+  }
+
+  setDescriptionSection(rawDescription = "") {
+    const plainText = this.richTextToPlainText(String(rawDescription || "").trim());
+
+    this._detailDescriptionOriginal = plainText;
+
+    const safeHtml = plainText
+      ? frappe.utils.escape_html(plainText).replace(/\n/g, "<br>")
+      : "<span class='muted'>No description</span>";
+
+    $("#detail-opportunity-description").html(safeHtml).removeClass("d-none");
+    $("#detail-description-editor-wrap").addClass("d-none");
+    $("#detail-description-editor").val(plainText);
+    $("#detail-description-edit-btn").removeClass("d-none");
+  }
+
+  bindDescriptionEditor(name) {
+    const me = this;
+    const docname = String(name || this._currentOpportunityName || "").trim();
+    const $scope = $(this.page.wrapper);
+
+    $scope
+      .off("click", "#detail-description-edit-btn")
+      .on("click", "#detail-description-edit-btn", function (e) {
+        e.preventDefault();
+        $("#detail-opportunity-description").addClass("d-none");
+        $("#detail-description-editor-wrap").removeClass("d-none");
+        $("#detail-description-edit-btn").addClass("d-none");
+        $("#detail-description-editor").focus();
+      });
+
+    $scope
+      .off("click", "#detail-description-cancel-btn")
+      .on("click", "#detail-description-cancel-btn", function (e) {
+        e.preventDefault();
+        me.setDescriptionSection(me._detailDescriptionOriginal || "");
+      });
+
+    $scope
+      .off("click", "#detail-description-save-btn")
+      .on("click", "#detail-description-save-btn", function (e) {
+        e.preventDefault();
+        const updatedDescription = String($("#detail-description-editor").val() || "").trim();
+        const activeName = String(me._currentOpportunityName || docname || "").trim();
+        if (!activeName) {
+          frappe.msgprint(__("Opportunity is not available"));
+          return;
+        }
+
+        const tryFieldSave = (fieldname) => {
+          return frappe.call({
+            method: "frappe.client.set_value",
+            args: {
+              doctype: OPP_CFG.DOCTYPE,
+              name: activeName,
+              fieldname,
+              value: updatedDescription,
+            },
+          });
+        };
+
+        tryFieldSave("description")
+          .then(() => {
+            me._currentOpportunityDoc = me._currentOpportunityDoc || {};
+            me._currentOpportunityDoc.description = updatedDescription;
+            me.setDescriptionSection(updatedDescription);
+            frappe.show_alert({ message: __("Description updated"), indicator: "green" });
+          })
+          .catch(() => {
+            tryFieldSave("remarks")
+              .then(() => {
+                me._currentOpportunityDoc = me._currentOpportunityDoc || {};
+                me._currentOpportunityDoc.remarks = updatedDescription;
+                me.setDescriptionSection(updatedDescription);
+                frappe.show_alert({ message: __("Description updated"), indicator: "green" });
+              })
+              .catch(() => {
+                frappe.msgprint(__("Failed to update description"));
+              });
+          });
+      });
+  }
+
+  setAnalyticsLoadingState() {
+    const $pie = $("#chart-brand-pie");
+    const $brandLegend = $("#chart-brand-data");
+    const $stageBars = $("#chart-stage-bars");
+    const $stageLegend = $("#chart-stage-data");
+    const $salesBars = $("#chart-sales-bars");
+    const $salesLegend = $("#chart-sales-profit-data");
+
+    if ($pie.length) {
+      $pie.css("background", "conic-gradient(#e5e7eb 0 360deg)");
+    }
+    if ($brandLegend.length) {
+      $brandLegend.text("Loading analytics...");
+    }
+    if ($stageBars.length) {
+      $stageBars.html('<div class="chart-empty">Loading analytics...</div>');
+    }
+    if ($stageLegend.length) {
+      $stageLegend.text("Stage insights will appear here.");
+    }
+    if ($salesBars.length) {
+      $salesBars.html('<div class="chart-empty">Loading analytics...</div>');
+    }
+    if ($salesLegend.length) {
+      $salesLegend.text("Sales and profit breakdown will appear here.");
+    }
+
+    this.hideChartHoverTooltip();
+  }
+
+  async getOpportunityAnalytics(opportunityName) {
+    if (!opportunityName) return null;
+    try {
+      const r = await frappe.call({
+        method: OPP_CFG.API.get_opportunity_analytics,
+        args: { opportunity: opportunityName },
+      });
+      return r?.message || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async ensureItemCodeSuggestions() {
+    if (Array.isArray(this._itemCodeSuggestions) && this._itemCodeSuggestions.length) {
+      this.renderItemCodeDatalist();
+      return;
+    }
+
+    try {
+      const list = await frappe.db.get_list("Item", {
+        fields: ["item_code", "item_name"],
+        filters: { disabled: 0 },
+        order_by: "item_code asc",
+        limit: 500,
+      });
+
+      this._itemCodeSuggestions = (list || [])
+        .map((row) => ({
+          item_code: row.item_code || "",
+          item_name: row.item_name || "",
+        }))
+        .filter((row) => row.item_code);
+    } catch (e) {
+      this._itemCodeSuggestions = [];
+      console.warn("Unable to load item codes:", e);
+    }
+
+    this.renderItemCodeDatalist();
+  }
+
+  renderItemCodeDatalist() {
+    const $list = $("#item-code-suggestions");
+    if (!$list.length) return;
+
+    const options = (this._itemCodeSuggestions || []).map((row) => {
+      const code = frappe.utils.escape_html(row.item_code || "");
+      const name = frappe.utils.escape_html(row.item_name || "");
+      return `<option value="${code}" label="${name}"></option>`;
+    }).join("");
+
+    $list.html(options);
+  }
+
+  async getOpportunityItemFieldMeta() {
+    if (this._opportunityItemFieldMeta) return this._opportunityItemFieldMeta;
+
+    const sourceDoc = this._currentOpportunityDoc || {};
+    const childDoctype = (sourceDoc.items && sourceDoc.items[0]?.doctype) || "Opportunity Item";
+    await frappe.model.with_doctype(childDoctype);
+
+    const getDf = (fieldname) => frappe.meta.get_docfield(childDoctype, fieldname) || {};
+    const firstAvailableDf = (candidates = []) => {
+      for (const fieldname of candidates) {
+        const df = getDf(fieldname);
+        if (df && df.fieldname) {
+          return { fieldname, df };
+        }
+      }
+      return { fieldname: candidates[0] || "", df: {} };
+    };
+
+    const opportunityTypeMeta = firstAvailableDf(["opportunity_type", "custom_opportunity_type"]);
+    const salesStageDf = getDf("sales_stage");
+    const renewalIdDf = getDf("renewal_id");
+    const expectedDateDf = getDf("expected_date");
+
+    this._opportunityItemFieldMeta = {
+      childDoctype,
+      sales_stage: {
+        fieldtype: salesStageDf.fieldtype || "Data",
+        options: salesStageDf.options || "",
+      },
+      opportunity_type: {
+        fieldname: opportunityTypeMeta.fieldname || "opportunity_type",
+        fieldtype: opportunityTypeMeta.df.fieldtype || "Data",
+        options: opportunityTypeMeta.df.options || "",
+      },
+      renewal_id: {
+        fieldtype: renewalIdDf.fieldtype || "Data",
+        options: renewalIdDf.options || "",
+      },
+      expected_date: {
+        fieldtype: expectedDateDf.fieldtype || "Date",
+        options: expectedDateDf.options || "",
+      },
+    };
+
+    return this._opportunityItemFieldMeta;
+  }
+
+  async getOpportunityRenewalDoctype() {
+    if (Object.prototype.hasOwnProperty.call(this, "_detailRenewalDoctype")) {
+      return this._detailRenewalDoctype;
+    }
+
+    this._detailRenewalDoctype = "";
+    try {
+      await frappe.model.with_doctype("Opportunity Item");
+      const renewalDf = frappe.meta.get_docfield("Opportunity Item", "renewal_id");
+      this._detailRenewalDoctype = String(renewalDf?.options || "").trim();
+    } catch (e) {
+      this._detailRenewalDoctype = "";
+    }
+
+    const tryDoctypes = [this._detailRenewalDoctype, "Renewal List", "Renewal"]
+      .map((value) => String(value || "").trim())
+      .filter((value, idx, arr) => value && arr.indexOf(value) === idx);
+
+    for (const doctypeName of tryDoctypes) {
+      try {
+        await frappe.model.with_doctype(doctypeName);
+        this._detailRenewalDoctype = doctypeName;
+        break;
+      } catch (e) {
+        // try next doctype candidate
+      }
+    }
+
+    return this._detailRenewalDoctype;
+  }
+
+  async getOpportunityRenewalCustomerFilterField() {
+    if (Object.prototype.hasOwnProperty.call(this, "_detailRenewalCustomerFilterField")) {
+      return this._detailRenewalCustomerFilterField;
+    }
+
+    this._detailRenewalCustomerFilterField = "";
+    const renewalDoctype = await this.getOpportunityRenewalDoctype();
+    if (!renewalDoctype) return "";
+
+    try {
+      await frappe.model.with_doctype(renewalDoctype);
+      const renewalMeta = frappe.get_meta(renewalDoctype);
+      const candidates = ["customer", "party_name", "customer_name"];
+      this._detailRenewalCustomerFilterField = candidates.find((fieldname) =>
+        renewalMeta?.fields?.some((df) => df.fieldname === fieldname)
+      ) || "";
+    } catch (e) {
+      this._detailRenewalCustomerFilterField = "";
+    }
+
+    return this._detailRenewalCustomerFilterField;
+  }
+
+  getCurrentOpportunityCustomerName() {
+    const doc = this._currentOpportunityDoc || {};
+    return String(
+      doc.customer
+      || doc.party_name
+      || doc[OPP_CFG.PARTY_NAME_FIELD]
+      || ""
+    ).trim();
+  }
+
+  async getItemAutofill(itemCode) {
+    const code = (itemCode || "").trim();
+    if (!code) return null;
+
+    this._itemAutofillCache = this._itemAutofillCache || {};
+    if (this._itemAutofillCache[code]) return this._itemAutofillCache[code];
+
+    const sourceDoc = this._currentOpportunityDoc || {};
+    const sellingPriceList = sourceDoc.selling_price_list || "Standard Selling";
+    const buyingPriceList = sourceDoc.buying_price_list || "Standard Buying";
+
+    const itemRes = await frappe.db.get_value("Item", code, [
+      "item_name",
+      "description",
+      "item_group",
+      "brand",
+      "gst_hsn_code",
+      "stock_uom",
+      "standard_rate",
+      "valuation_rate",
+    ]).catch(() => ({ message: {} }));
+
+    const itemInfo = itemRes?.message || {};
+    const rawDescription = String(itemInfo.description || "");
+    const normalizedDescription = this.richTextToPlainText(rawDescription);
+    let rate = Number(itemInfo.standard_rate || 0);
+    let buyingRate = Number(itemInfo.valuation_rate || 0);
+
+    const sellingPriceRows = await frappe.db.get_list("Item Price", {
+      fields: ["price_list_rate"],
+      filters: {
+        item_code: code,
+        selling: 1,
+        price_list: sellingPriceList,
+      },
+      limit: 1,
+      order_by: "valid_from desc",
+    }).catch(() => []);
+
+    if (sellingPriceRows?.length) {
+      rate = Number(sellingPriceRows[0].price_list_rate || rate || 0);
+    }
+
+    const buyingPriceRows = await frappe.db.get_list("Item Price", {
+      fields: ["price_list_rate"],
+      filters: {
+        item_code: code,
+        buying: 1,
+        price_list: buyingPriceList,
+      },
+      limit: 1,
+      order_by: "valid_from desc",
+    }).catch(() => []);
+
+    if (buyingPriceRows?.length) {
+      buyingRate = Number(buyingPriceRows[0].price_list_rate || buyingRate || 0);
+    }
+
+    const out = {
+      item_code: code,
+      item_name: itemInfo.item_name || code,
+      description: String(normalizedDescription || "").replace(/\u00a0/g, " ").trim(),
+      description_html: rawDescription,
+      item_group: itemInfo.item_group || "",
+      brand: itemInfo.brand || "Others",
+      hsncode: itemInfo.gst_hsn_code || "",
+      uom: itemInfo.stock_uom || "",
+      rate,
+      buying_rate: buyingRate,
+    };
+
+    this._itemAutofillCache[code] = out;
+    return out;
+  }
+
+  async extractRenewalItemPreset(renewalDoc, renewalId, opportunityType = "Renewal", selectedItemRowName = "") {
+    const doc = renewalDoc || {};
+    const itemTables = [doc.items, doc.renewal_items, doc.products, doc.product_items].filter(Array.isArray);
+    const allRows = itemTables.flat();
+    const itemRow = allRows.find((row) => String(row?.name || "").trim() === String(selectedItemRowName || "").trim())
+      || allRows.find((row) => String(row?.item_code || row?.item || "").trim())
+      || {};
+
+    const itemCode = String(
+      itemRow.item_code
+      || itemRow.item
+      || doc.item_code
+      || doc.item
+      || ""
+    ).trim();
+
+    if (!itemCode) return null;
+
+    const qty = Number(itemRow.qty || itemRow.quantity || doc.qty || 1) || 1;
+    let rate = Number(itemRow.rate || doc.rate || 0) || 0;
+    if (!rate) {
+      const amountForRate = Number(itemRow.amount || doc.amount || 0) || 0;
+      rate = qty > 0 ? (amountForRate / qty) : 0;
+    }
+
+    const itemMeta = await this.getItemAutofill(itemCode);
+    if (!rate) rate = Number(itemMeta?.rate || 0) || 0;
+
+    const pickFirstPositive = (...values) => {
+      for (const value of values) {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      return 0;
+    };
+    const spqRate = pickFirstPositive(itemRow.spq_rate, itemRow.buying_rate, itemRow.purchase_rate, itemMeta?.buying_rate);
+    const amount = Number(itemRow.amount || doc.amount || (qty * rate)) || (qty * rate);
+    const spqAmount = pickFirstPositive(itemRow.spq_amount, itemRow.buying_amount, itemRow.purchase_amount) || (qty * spqRate);
+    const margin = Number(itemRow.margin || (amount - spqAmount)) || (amount - spqAmount);
+    const expectedDate = String(
+      // Use Renewal End Date as first priority for expected closing date.
+      itemRow.end_date
+      || itemRow.enddate
+      || itemRow.to_date
+      || itemRow.ends_on
+      || doc.end_date
+      || doc.enddate
+      || doc.to_date
+      || doc.ends_on
+      || itemRow.expected_date
+      || itemRow.schedule_date
+      || itemRow.closure_date
+      || itemRow.closing_date
+      || doc.expected_date
+      || doc.schedule_date
+      || doc.closure_date
+      || doc.closing_date
+      || ""
+    ).trim();
+
+    return {
+      item_code: itemCode,
+      item_name: String(itemRow.item_name || itemMeta?.item_name || itemCode).trim(),
+      brand: String(itemRow.brand || itemMeta?.brand || "").trim(),
+      item_group: String(itemRow.item_group || itemMeta?.item_group || "").trim(),
+      description: this.richTextToPlainText(itemRow.description || itemMeta?.description_html || itemMeta?.description || ""),
+      uom: String(itemRow.uom || itemMeta?.uom || "").trim(),
+      hsncode: String(itemRow.hsncode || itemRow.hsn_code || itemMeta?.hsncode || "").trim(),
+      qty,
+      rate,
+      amount,
+      spq_rate: spqRate,
+      spq_amount: spqAmount,
+      margin,
+      renewal_id: String(renewalId || "").trim(),
+      opportunity_type: String(opportunityType || "").trim(),
+      forecast: "Include",
+      expected_date: expectedDate,
+    };
+  }
+
+  async pickRenewalPresetItem(opportunityType = "Renewal", customerName = "") {
+    const renewalDoctype = (await this.getOpportunityRenewalDoctype()) || "Renewal List";
+    const customerFilterField = await this.getOpportunityRenewalCustomerFilterField();
+
+    if (renewalDoctype !== "Renewal List") {
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          resolve(value || null);
+        };
+
+        const dialog = new frappe.ui.Dialog({
+          title: __("Select Renewal"),
+          fields: [
+            {
+              label: "Renewal",
+              fieldname: "renewal_id",
+              fieldtype: "Link",
+              options: renewalDoctype,
+              reqd: 1,
+              get_query: () => {
+                if (!customerName || !customerFilterField) return {};
+                return {
+                  filters: {
+                    [customerFilterField]: customerName,
+                  },
+                };
+              },
+            },
+          ],
+          primary_action_label: __("Use Renewal"),
+          primary_action: async (values) => {
+            const renewalId = String(values?.renewal_id || "").trim();
+            if (!renewalId) return;
+
+            try {
+              const renewalDoc = await frappe.db.get_doc(renewalDoctype, renewalId);
+              const preset = await this.extractRenewalItemPreset(renewalDoc, renewalId, opportunityType);
+              if (!preset?.item_code) {
+                frappe.msgprint(__("No valid item found in selected renewal."));
+                return;
+              }
+              dialog.hide();
+              finish(preset);
+            } catch (e) {
+              frappe.msgprint(__("Unable to fetch selected renewal."));
+            }
+          },
+        });
+
+        dialog.$wrapper.on("hidden.bs.modal", () => finish(null));
+        dialog.show();
+      });
+    }
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      let selectedRow = null;
+      let currentRows = [];
+      let searchTimer = null;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value || null);
+      };
+
+      if (!document.getElementById("renewal-preset-picker-style")) {
+        const styleEl = document.createElement("style");
+        styleEl.id = "renewal-preset-picker-style";
+        styleEl.textContent = `
+					.renewal-preset-picker-dialog .modal-dialog {
+						width: min(90vw, 1400px) !important;
+						max-width: min(90vw, 1400px) !important;
+					}
+					.renewal-preset-picker-filters {
+						display: grid;
+						grid-template-columns: repeat(4, minmax(0, 1fr));
+						gap: 12px;
+						margin-bottom: 16px;
+					}
+					.renewal-preset-picker-results {
+						border: 1px solid #dbe2ea;
+						border-radius: 10px;
+						overflow: hidden;
+					}
+					.renewal-preset-picker-table-wrap {
+						max-height: 55vh;
+						overflow: auto;
+					}
+					.renewal-preset-picker-table {
+						width: 100%;
+						border-collapse: collapse;
+					}
+					.renewal-preset-picker-table th,
+					.renewal-preset-picker-table td {
+						padding: 10px 12px;
+						border-bottom: 1px solid #edf2f7;
+						vertical-align: top;
+					}
+					.renewal-preset-picker-table tbody tr {
+						cursor: pointer;
+					}
+					.renewal-preset-picker-table tbody tr.is-selected {
+						background: #eef4ff;
+					}
+					.renewal-preset-picker-meta {
+						font-size: 12px;
+						color: #64748b;
+						margin-top: 4px;
+					}
+					.renewal-preset-picker-empty {
+						padding: 28px 16px;
+						text-align: center;
+						color: #64748b;
+					}
+					@media (max-width: 900px) {
+						.renewal-preset-picker-filters {
+							grid-template-columns: repeat(2, minmax(0, 1fr));
+						}
+					}
+				`;
+        document.head.appendChild(styleEl);
+      }
+
+      const dialog = new frappe.ui.Dialog({
+        title: __(opportunityType === "Additional" ? "Select Active Renewal for Additional Item" : "Select Active Renewal"),
+        size: "extra-large",
+        fields: [
+          {
+            fieldtype: "HTML",
+            fieldname: "renewal_picker_html",
+          },
+        ],
+        primary_action_label: __("Use Renewal"),
+        primary_action: async () => {
+          if (!selectedRow?.renewal_id) {
+            frappe.msgprint(__("Please select an active renewal."));
+            return;
+          }
+
+          try {
+            const renewalDoc = await frappe.db.get_doc(renewalDoctype, selectedRow.renewal_id);
+            const preset = await this.extractRenewalItemPreset(
+              renewalDoc,
+              selectedRow.renewal_id,
+              opportunityType,
+              selectedRow.item_row
+            );
+            if (!preset?.item_code) {
+              frappe.msgprint(__("No valid item found in selected renewal."));
+              return;
+            }
+            dialog.hide();
+            finish(preset);
+          } catch (e) {
+            frappe.msgprint(__("Unable to fetch selected renewal."));
+          }
+        },
+      });
+
+      dialog.show();
+      dialog.$wrapper.addClass("renewal-preset-picker-dialog");
+      dialog.$wrapper
+        .off("click.renewalPickerClose", ".btn-modal-close, .close")
+        .on("click.renewalPickerClose", ".btn-modal-close, .close", function (e) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          dialog.hide();
+        });
+      dialog.$wrapper.on("hidden.bs.modal", () => finish(null));
+
+      const $host = dialog.get_field("renewal_picker_html").$wrapper;
+      $host.html(`
+				<div class="renewal-preset-picker">
+					<div class="renewal-preset-picker-filters">
+						<div>
+							<label class="small text-muted d-block mb-1">Brand</label>
+							<input type="text" class="form-control form-control-sm" data-renewal-filter="brand" placeholder="Search brand">
+						</div>
+						<div>
+							<label class="small text-muted d-block mb-1">Product</label>
+							<input type="text" class="form-control form-control-sm" data-renewal-filter="product" placeholder="Search product">
+						</div>
+						<div>
+							<label class="small text-muted d-block mb-1">End Date</label>
+							<input type="date" class="form-control form-control-sm" data-renewal-filter="end_date">
+						</div>
+						<div>
+							<label class="small text-muted d-block mb-1">Renewal ID</label>
+							<input type="text" class="form-control form-control-sm" data-renewal-filter="renewal_id" placeholder="Search renewal id">
+						</div>
+					</div>
+					<div class="renewal-preset-picker-results">
+						<div class="renewal-preset-picker-table-wrap">
+							<table class="renewal-preset-picker-table">
+								<thead>
+									<tr>
+										<th>Product</th>
+										<th>Brand</th>
+										<th>End Date</th>
+										<th>Renewal ID</th>
+									</tr>
+								</thead>
+								<tbody></tbody>
+							</table>
+						</div>
+					</div>
+				</div>
+			`);
+
+      const $picker = $host.find(".renewal-preset-picker");
+      const $tbody = $picker.find("tbody");
+      const updatePrimaryState = () => {
+        dialog.get_primary_btn()?.prop("disabled", !selectedRow?.renewal_id);
+      };
+
+      const renderRows = (rows) => {
+        currentRows = Array.isArray(rows) ? rows : [];
+        if (!currentRows.length) {
+          selectedRow = null;
+          $tbody.html(`<tr><td colspan="4" class="renewal-preset-picker-empty">No active renewals found for the selected filters.</td></tr>`);
+          updatePrimaryState();
+          return;
+        }
+
+        $tbody.html(
+          currentRows.map((row, idx) => {
+            const productLabel = frappe.utils.escape_html(String(row.product_name || row.item_name || row.item_code || "-").trim() || "-");
+            const itemMeta = [String(row.item_name || "").trim(), String(row.item_code || "").trim()].filter(Boolean).join(" | ");
+            const brandLabel = frappe.utils.escape_html(String(row.brand || "-").trim() || "-");
+            const endDate = row.end_date ? frappe.datetime.str_to_user(String(row.end_date).trim()) : "-";
+            const renewalId = frappe.utils.escape_html(String(row.renewal_id || "-").trim() || "-");
+            const isSelected = selectedRow?.renewal_id === row.renewal_id && selectedRow?.item_row === row.item_row;
+            return `
+							<tr data-row-index="${idx}" class="${isSelected ? "is-selected" : ""}">
+								<td>
+									<div>${productLabel}</div>
+									<div class="renewal-preset-picker-meta">${frappe.utils.escape_html(itemMeta || "")}</div>
+								</td>
+								<td>${brandLabel}</td>
+								<td>${frappe.utils.escape_html(endDate)}</td>
+								<td>${renewalId}</td>
+							</tr>
+						`;
+          }).join("")
+        );
+        updatePrimaryState();
+      };
+
+      const loadRows = async () => {
+        const filters = {};
+        $picker.find("[data-renewal-filter]").each(function () {
+          const key = String($(this).data("renewalFilter") || "").trim();
+          if (!key) return;
+          filters[key] = String($(this).val() || "").trim();
+        });
+
+        try {
+          const response = await frappe.call({
+            method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.search_active_renewal_presets",
+            args: {
+              customer_name: customerName,
+              filters,
+              start: 0,
+              page_len: 30,
+            },
+          });
+          selectedRow = null;
+          renderRows(response?.message || []);
+        } catch (e) {
+          selectedRow = null;
+          renderRows([]);
+          frappe.show_alert({ message: __("Unable to load active renewals."), indicator: "orange" }, 5);
+        }
+      };
+
+      $picker.on("input change", "[data-renewal-filter]", function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          loadRows();
+        }, $(this).is("input[type='date']") ? 0 : 250);
+      });
+
+      $picker.on("click", "tbody tr[data-row-index]", function () {
+        const idx = Number($(this).data("rowIndex"));
+        selectedRow = currentRows[idx] || null;
+        renderRows(currentRows);
+      });
+
+      $picker.on("dblclick", "tbody tr[data-row-index]", async function () {
+        const idx = Number($(this).data("rowIndex"));
+        selectedRow = currentRows[idx] || null;
+        renderRows(currentRows);
+        await dialog.primary_action();
+      });
+
+      updatePrimaryState();
+      loadRows();
+    });
+  }
+
+  async renderOpportunityContactSection(doc) {
+    const contactFieldValue = doc.contact_person || "";
+    const $container = $("#detail-contact-person");
+    if (!$container.length) return;
+
+    this._currentOpportunityName = doc.name;
+    this._currentPartyName = doc[OPP_CFG.PARTY_NAME_FIELD] || doc.customer || doc.lead || "";
+
+    const getContactIdFromRow = (row = {}) => {
+      const candidates = [
+        row.contact,
+        row.contact_person,
+        row.contact_name,
+        row.party_contact,
+        row.user_name,
+        row.name1,
+      ];
+      return String(candidates.find((value) => String(value || "").trim()) || "").trim();
+    };
+
+    const tableRows = Array.isArray(doc.contact_list)
+      ? doc.contact_list
+      : (Array.isArray(doc.contacts) ? doc.contacts : []);
+
+    const rowContacts = tableRows
+      .map((row) => {
+        const contactId = getContactIdFromRow(row);
+        if (!contactId) return null;
+        return {
+          contact_id: contactId,
+          row_name: String(row.name || "").trim(),
+          full_name: String(row.full_name || row.person_name || row.contact_name || "").trim(),
+          email: String(row.email_id || row.contact_email || row.email || "").trim(),
+          mobile: String(row.mobile_no || row.contact_mobile || row.phone || row.phone_no || "").trim(),
+          designation: String(row.designation || row.desgination || "").trim(),
+          is_primary: Number(
+            row.is_primary_contact
+            || row.is_primary
+            || row.tpoc
+            || row.is_tpoc
+            || 0
+          ) === 1,
+        };
+      })
+      .filter(Boolean);
+
+    if (contactFieldValue && !rowContacts.some((entry) => entry.contact_id === String(contactFieldValue).trim())) {
+      rowContacts.unshift({
+        contact_id: String(contactFieldValue).trim(),
+        row_name: "",
+        full_name: "",
+        email: "",
+        mobile: "",
+        designation: "",
+        is_primary: true,
+      });
+    }
+
+    const uniqueContacts = [];
+    const seenContacts = new Set();
+    rowContacts.forEach((entry) => {
+      const key = String(entry.contact_id || "").trim();
+      if (!key || seenContacts.has(key)) return;
+      seenContacts.add(key);
+      uniqueContacts.push(entry);
+    });
+
+    if (String(contactFieldValue || "").trim()) {
+      uniqueContacts.forEach((entry) => {
+        entry.is_primary = String(entry.contact_id || "").trim() === String(contactFieldValue || "").trim();
+      });
+    } else if (uniqueContacts.some((entry) => entry.is_primary)) {
+      let seenPrimary = false;
+      uniqueContacts.forEach((entry) => {
+        if (entry.is_primary && !seenPrimary) {
+          seenPrimary = true;
+          entry.is_primary = true;
+        } else {
+          entry.is_primary = false;
+        }
+      });
+    }
+
+    const contactEntries = await Promise.all(uniqueContacts.map(async (entry) => {
+      const contactId = String(entry.contact_id || "").trim();
+      if (!contactId) return null;
+
+      let contactDoc = null;
+      try {
+        contactDoc = await frappe.db.get_doc("Contact", contactId);
+      } catch (e) {
+        contactDoc = null;
+      }
+
+      const displayName = String(
+        contactDoc?.full_name
+        || [contactDoc?.first_name, contactDoc?.last_name].filter(Boolean).join(" ")
+        || entry.full_name
+        || contactId
+      ).trim();
+
+      return {
+        contact_id: contactId,
+        row_name: entry.row_name,
+        name: displayName,
+        email: String(contactDoc?.email_id || contactDoc?.email_ids?.[0]?.email_id || entry.email || "").trim(),
+        mobile: String(contactDoc?.mobile_no || contactDoc?.phone || contactDoc?.phone_nos?.[0]?.phone || entry.mobile || doc.mobile_no || "").trim(),
+        designation: String(contactDoc?.designation || entry.designation || "").trim(),
+        is_primary: Boolean(entry.is_primary),
+      };
+    }));
+
+    const validContacts = contactEntries.filter(Boolean);
+    this._currentContactSummary = validContacts;
+    this._currentContactSummaryById = validContacts.reduce((acc, entry) => {
+      acc[entry.contact_id] = entry;
+      return acc;
+    }, {});
+    this._currentContactId = contactFieldValue || (validContacts[0]?.contact_id || "");
+
+    if (!validContacts.length) {
+      $container.html(`<span class="text-muted">-</span>`);
+      this.bindOpportunityContactActions();
+      return;
+    }
+
+    const html = validContacts
+      .map((entry) => {
+        const safeId = frappe.utils.escape_html(entry.contact_id || "");
+        const safeName = frappe.utils.escape_html(entry.name || "-");
+        const primaryIndicator = `<i class="fa fa-check-circle new-opp-contact-tpoc ${entry.is_primary ? "is-active" : "is-inactive"}" title="Primary Contact"></i>`;
+        return `
+        <div class="contact-entry gap-1 d-flex align-items-center" data-contact-id="${safeId}" style="width:100%; margin-bottom:1px;">
+          ${primaryIndicator}
+          <span class="opp-contact-name text-truncate" style="cursor:pointer;" title="${safeName}">
+            ${safeName}
+          </span>
+          <i class="fa fa-trash-can text-danger delete-contact" style="cursor:pointer; font-size:13px; margin-left:3px;" title="Remove Contact"></i>
+        </div>
+      `;
+      })
+      .join("");
+
+    $container.html(html);
+
+    this.bindOpportunityContactActions();
+  }
+
+  async renderOpportunitySalesTeamSection(doc) {
+    const $container = $("#detail-sales-team");
+    if (!$container.length) return;
+
+    const rows = Array.isArray(doc.sales_team) ? doc.sales_team : [];
+    const teamRows = rows
+      .map((row) => ({
+        sales_person: row.sales_person || row.employee || row.owner || "",
+        employee: row.employee || "",
+        allocated_percentage: Number(row.allocated_percentage || 0),
+        contribution_to_net_total: Number(row.contribution_to_net_total || 0),
+      }))
+      .filter((row) => row.sales_person);
+
+    this._currentSalesTeamSummary = teamRows;
+
+    if (!teamRows.length) {
+      $container.html(`<span class="text-muted">-</span>`);
+      return;
+    }
+
+    const html = teamRows
+      .map((row, idx) => {
+        const label = frappe.utils.escape_html(row.sales_person);
+        return `
+        <div class="contact-entry gap-1 d-flex align-items-center" style="width:100%; margin-bottom:1px;">
+          <span class="opp-sales-team-name text-truncate" style="cursor:pointer;" data-idx="${idx}" title="${label}">
+            ${label}
+          </span>
+        </div>
+      `;
+      })
+      .join("");
+
+    $container.html(html);
+    this.bindOpportunitySalesTeamActions();
+  }
+
+  bindOpportunityContactActions() {
+    const me = this;
+
+    $("#add-contact-btn")
+      .off("click")
+      .on("click", function () {
+        const dialog = new frappe.ui.Dialog({
+          title: __("Add Contact Person"),
+          fields: [
+            {
+              label: __("Contact"),
+              fieldname: "contact",
+              fieldtype: "Link",
+              options: "Contact",
+              reqd: 1,
+              get_query: () => {
+                const doc = me._currentOpportunityDoc || {};
+                const opportunityFrom = String(doc.opportunity_from || "").toLowerCase();
+                const customerName = doc.customer
+                  || (opportunityFrom === "customer" ? (doc.party_name || doc[OPP_CFG.PARTY_NAME_FIELD] || "") : "");
+
+                if (!customerName) {
+                  frappe.show_alert({
+                    message: __("No customer found on this opportunity."),
+                    indicator: "orange",
+                  });
+                  return {
+                    filters: {
+                      name: ["=", ""],
+                    },
+                  };
+                }
+
+                return {
+                  query: "frappe.contacts.doctype.contact.contact.contact_query",
+                  filters: {
+                    link_doctype: "Customer",
+                    link_name: customerName,
+                  },
+                };
+              },
+            },
+          ],
+          primary_action_label: __("Add"),
+          primary_action: (values) => {
+            if (!values?.contact || !me._currentOpportunityName) return;
+            frappe.call({
+              method: "frappe.client.set_value",
+              args: {
+                doctype: OPP_CFG.DOCTYPE,
+                name: me._currentOpportunityName,
+                fieldname: "contact_person",
+                value: values.contact,
+              },
+              callback: () => {
+                dialog.hide();
+                frappe.show_alert({ message: __("Contact added"), indicator: "green" });
+                me.load_doc_details(me._currentOpportunityName);
+              },
+            });
+          },
+        });
+        dialog.show();
+      });
+
+    $("#detail-contact-person")
+      .off("click", ".delete-contact")
+      .on("click", ".delete-contact", async function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!me._currentOpportunityName) return;
+
+        const contactId = String($(this).closest(".contact-entry").data("contact-id") || "").trim();
+        if (!contactId) return;
+
+        const latestDoc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, me._currentOpportunityName).catch(() => null);
+        if (!latestDoc) return;
+
+        const tableFieldname = Array.isArray(latestDoc.contact_list)
+          ? "contact_list"
+          : (Array.isArray(latestDoc.contacts) ? "contacts" : "");
+
+        const getContactIdFromRow = (row = {}) => {
+          const candidates = [
+            row.contact,
+            row.contact_person,
+            row.contact_name,
+            row.party_contact,
+            row.user_name,
+            row.name1,
+          ];
+          return String(candidates.find((value) => String(value || "").trim()) || "").trim();
+        };
+
+        if (tableFieldname) {
+          const existingRows = Array.isArray(latestDoc[tableFieldname]) ? latestDoc[tableFieldname] : [];
+          latestDoc[tableFieldname] = existingRows.filter((row) => getContactIdFromRow(row) !== contactId);
+
+          if (String(latestDoc.contact_person || "").trim() === contactId) {
+            const remaining = latestDoc[tableFieldname]
+              .map((row) => getContactIdFromRow(row))
+              .filter(Boolean);
+            latestDoc.contact_person = remaining[0] || "";
+          }
+
+          frappe.call({
+            method: "frappe.client.save",
+            args: { doc: latestDoc },
+            callback: () => {
+              frappe.show_alert({ message: __("Contact removed"), indicator: "orange" });
+              me.load_doc_details(me._currentOpportunityName);
+            },
+          });
+          return;
+        }
+
+        frappe.call({
+          method: "frappe.client.set_value",
+          args: {
+            doctype: OPP_CFG.DOCTYPE,
+            name: me._currentOpportunityName,
+            fieldname: "contact_person",
+            value: String(latestDoc.contact_person || "").trim() === contactId ? "" : latestDoc.contact_person,
+          },
+          callback: () => {
+            frappe.show_alert({ message: __("Contact removed"), indicator: "orange" });
+            me.load_doc_details(me._currentOpportunityName);
+          },
+        });
+      });
+
+    $("#detail-contact-person")
+      .off("click", ".opp-contact-name")
+      .on("click", ".opp-contact-name", function () {
+        const contactId = String($(this).closest(".contact-entry").data("contact-id") || "").trim();
+        const c = me._currentContactSummaryById?.[contactId] || (Array.isArray(me._currentContactSummary) ? me._currentContactSummary[0] : null) || {};
+        if (!c.name) return;
+        me.showRightPanelPersonCard({
+          title: c.name,
+          role: "Contact Person",
+          email: c.email || "",
+          mobile: c.mobile || "",
+          metaLabel: c.designation ? "Designation" : "",
+          metaValue: c.designation || "",
+        });
+      });
+  }
+
+  bindOpportunitySalesTeamActions() {
+    const me = this;
+
+    $("#detail-sales-team")
+      .off("click", ".opp-sales-team-name")
+      .on("click", ".opp-sales-team-name", async function () {
+        const idx = Number($(this).data("idx"));
+        const row = (me._currentSalesTeamSummary || [])[idx] || {};
+        if (!row.sales_person) return;
+
+        const details = await me.getSalesPersonDetails(row);
+        me.showRightPanelPersonCard({
+          title: details.name || row.sales_person,
+          role: "Sales Person",
+          email: details.email || "",
+          mobile: details.mobile || "",
+          metaLabel: details.designation ? "Designation" : "Allocation / Contribution",
+          metaValue: details.designation || `${details.allocated_percentage || 0}% / ${details.contribution_to_net_total || 0}`,
+        });
+      });
+  }
+
+  getRightPanelPersonCardHost() {
+    const $panel = $(".detail-panel").first();
+    if (!$panel.length) return null;
+
+    let $card = $panel.find("#right-panel-person-card");
+    if (!$card.length) {
+      $panel.append(`
+      <div id="right-panel-person-card" class="panel-person-card d-none"></div>
+    `);
+      $card = $panel.find("#right-panel-person-card");
+    }
+    return { $panel, $card };
+  }
+
+  hideRightPanelPersonCard() {
+    const host = this.getRightPanelPersonCardHost();
+    if (!host) return;
+    const { $panel, $card } = host;
+    $card.addClass("d-none").empty();
+
+    const prev = this._rightPanelPrevState;
+
+    if (!prev) {
+      $panel.find(".panel__tabs").removeClass("d-none");
+      $panel.find(".panel__header").removeClass("d-none");
+      $panel.find("#panel-cards-section").removeClass("d-none");
+      $panel.find("#panel-form-section").addClass("d-none");
+      this._rightPanelPrevState = null;
+      return;
+    }
+
+    if (prev.tabsHidden) {
+      $panel.find(".panel__tabs").addClass("d-none");
+    } else {
+      $panel.find(".panel__tabs").removeClass("d-none");
+    }
+
+    if (prev.headerHidden) {
+      $panel.find(".panel__header").addClass("d-none");
+    } else {
+      $panel.find(".panel__header").removeClass("d-none");
+    }
+
+    if (prev.cardsHidden) {
+      $panel.find("#panel-cards-section").addClass("d-none");
+    } else {
+      $panel.find("#panel-cards-section").removeClass("d-none");
+    }
+
+    if (prev.formHidden) {
+      $panel.find("#panel-form-section").addClass("d-none");
+    } else {
+      $panel.find("#panel-form-section").removeClass("d-none");
+    }
+
+    this._rightPanelPrevState = null;
+  }
+
+  showRightPanelPersonCard(details = {}) {
+    const host = this.getRightPanelPersonCardHost();
+    if (!host) return;
+
+    const { $panel, $card } = host;
+    const esc = (value) => frappe.utils.escape_html(String(value || ""));
+    const title = esc(details.title || "Details");
+    const role = esc(details.role || "");
+    const email = esc(details.email || "-");
+    const mobile = esc(details.mobile || "-");
+    const metaLabel = esc(details.metaLabel || "");
+    const metaValue = esc(details.metaValue || "");
+
+    const isPersonCardAlreadyOpen = !$card.hasClass("d-none");
+    if (!isPersonCardAlreadyOpen || !this._rightPanelPrevState) {
+      this._rightPanelPrevState = {
+        tabsHidden: $panel.find(".panel__tabs").hasClass("d-none"),
+        headerHidden: $panel.find(".panel__header").hasClass("d-none"),
+        cardsHidden: $panel.find("#panel-cards-section").hasClass("d-none"),
+        formHidden: $panel.find("#panel-form-section").hasClass("d-none"),
+      };
+    }
+
+    $card.html(`
+    <div class="panel-person-head">
+      <div class="panel-person-head-left">
+        <div class="panel-person-title-wrap">
+          <div class="panel-person-name" title="${title}"><i class="fa fa-user text-primary"></i>&nbsp; ${title}</div>
+          ${role ? `<div class="small muted">${role}</div>` : ""}
+        </div>
+      </div>
+      <button type="button" class="panel-person-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="panel-person-item">
+      <div class="panel-person-item-icon"><i class="fa fa-comment"></i></div>
+      <div class="panel-person-item-body">
+        <div class="panel-person-item-label">Email</div>
+        <div class="panel-person-value" title="${email}">${email}</div>
+      </div>
+    </div>
+    <div class="panel-person-item">
+      <div class="panel-person-item-icon"><i class="fa fa-mobile"></i></div>
+      <div class="panel-person-item-body">
+        <div class="panel-person-item-label">Mobile No</div>
+        <div class="panel-person-value" title="${mobile}">${mobile}</div>
+      </div>
+    </div>
+    ${metaLabel ? `
+      <div class="panel-person-item">
+        <div class="panel-person-item-icon"><i class="fa fa-info-circle"></i></div>
+        <div class="panel-person-item-body">
+          <div class="panel-person-item-label">${metaLabel}</div>
+          <div class="panel-person-value" title="${metaValue}">${metaValue || "-"}</div>
+        </div>
+      </div>
+    ` : ""}
+  `);
+
+    $panel.find(".panel__tabs, .panel__header, #panel-cards-section, #panel-form-section").addClass("d-none");
+    $card.removeClass("d-none");
+
+    $card.off("click", ".panel-person-close").on("click", ".panel-person-close", () => {
+      this.hideRightPanelPersonCard();
+    });
+  }
+
+  async getSalesPersonDetails(row = {}) {
+    const key = `${row.sales_person || ""}::${row.employee || ""}`;
+    this._salesPersonDetailsCache = this._salesPersonDetailsCache || {};
+    if (this._salesPersonDetailsCache[key]) return this._salesPersonDetailsCache[key];
+
+    const out = {
+      name: row.sales_person || "",
+      email: "",
+      mobile: "",
+      designation: "",
+      allocated_percentage: Number(row.allocated_percentage || 0),
+      contribution_to_net_total: Number(row.contribution_to_net_total || 0),
+    };
+
+    try {
+      const r = await frappe.call({
+        method: OPP_CFG.API.get_sales_person_details,
+        args: {
+          sales_person: row.sales_person || "",
+          employee: row.employee || "",
+        },
+      });
+      const server = r?.message || {};
+      out.name = server.name || out.name;
+      out.email = server.email || out.email;
+      out.mobile = server.mobile || out.mobile;
+      out.designation = server.designation || out.designation;
+    } catch (e) {
+      // keep silent fallbacks; card will still render with available row data
+    }
+
+    this._salesPersonDetailsCache[key] = out;
+    return out;
+  }
+
+  async getRecommendedSupplierQuotationRateMap(opportunityName) {
+    const empty = { exact_rate: {}, by_item_rate: {}, exact_amount: {}, by_item_amount: {} };
+    const sourceName = String(opportunityName || "").trim();
+    if (!sourceName) return empty;
+    if (!canReadDoctype("Supplier Quotation") || !canReadDoctype("Supplier Quotation Item")) return empty;
+
+    try {
+      const sqRows = await frappe.db.get_list("Supplier Quotation", {
+        fields: ["name", "modified"],
+        filters: { opportunity: sourceName },
+        order_by: "modified desc",
+        limit: 500,
+      });
+
+      const sqNames = (sqRows || []).map((row) => String(row?.name || "").trim()).filter(Boolean);
+      if (!sqNames.length) return empty;
+
+      await frappe.model.with_doctype("Supplier Quotation Item");
+      const sqItemMeta = frappe.get_meta("Supplier Quotation Item");
+      const recommenderField = sqItemMeta?.fields?.some((df) => df.fieldname === "recommender")
+        ? "recommender"
+        : (sqItemMeta?.fields?.some((df) => df.fieldname === "recommended_") ? "recommended_" : "");
+
+      if (!recommenderField) return empty;
+
+      const sqItemRows = await frappe.db.get_list("Supplier Quotation Item", {
+        fields: ["parent", "item_code", "qty", "rate", "amount"],
+        filters: {
+          parent: ["in", sqNames],
+          [recommenderField]: 1,
+        },
+        limit: 2000,
+        order_by: "modified desc",
+      });
+
+      const recommendedParentSet = new Set(
+        (sqItemRows || []).map((row) => String(row?.parent || "").trim()).filter(Boolean)
+      );
+      const selectedParent = sqNames.find((sqName) => recommendedParentSet.has(sqName)) || "";
+      if (!selectedParent) return empty;
+
+      const scopedRows = (sqItemRows || []).filter(
+        (row) => String(row?.parent || "").trim() === selectedParent
+      );
+
+      const exactRate = {};
+      const byItemRate = {};
+      const exactAmount = {};
+      const byItemAmount = {};
+      const asNumber = (value) => {
+        const parsed = parseFloat(String(value ?? "").replace(/,/g, "").trim());
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+
+      scopedRows.forEach((row) => {
+        const itemCode = String(row?.item_code || "").trim();
+        if (!itemCode) return;
+
+        const qtyKey = asNumber(row?.qty).toFixed(6);
+        const exactKey = `${itemCode}::${qtyKey}`;
+        const rate = asNumber(row?.rate);
+        const amount = asNumber(row?.amount);
+
+        if (rate > 0) {
+          if (!exactRate[exactKey] || rate > exactRate[exactKey]) exactRate[exactKey] = rate;
+          if (!byItemRate[itemCode] || rate > byItemRate[itemCode]) byItemRate[itemCode] = rate;
+        }
+
+        if (amount > 0) {
+          if (!exactAmount[exactKey] || amount > exactAmount[exactKey]) exactAmount[exactKey] = amount;
+          if (!byItemAmount[itemCode] || amount > byItemAmount[itemCode]) byItemAmount[itemCode] = amount;
+        }
+      });
+
+      return {
+        exact_rate: exactRate,
+        by_item_rate: byItemRate,
+        exact_amount: exactAmount,
+        by_item_amount: byItemAmount,
+      };
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  getItemSpqRateNumber(item = {}, fallback = 0) {
+    const candidateFields = Array.isArray(arguments[2]) ? arguments[2] : [];
+    const asNumber = (value) => {
+      const parsed = parseFloat(String(value ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const firstPositive = (...values) => values.map(asNumber).find((num) => num > 0) || 0;
+
+    const candidateValues = candidateFields.map((fieldname) => item?.[fieldname]);
+    const direct = firstPositive(...candidateValues, item.spq_rate, item.buying_rate, item.purchase_rate, item.custom_spq_rate);
+    if (direct > 0) return direct;
+
+    const dynamicKey = Object.keys(item || {}).find((key) => (
+      /(spq|buying|purchase).*rate/i.test(key)
+      && !/(commission|orc|value|sell|cost|valuation|list)/i.test(key)
+    ));
+    if (dynamicKey) {
+      const parsed = asNumber(item[dynamicKey]);
+      if (parsed > 0) return parsed;
+    }
+
+    const parsedFallback = asNumber(fallback);
+    return parsedFallback > 0 ? parsedFallback : 0;
+  }
+
+  getItemSpqAmountNumber(item = {}, fallback = 0) {
+    const candidateFields = Array.isArray(arguments[2]) ? arguments[2] : [];
+    const asNumber = (value) => {
+      const parsed = parseFloat(String(value ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const firstPositive = (...values) => values.map(asNumber).find((num) => num > 0) || 0;
+
+    const candidateValues = candidateFields.map((fieldname) => item?.[fieldname]);
+    const direct = firstPositive(...candidateValues, item.spq_amount, item.buying_amount, item.purchase_amount, item.custom_spq_amount);
+    if (direct > 0) return direct;
+
+    const dynamicKey = Object.keys(item || {}).find((key) => (
+      /(spq|buying|purchase).*amount/i.test(key)
+      && !/(commission|orc|value|sell|cost|valuation|list)/i.test(key)
+    ));
+    if (dynamicKey) {
+      const parsed = asNumber(item[dynamicKey]);
+      if (parsed > 0) return parsed;
+    }
+
+    const parsedFallback = asNumber(fallback);
+    return parsedFallback > 0 ? parsedFallback : 0;
+  }
+
+  getItemSupplierName(item = {}) {
+    const direct = [
+      item?.supplier,
+      item?.supplier_name,
+      item?.custom_supplier,
+      item?.default_supplier,
+    ].find((value) => String(value || "").trim());
+
+    if (direct) {
+      return String(direct || "").trim();
+    }
+
+    const dynamicKey = Object.keys(item || {}).find((key) => (
+      /(supplier)/i.test(key)
+      && !/(amount|rate|qty|commission|orc|margin)/i.test(key)
+    ));
+
+    return dynamicKey ? String(item?.[dynamicKey] || "").trim() : "";
+  }
+
+  async getOpportunityItemSpqFieldCandidates() {
+    const sourceDoc = this._currentOpportunityDoc || {};
+    const childDoctype = (sourceDoc.items && sourceDoc.items[0]?.doctype) || "Opportunity Item";
+    if (this._spqFieldCandidates && this._spqFieldCandidates.childDoctype === childDoctype) {
+      return this._spqFieldCandidates;
+    }
+
+    await frappe.model.with_doctype(childDoctype);
+    const meta = frappe.get_meta(childDoctype);
+    const dfs = Array.isArray(meta?.fields) ? meta.fields : [];
+
+    const knownRateAliases = ["spq_rate", "buying_rate", "purchase_rate", "custom_spq_rate"];
+    const knownAmountAliases = ["spq_amount", "buying_amount", "purchase_amount", "custom_spq_amount"];
+
+    const isRateCandidate = (df = {}) => {
+      const fieldname = String(df.fieldname || "").toLowerCase();
+      const label = String(df.label || "").toLowerCase();
+      if (!fieldname) return false;
+      if (fieldname === "rate" || label === "rate") return false;
+      if (/(commission|orc|valuation|list|selling|margin)/i.test(fieldname)) return false;
+      if (/(commission|orc|valuation|list|selling|margin)/i.test(label)) return false;
+      if (knownRateAliases.includes(fieldname)) return true;
+      if (/(spq|buying|purchase|supplier|cost)/i.test(fieldname) && /rate/i.test(fieldname)) return true;
+      if (/(spq|buying|purchase|supplier|cost)/i.test(label) && /rate/i.test(label)) return true;
+      return false;
+    };
+
+    const isAmountCandidate = (df = {}) => {
+      const fieldname = String(df.fieldname || "").toLowerCase();
+      const label = String(df.label || "").toLowerCase();
+      if (!fieldname) return false;
+      if (fieldname === "amount" || label === "amount") return false;
+      if (/(commission|orc|valuation|list|selling|margin)/i.test(fieldname)) return false;
+      if (/(commission|orc|valuation|list|selling|margin)/i.test(label)) return false;
+      if (knownAmountAliases.includes(fieldname)) return true;
+      if (/(spq|buying|purchase|supplier|cost)/i.test(fieldname) && /amount/i.test(fieldname)) return true;
+      if (/(spq|buying|purchase|supplier|cost)/i.test(label) && /amount/i.test(label)) return true;
+      return false;
+    };
+
+    const metaRateFields = dfs.filter(isRateCandidate).map((df) => String(df.fieldname || "")).filter(Boolean);
+    const metaAmountFields = dfs.filter(isAmountCandidate).map((df) => String(df.fieldname || "")).filter(Boolean);
+
+    const unique = (arr = []) => Array.from(new Set(arr.filter(Boolean)));
+    const rateFields = unique([...knownRateAliases, ...metaRateFields]);
+    const amountFields = unique([...knownAmountAliases, ...metaAmountFields]);
+
+    this._spqFieldCandidates = { childDoctype, rateFields, amountFields };
+    return this._spqFieldCandidates;
+  }
+
+  async renderOpportunityItems(doc) {
+    const $itemsTable = $("#detail-items-tbody");
+    if (!$itemsTable.length) return;
+
+    const isTruthyFlag = (value) => {
+      if (typeof value === "boolean") return value;
+      const normalized = String(value ?? "").trim().toLowerCase();
+      return ["1", "true", "yes", "y", "on", "checked"].includes(normalized);
+    };
+
+    const items = doc.items || [];
+    if (!items.length) {
+      $itemsTable.html(`<tr><td colspan="9" class="muted">No line items</td></tr>`);
+      this.setDetailOrcColumnsVisibility(false);
+      return;
+    }
+
+    const hasOrcEnabledRow = items.some((item) => isTruthyFlag(item?.orc) || isTruthyFlag(item?.is_orc));
+    const spqFieldCandidates = await this.getOpportunityItemSpqFieldCandidates();
+
+    const spqMap = await this.getRecommendedSupplierQuotationRateMap(doc.name || this._currentOpportunityName || "");
+    const asNumber = (value) => {
+      const parsed = parseFloat(String(value ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    const resolveRateValue = (item = {}, qtyNumber = 0) => {
+      const commissionType = String(item.commission_type || "").trim().toLowerCase();
+      const isUnitRate = /unit\s*rate/i.test(commissionType);
+      const isValueType = /value/i.test(commissionType);
+      const commissionAmountRaw = [
+        item.commission_amount,
+        item.orc_amount,
+      ].find((value) => String(value ?? "").trim() !== "");
+      const commissionAmount = asNumber(commissionAmountRaw);
+
+      const directRaw = [
+        item.rate_value,
+        item.ratevalue,
+        item.commission_rate_value,
+        item.orc_rate_value,
+      ].find((value) => String(value ?? "").trim() !== "");
+
+      if (String(directRaw ?? "").trim() !== "") {
+        const directRawText = String(directRaw ?? "").trim();
+        const directValue = asNumber(directRaw);
+
+        if (qtyNumber > 0 && /[a-z%]+$/i.test(directRawText)) {
+          return { hasValue: true, value: (directValue / qtyNumber) };
+        }
+
+        if (isUnitRate) {
+          const sourceAmount = commissionAmount > 0 ? commissionAmount : directValue;
+          return {
+            hasValue: true,
+            value: qtyNumber > 0 ? (sourceAmount / qtyNumber) : 0,
+          };
+        }
+
+        if (isValueType) {
+          return { hasValue: true, value: directValue };
+        }
+
+        return { hasValue: true, value: directValue };
+      }
+
+      if (commissionAmount <= 0) {
+        return { hasValue: false, value: 0 };
+      }
+
+      if (isUnitRate) {
+        return {
+          hasValue: true,
+          value: qtyNumber > 0 ? (commissionAmount / qtyNumber) : 0,
+        };
+      }
+
+      if (isValueType) {
+        return { hasValue: true, value: commissionAmount };
+      }
+
+      return { hasValue: false, value: 0 };
+    };
+
+    const itemsHtml = items.map((item, idx) => {
+      const rawName = String(item.name || "");
+      const itemName = item.item_name || item.item_code || (rawName.startsWith("__new_row_") ? "" : rawName) || "";
+      const isItemCodeSub = Boolean(item.item_name && item.item_code && item.item_name !== item.item_code);
+      const itemSub = isItemCodeSub
+        ? item.item_code
+        : (item.description || "");
+      const itemSubPlain = isItemCodeSub
+        ? item.item_code
+        : this.richTextToPlainText(item.description || "");
+      const brand = item.brand || "Others";
+      const qty = fmtInt(item.qty || 0);
+      const rate = fmtCurrency(item.rate || 0);
+      const amount = fmtCurrency(item.amount || ((item.qty || 0) * (item.rate || 0)));
+      const salesStage = item.sales_stage || doc[OPP_CFG.STATUS_FIELD] || "";
+      const opportunityType = item.opportunity_type
+        || item.custom_opportunity_type
+        || doc.opportunity_type
+        || doc.custom_opportunity_type
+        || "";
+      const forecast = item.forecast
+        || item.custom_forecast
+        || doc.forecast
+        || doc.custom_forecast
+        || "";
+      const renewalId = item.renewal_id || doc.renewal_id || "";
+      const closureDate = item.expected_date || item.schedule_date || item.closure_date || item.closing_date || "";
+      const closureDateText = closureDate ? frappe.datetime.str_to_user(closureDate) : "-";
+      const rowName = item.name || "";
+      const oppItemName = String(item.name || "").trim();
+      const itemCode = String(item.item_code || "").trim();
+      const qtyNumber = asNumber(item.qty || 0);
+      const rateNumber = asNumber(item.rate || 0);
+      const saleAmountNumber = asNumber(item.amount || (qtyNumber * rateNumber));
+      const exactKey = `${itemCode}::${qtyNumber.toFixed(6)}`;
+
+      const spqRateNumber = this.getItemSpqRateNumber(item, 0, spqFieldCandidates?.rateFields || [])
+        || asNumber(spqMap.exact_rate?.[exactKey])
+        || asNumber(spqMap.by_item_rate?.[itemCode])
+        || 0;
+      const spqAmountNumber = this.getItemSpqAmountNumber(item, 0, spqFieldCandidates?.amountFields || [])
+        || asNumber(spqMap.exact_amount?.[exactKey])
+        || asNumber(spqMap.by_item_amount?.[itemCode])
+        || (qtyNumber * spqRateNumber);
+      const marginNumber = asNumber(item.margin) || (saleAmountNumber - spqAmountNumber);
+
+      const spqRate = fmtCurrency(spqRateNumber);
+      const spqAmount = fmtCurrency(spqAmountNumber);
+      const margin = fmtCurrency(marginNumber);
+      const isOrcEnabled = isTruthyFlag(item.orc) || isTruthyFlag(item.is_orc);
+      const commissionType = String(item.commission_type || "").trim();
+      const rateValueResolved = resolveRateValue(item, qtyNumber);
+      const hasRateValue = rateValueResolved.hasValue;
+      const rateValueNumber = rateValueResolved.value;
+      const rateValueText = hasRateValue
+        ? frappe.format(rateValueNumber, { fieldtype: "Float" })
+        : "-";
+      const orcText = isOrcEnabled ? "✓" : "-";
+
+      return `
+      <tr data-opportunity-item-name="${frappe.utils.escape_html(oppItemName)}" data-row-name="${frappe.utils.escape_html(rowName)}" data-row-idx="${idx}">
+        <td>
+          <div class="line-item-title">
+            <div class="name" title="${frappe.utils.escape_html(itemName)}">${frappe.utils.escape_html(itemName)}</div>
+            ${itemSub ? `<div class="sub description-html-content" title="${frappe.utils.escape_html(itemSubPlain)}">${isItemCodeSub ? frappe.utils.escape_html(itemSub) : itemSub}</div>` : ""}
+          </div>
+        </td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(brand)}">${frappe.utils.escape_html(brand)}</span></td>
+        <td class="line-items-center">${qty}</td>
+        <td class="line-items-center">${rate}</td>
+        <td class="line-items-center">${amount}</td>
+        <td class="line-items-center" title="${frappe.utils.escape_html(spqRate)}">${spqRate}</td>
+        <td class="line-items-center" title="${frappe.utils.escape_html(spqAmount)}">${spqAmount}</td>
+        <td class="line-items-center" title="${frappe.utils.escape_html(margin)}">${margin}</td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(salesStage)}">${frappe.utils.escape_html(salesStage)}</span></td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(opportunityType)}">${frappe.utils.escape_html(opportunityType)}</span></td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(forecast)}">${frappe.utils.escape_html(forecast || "-")}</span></td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(renewalId)}">${frappe.utils.escape_html(renewalId)}</span></td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(closureDateText)}">${frappe.utils.escape_html(closureDateText)}</span></td>
+        <td class="line-items-center" title="${frappe.utils.escape_html(orcText)}">${frappe.utils.escape_html(orcText)}</td>
+        <td><span class="cell-ellipsis" title="${frappe.utils.escape_html(isOrcEnabled ? (commissionType || "-") : "-")}">${frappe.utils.escape_html(isOrcEnabled ? (commissionType || "-") : "-")}</span></td>
+        <td class="line-items-center" title="${frappe.utils.escape_html(isOrcEnabled ? rateValueText : "-")}">${frappe.utils.escape_html(isOrcEnabled ? rateValueText : "-")}</td>
+        <td class="actions-col line-items-center">
+					<button class="item-row-edit-btn" data-opportunity-item-name="${frappe.utils.escape_html(oppItemName)}" data-row-name="${frappe.utils.escape_html(rowName)}" data-row-idx="${idx}" title="Edit this item">
+            <i class="fa fa-pencil"></i>
+          </button>
+					<button class="item-row-delete-btn" data-opportunity-item-name="${frappe.utils.escape_html(oppItemName)}" data-row-name="${frappe.utils.escape_html(rowName)}" data-row-idx="${idx}" title="Delete this item" style="margin-left:4px;">
+            <i class="fa fa-trash" style="color:#e74c3c;"></i>
+          </button>
+        </td>
+      </tr>
+    `;
+    }).join("");
+
+    $itemsTable.html(itemsHtml);
+
+    $itemsTable.find(".item-row-edit-btn").each(function () {
+      const $btn = $(this);
+      const idx = Number.parseInt(String($btn.attr("data-row-idx") || ""), 10);
+      const rowDoc = Number.isFinite(idx) && idx >= 0 ? (items[idx] || null) : null;
+      $btn.data("itemDoc", rowDoc ? { ...rowDoc } : null);
+    });
+
+    this.setDetailOrcColumnsVisibility(hasOrcEnabledRow);
+    this.applyDetailItemHighlight();
+    if (this._detailItemFilters && Object.values(this._detailItemFilters).some((value) => String(value || "").trim())) {
+      this.filterDetailItemsTable(this._detailItemFilters);
+    }
+  }
+
+  setDetailOrcColumnsVisibility(showColumns = false) {
+    const $table = $("#detail-items-tbody").closest("table");
+    if (!$table.length) return;
+
+    const shouldShow = Boolean(showColumns);
+    $table.find(
+      "thead th:nth-child(15), thead th:nth-child(16), "
+      + "tbody td:nth-child(15), tbody td:nth-child(16)"
+    ).toggle(shouldShow);
+  }
+
+  setActiveNewOppRowHighlight($row = null) {
+    const $tbody = $(this.page.wrapper).find("#new-opp-items-table-body");
+    if (!$tbody.length) return;
+
+    $tbody.find("tr.new-opp-item-main-row").removeClass("is-active-edit-row");
+
+    const $target = $row && $row.length ? $row : $();
+    if ($target.length) {
+      $target.addClass("is-active-edit-row");
+      this._newOppActiveEditRow = $target;
+    } else {
+      this._newOppActiveEditRow = null;
+    }
+  }
+
+  clearActiveNewOppRowHighlight() {
+    const $tbody = $(this.page.wrapper).find("#new-opp-items-table-body");
+    if ($tbody.length) {
+      $tbody.find("tr.new-opp-item-main-row").removeClass("is-active-edit-row");
+    }
+    this._newOppActiveEditRow = null;
+  }
+
+  setActiveDetailItemHighlight(rowName = "", rowIdx = null) {
+    this._detailActiveItemRowName = String(rowName || "").trim();
+    this._detailActiveItemRowIdx = Number.isFinite(rowIdx) ? Number(rowIdx) : null;
+    this.applyDetailItemHighlight();
+  }
+
+  clearActiveDetailItemHighlight() {
+    this._detailActiveItemRowName = "";
+    this._detailActiveItemRowIdx = null;
+    this.applyDetailItemHighlight();
+  }
+
+  applyDetailItemHighlight() {
+    const $tbody = $("#detail-items-tbody");
+    if (!$tbody.length) return;
+
+    $tbody.find("tr").removeClass("is-active-detail-row");
+
+    const activeRowName = String(this._detailActiveItemRowName || "").trim();
+    const activeRowIdx = Number.isFinite(this._detailActiveItemRowIdx)
+      ? Number(this._detailActiveItemRowIdx)
+      : null;
+
+    let $target = $();
+    if (activeRowName) {
+      $target = $tbody.find("tr").filter(function () {
+        const rowIdentity = String($(this).attr("data-opportunity-item-name") || "").trim();
+        const rowNameAttr = String($(this).attr("data-row-name") || "").trim();
+        return rowIdentity === activeRowName || rowNameAttr === activeRowName;
+      }).first();
+    }
+
+    if (!$target.length && Number.isFinite(activeRowIdx) && activeRowIdx >= 0) {
+      $target = $tbody.find("tr").filter(function () {
+        return parseInt($(this).attr("data-row-idx"), 10) === activeRowIdx;
+      }).first();
+    }
+
+    if ($target.length) {
+      $target.addClass("is-active-detail-row");
+    }
+  }
+
+  bindOpportunityItemRowActions() {
+    const me = this;
+    const $tbody = $("#detail-items-tbody");
+    const $scope = $(this.page.wrapper);
+
+    // Keep only the Actions dropdown as the add entry point in detail view.
+    $("#detail-add-item-row, #detail-add-item-row-bottom").addClass("d-none");
+
+    $("#detail-add-item-row-action")
+      .off("click")
+      .on("click", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard();
+      });
+
+    $("#detail-add-item-row-renewal")
+      .off("click")
+      .on("click", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard("Renewal");
+      });
+
+    $("#detail-add-item-row-additional")
+      .off("click")
+      .on("click", function (e) {
+        e.preventDefault();
+        me.openNewOppItemWizard("Additional");
+      });
+
+    $tbody
+      .off("click", ".item-row-edit-btn")
+      .on("click", ".item-row-edit-btn", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const $clickedRow = $(this).closest("tr");
+        const opportunityItemName = String(
+          $clickedRow.attr("data-opportunity-item-name")
+          || $(this).attr("data-opportunity-item-name")
+          || $(this).data("opportunity-item-name")
+          || ""
+        ).trim();
+        const rowName = String(
+          $clickedRow.attr("data-row-name")
+          || $(this).attr("data-row-name")
+          || $(this).data("row-name")
+          || ""
+        ).trim();
+        const rowIdxRaw = $clickedRow.attr("data-row-idx")
+          ?? $(this).attr("data-row-idx")
+          ?? $(this).data("row-idx");
+        const rowIdx = Number.parseInt(String(rowIdxRaw ?? ""), 10);
+        const resolvedRowKey = opportunityItemName || rowName;
+        me.setActiveDetailItemHighlight(resolvedRowKey, rowIdx);
+
+        const sourceDoc = me._currentOpportunityDoc || {};
+        const rows = Array.isArray(sourceDoc.items) ? sourceDoc.items : [];
+        const directRow = $(this).data("itemDoc");
+        const row = (directRow && typeof directRow === "object" ? directRow : null)
+          || (Number.isFinite(rowIdx) && rowIdx >= 0 ? rows[rowIdx] : null)
+          || (resolvedRowKey ? rows.find((r) => String(r?.name || "").trim() === resolvedRowKey) : null)
+          || (rowName ? rows.find((r) => String(r?.name || "").trim() === rowName) : null);
+        if (!row) return;
+
+        const qty = Number(row.qty || 1) || 1;
+        const rate = Number(row.rate || 0) || 0;
+        const spqRate = Number(
+          row.spq_rate
+          || row.buying_rate
+          || row.purchase_rate
+          || 0
+        ) || 0;
+
+        const editItemData = {
+          opportunity_type: String(row.opportunity_type || row.custom_opportunity_type || "New").trim() || "New",
+          item_code: String(row.item_code || "").trim(),
+          item_name: String(row.item_name || row.item_code || "").trim(),
+          qty,
+          rate,
+          amount: Number(row.amount || (qty * rate)) || (qty * rate),
+          brand: String(row.brand || "").trim(),
+          item_group: String(row.item_group || "").trim(),
+          description: String(me.richTextToDisplayText(row.description || "") || "").trim(),
+          hsncode: String(row.hsncode || row.hsn_code || row.gst_hsn_code || "").trim(),
+          spq_rate: spqRate,
+          spq_amount: Number(row.spq_amount || row.buying_amount || row.purchase_amount || (qty * spqRate)) || (qty * spqRate),
+          margin: Number(row.margin || ((qty * rate) - (qty * spqRate))) || ((qty * rate) - (qty * spqRate)),
+          uom: String(row.uom || row.stock_uom || "").trim(),
+          forecast: String(row.forecast || row.custom_forecast || "Include").trim() || "Include",
+          renewal_id: String(row.renewal_id || "").trim(),
+          sales_stage: String(row.sales_stage || sourceDoc.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+          expected_date: String(row.expected_date || row.schedule_date || row.closure_date || row.closing_date || "").trim(),
+          orc: Number(row.orc || row.is_orc || 0) ? 1 : 0,
+          commission_type: String(row.commission_type || "").trim(),
+          rate_value: Number(row.rate_value || 0),
+          _editContext: "detail",
+          _editRowName: String(row.name || resolvedRowKey || rowName || "").trim(),
+          _editRowIdx: Number.isFinite(rowIdx) && rowIdx >= 0 ? rowIdx : rows.indexOf(row),
+        };
+
+        me.openNewOppItemWizard(null, editItemData);
+      });
+
+    $tbody
+      .off("click", ".item-row-delete-btn")
+      .on("click", ".item-row-delete-btn", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const docname = me._currentOpportunityName;
+        if (!docname) return;
+        const rowName = String($(this).data("row-name") || "").trim();
+        const rowIdx = parseInt($(this).data("row-idx"), 10);
+
+        frappe.confirm(
+          __("Are you sure you want to delete this item row?"),
+          async () => {
+            // confirmed
+            const latestDoc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, docname).catch(() => null);
+            if (!latestDoc || !Array.isArray(latestDoc.items)) return;
+            if (
+              String(me._detailActiveItemRowName || "").trim() === rowName
+              || (Number.isFinite(me._detailActiveItemRowIdx) && Number(me._detailActiveItemRowIdx) === rowIdx)
+            ) {
+              me.clearActiveDetailItemHighlight();
+            }
+            if (rowName) {
+              latestDoc.items = latestDoc.items.filter((r) => String(r?.name || "") !== rowName);
+            } else if (Number.isFinite(rowIdx) && rowIdx >= 0) {
+              latestDoc.items = latestDoc.items.filter((_, i) => i !== rowIdx);
+            } else {
+              return;
+            }
+            frappe.call({
+              method: "frappe.client.save",
+              args: { doc: latestDoc },
+              freeze: true,
+              freeze_message: __("Deleting item..."),
+              callback: () => {
+                frappe.show_alert({ message: __("Item deleted"), indicator: "orange" });
+                me.load_doc_details(docname);
+              },
+            });
+          }
+        );
+      });
+
+    // ===== DETAIL VIEW ITEMS FILTER BUTTON =====
+    $("#detail-items-filter-btn")
+      .off("click")
+      .on("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        me.openDetailItemsFilterPopover($(this));
+      });
+  }
+
+  openDetailItemsFilterPopover($btn) {
+    const me = this;
+    if ($btn.data("bs.popover")) {
+      $btn.popover("dispose");
+      return;
+    }
+
+    let pop = $('<div class="filter-area">');
+
+    // ===== ITEM CODE FILTER FIRST (PRIMARY) =====
+    let itemCodeFilterHtml = $(`
+			<div class="item-code-filter mb-3 p-2" style="border-bottom: 2px solid #007bff; padding-bottom: 10px;">
+				<label class="block text-muted small" style="font-size: 11px; margin-bottom: 4px; font-weight: 600;">ITEM CODE (Search First)</label>
+				<input type="text" class="form-control form-control-sm" placeholder="Search by item code..." data-filter-field="item-code" style="font-size: 12px; padding: 6px 8px;">
+			</div>
+		`);
+    pop.append(itemCodeFilterHtml);
+
+    // ===== QUICK TEXT FILTERS =====
+    let customFiltersHtml = $(`
+			<div class="custom-quick-filters mb-3 p-2" style="border-bottom: 1px solid #ddd; padding-bottom: 10px;">
+				<div class="filter-field mb-2">
+					<label class="block text-muted small" style="font-size: 11px; margin-bottom: 4px;">Brand</label>
+					<input type="text" class="form-control form-control-sm" placeholder="Search brand" data-filter-field="brand" style="font-size: 12px;">
+				</div>
+				<div class="filter-field mb-2">
+					<label class="block text-muted small" style="font-size: 11px; margin-bottom: 4px;">Item Group / Type</label>
+					<input type="text" class="form-control form-control-sm" placeholder="Search item group or type" data-filter-field="item-group" style="font-size: 12px;">
+				</div>
+				<div class="filter-field mb-2">
+					<label class="block text-muted small" style="font-size: 11px; margin-bottom: 4px;">Sales Stage</label>
+					<input type="text" class="form-control form-control-sm" placeholder="Search sales stage" data-filter-field="sales-stage" style="font-size: 12px;">
+				</div>
+				<div class="filter-actions d-flex justify-content-between" style="gap: 8px; margin-top: 10px;">
+					<button type="button" class="btn btn-default btn-sm" data-filter-action="reset" style="flex: 1;">Reset</button>
+					<button type="button" class="btn btn-primary btn-sm" data-filter-action="apply" style="flex: 1;">Apply</button>
+				</div>
+			</div>
+		`);
+    pop.append(customFiltersHtml);
+
+    $btn.popover({
+      html: true,
+      sanitize: false,
+      trigger: "manual",
+      placement: "bottom",
+      container: "body",
+      content: pop,
+    });
+    $btn.popover("show");
+
+    const tipId = $btn.attr("aria-describedby");
+    const $tip = tipId ? $(`#${tipId}`) : $(".popover:last");
+    const $popoverBody = $tip.find(".popover-body");
+    const activeFilters = this._detailItemFilters || {};
+    $popoverBody.find("[data-filter-field='item-code']").val(activeFilters.itemCode || "");
+    $popoverBody.find("[data-filter-field='brand']").val(activeFilters.brand || "");
+    $popoverBody.find("[data-filter-field='item-group']").val(activeFilters.itemGroup || "");
+    $popoverBody.find("[data-filter-field='sales-stage']").val(activeFilters.salesStage || "");
+
+    const applyFilters = () => {
+      const filters = {
+        itemCode: String($popoverBody.find("[data-filter-field='item-code']").val() || "").trim(),
+        brand: String($popoverBody.find("[data-filter-field='brand']").val() || "").trim(),
+        itemGroup: String($popoverBody.find("[data-filter-field='item-group']").val() || "").trim(),
+        salesStage: String($popoverBody.find("[data-filter-field='sales-stage']").val() || "").trim(),
+      };
+      this._detailItemFilters = filters;
+      this.filterDetailItemsTable(filters);
+      $btn.popover("dispose");
+    };
+
+    $popoverBody.find("[data-filter-action='apply']").off("click").on("click", applyFilters);
+    $popoverBody.find("[data-filter-action='reset']").off("click").on("click", () => {
+      this._detailItemFilters = {};
+      this.filterDetailItemsTable({});
+      $btn.popover("dispose");
+    });
+    $popoverBody.find("input").off("keydown").on("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyFilters();
+      }
+    });
+
+    setTimeout(() => {
+      $popoverBody.find("[data-filter-field='item-code']").trigger("focus");
+    }, 0);
+
+    $(document)
+      .off("mousedown.detail-items-filter")
+      .on("mousedown.detail-items-filter", (e) => {
+        const $target = $(e.target);
+        if ($target.closest(".popover").length || $target.closest("#detail-items-filter-btn").length) {
+          return;
+        }
+        $btn.popover("dispose");
+        $(document).off("mousedown.detail-items-filter");
+      });
+  }
+
+  filterDetailItemsTable(filters = {}) {
+    const normalized = {
+      itemCode: String(filters.itemCode || "").trim().toLowerCase(),
+      brand: String(filters.brand || "").trim().toLowerCase(),
+      itemGroup: String(filters.itemGroup || "").trim().toLowerCase(),
+      salesStage: String(filters.salesStage || "").trim().toLowerCase(),
+    };
+    const $tbody = $("#detail-items-tbody");
+    if (!$tbody.length) return;
+
+    $tbody.find(".no-filter-results").remove();
+    const $rows = $tbody.children("tr").not(".no-filter-results");
+    $rows.each(function () {
+      const $row = $(this);
+      const itemText = String($row.find("td:nth-child(1)").text() || "").trim().toLowerCase();
+      const brandText = String($row.find("td:nth-child(2)").text() || "").trim().toLowerCase();
+      const salesStageText = String($row.find("td:nth-child(9)").text() || "").trim().toLowerCase();
+      const opportunityTypeText = String($row.find("td:nth-child(10)").text() || "").trim().toLowerCase();
+      const rowVisible = (!normalized.itemCode || itemText.includes(normalized.itemCode))
+        && (!normalized.brand || brandText.includes(normalized.brand))
+        && (!normalized.itemGroup || itemText.includes(normalized.itemGroup) || opportunityTypeText.includes(normalized.itemGroup))
+        && (!normalized.salesStage || salesStageText.includes(normalized.salesStage));
+      $row.toggle(rowVisible);
+    });
+
+    if ($rows.filter(":visible").length === 0) {
+      const colspan = $tbody.closest("table").find("thead th:visible").length || 1;
+      $tbody.append(`<tr class="no-filter-results"><td colspan="${colspan}" class="muted text-center">No items match your filters</td></tr>`);
+    }
+  }
+  /*
+      });
+      // Show "No results" message if all rows are hidden
+      const visibleRows = $rows.filter(":visible").length;
+      if (visibleRows === 0) {
+        const colspan = $tbody.closest("table").find("thead th").length;
+        if (!$tbody.find(".no-filter-results").length) {
+          $tbody.append(`<tr class="no-filter-results"><td colspan="${colspan}" class="muted text-center">No items match your filters</td></tr>`);
+      if (directCandidateExists && isOrcEnabled && qty > 0 && /[a-z%]+$/i.test(directCandidateText)) {
+        rateValue = rateValue / qty;
+                name: `__new_row_${Date.now()}`,
+        const sourceAmount = commissionAmount > 0
+          ? commissionAmount
+          : (directCandidateExists ? rateValue : 0);
+                rate: Number(preset.rate || 0),
+                amount: Number(preset.amount || (Number(preset.qty || 1) * Number(preset.rate || 0))) || 0,
+                spq_rate: Number(preset.spq_rate || 0),
+                spq_amount: Number(preset.spq_amount || (Number(preset.qty || 1) * Number(preset.spq_rate || 0))) || 0,
+                margin: Number(preset.margin || ((Number(preset.qty || 1) * Number(preset.rate || 0)) - (Number(preset.qty || 1) * Number(preset.spq_rate || 0)))) || 0,
+                orc: Number(preset.orc || 0) ? 1 : 0,
+                commission_type: String(preset.commission_type || ""),
+                rate_value: Number(preset.rate_value || 0),
+                sales_stage: String(preset.sales_stage || sourceDoc.sales_stage || ""),
+                opportunity_type: String(preset.opportunity_type || sourceDoc.opportunity_type || ""),
+                forecast: String(preset.forecast || sourceDoc.forecast || ""),
+        return raw;
+      };
+	
+      let salesStage = pickFirstNonEmpty(
+        row.sales_stage,
+        row.custom_sales_stage,
+        row.stage,
+        sourceDoc[OPP_CFG.STATUS_FIELD],
+        sourceDoc.sales_stage,
+        sourceDoc.custom_sales_stage,
+        sourceDoc.stage
+      );
+	
+      let opportunityType = pickFirstNonEmpty(
+        row.opportunity_type,
+        row.custom_opportunity_type,
+        row.type,
+        sourceDoc.opportunity_type,
+        sourceDoc.custom_opportunity_type,
+        sourceDoc.type
+      );
+	
+      let forecast = normalizeForecast(
+        pickFirstNonEmpty(
+          row.forecast,
+          row.custom_forecast,
+          row.include_in_forecast,
+          sourceDoc.forecast,
+          sourceDoc.custom_forecast,
+          sourceDoc.include_in_forecast
+        )
+      );
+      const renewalId = row.renewal_id || sourceDoc.renewal_id || "";
+      const closureDate = row.expected_date || row.schedule_date || row.closure_date || row.closing_date || "";
+	
+      const targetSelector = rowName
+        ? `tr[data-row-name="${rowName.replace(/"/g, '&quot;')}"]`
+        : `tr[data-row-idx="${rowIdx}"]`;
+      const $mainRow = $("#detail-items-tbody").find(targetSelector).first();
+      if (!$mainRow.length) return;
+	
+      // Keep main row visible; always show a dedicated inline editor row below it.
+      const $tbody = $("#detail-items-tbody");
+      const $tableWrap = $mainRow.closest(".table-wrap");
+      $tbody.find("tr.item-inline-edit-row").remove();
+      $tableWrap.find("#detail-items-inline-editor-panel").remove();
+      $tbody.find("tr[data-editing='1']").removeAttr("data-editing");
+	
+      // Fallback from currently rendered row text when row payload misses any field.
+      const shownSalesStage = String($mainRow.find("td:nth-child(9) .cell-ellipsis").text() || "").trim();
+      const shownOpportunityType = String($mainRow.find("td:nth-child(10) .cell-ellipsis").text() || "").trim();
+      const shownForecast = normalizeForecast(String($mainRow.find("td:nth-child(11) .cell-ellipsis").text() || "").trim());
+      salesStage = pickFirstNonEmpty(salesStage, shownSalesStage);
+      opportunityType = pickFirstNonEmpty(opportunityType, shownOpportunityType);
+      forecast = normalizeForecast(pickFirstNonEmpty(forecast, shownForecast));
+	
+      const hasAnyOrcEnabled = rows.some((r) => isTruthyFlag(r?.orc) || isTruthyFlag(r?.is_orc));
+      this.setDetailOrcColumnsVisibility(hasAnyOrcEnabled || isOrcEnabled);
+	
+      const buildSelectOptions = (options = [], currentValue = "") => {
+        const normalized = Array.from(new Set(
+          (options || [])
+            .map((opt) => String(opt || "").trim())
+            .filter(Boolean)
+        ));
+        const current = String(currentValue || "").trim();
+        if (current && !normalized.includes(current)) normalized.push(current);
+        return ["", ...normalized]
+          .map((opt) => `<option value="${frappe.utils.escape_html(opt)}" ${opt === current ? "selected" : ""}>${frappe.utils.escape_html(opt || "Select")}</option>`)
+          .join("");
+      };
+	
+      const opportunityTypeOptions = String(fieldMeta?.opportunity_type?.options || "")
+        .split("\n")
+        .map((v) => v.trim())
+        .filter(Boolean);
+      ["New", "Renewal", "Additional", "Add-on", "Sales"].forEach((opt) => {
+        if (!opportunityTypeOptions.includes(opt)) opportunityTypeOptions.push(opt);
+      });
+      const opportunityTypeOptionsHtml = buildSelectOptions(opportunityTypeOptions, opportunityType);
+      const salesStageOptions = String(fieldMeta?.sales_stage?.options || "")
+        .split("\n")
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const salesStageOptionsHtml = buildSelectOptions(salesStageOptions, salesStage);
+	
+      const detailCols = Math.max(
+        $mainRow.children("td").length,
+        $mainRow.closest("table").find("thead tr th").length,
+        1
+      );
+	
+      const panelCols = Math.max(detailCols - 1, 1);
+	
+      const inlineHtml = `
+      <tr class="item-inline-edit-row" data-row-name="${frappe.utils.escape_html(rowName)}" data-row-idx="${rowIdx}" data-editing="1">
+        <td colspan="${panelCols}">
+      <div id="detail-items-inline-editor-panel" class="item-inline-editor-panel" data-row-name="${frappe.utils.escape_html(rowName)}" data-row-idx="${rowIdx}" data-editing="1" style="margin-top:12px;border:1px solid #d7deea;border-radius:10px;background:#fff;padding:14px;box-shadow:0 10px 24px rgba(15,23,42,0.08);font-size:12px;">
+        <div class="item-inline-header d-flex justify-content-between align-items-center mb-3" style="position:sticky;top:0;left:0;z-index:102; background:#fff; overflow:hidden; padding:8px 0;">
+          <div>
+            <strong>Edit Item (Inline)</strong>
+          </div>
+          <div class="inline-edit-actions-stack">
+            <button class="btn btn-primary btn-sm item-row-save" title="Save"><i class="fa fa-check"></i></button>
+            <button class="btn btn-default btn-sm item-row-cancel" title="Close"><i class="fa fa-times"></i></button>
+          </div>
+        </div>
+        <div style="margin-top:6px;border-top:1px solid #e5e7eb;padding-top:10px;">
+          <div style="font-weight:600;margin-bottom:8px;">1. Basic Details</div>
+          <div class="row" style="row-gap:10px;">
+            <div class="col-md-4"><label>Item Code</label><div class="item-code-link-control"></div></div>
+            <div class="col-md-4"><label>Item Name</label><div class="form-control item-edit-item-name-preview" style="height:auto;" title="${frappe.utils.escape_html(itemName)}">${frappe.utils.escape_html(itemName)}</div></div>
+            <div class="col-md-4"><label>Brand</label><div class="form-control item-edit-brand-preview" style="height:auto;" title="${frappe.utils.escape_html(brand)}">${frappe.utils.escape_html(brand)}</div></div>
+            <div class="col-md-4"><label>Forecast</label>
+            <select class="form-control item-edit-input item-edit-forecast">
+              <option value="">Select</option>
+              <option value="Include" ${forecast === "Include" ? "selected" : ""}>Include</option>
+              <option value="Exclude" ${forecast === "Exclude" ? "selected" : ""}>Exclude</option>
+            </select>
+            </div>
+            <div class="col-md-4"><label>Opportunity Type</label>
+              <select class="form-control item-edit-input item-edit-opportunity-type">${opportunityTypeOptionsHtml}</select>
+            </div>
+            <div class="col-md-4"><label>Sales Stage</label>
+              <select class="form-control item-edit-input item-edit-sales-stage">${salesStageOptionsHtml}</select>
+            </div>
+            <div class="col-md-12">
+              <div class="item-edit-four-col-row">
+                <div class="item-edit-four-col-field"><label>Qty</label><input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control item-edit-input item-edit-qty" value="${qty}"></div>
+                <div class="item-edit-four-col-field"><label>Rate</label><input type="number" step="0.01" min="0" class="form-control item-edit-input item-edit-rate" value="${rate}"></div>
+                <div class="item-edit-four-col-field"><label>SPQ Rate</label><input type="number" step="0.01" min="0" class="form-control item-edit-input item-edit-spq-rate" value="${spqRate}"></div>
+                <div class="item-edit-four-col-field"><label>Expected Closing Date</label><input type="date" class="form-control item-edit-input item-edit-closure-date" value="${frappe.utils.escape_html(closureDate || "")}"></div>
+              </div>
+            </div>
+            <div class="col-md-4"><label>Amount</label><div class="form-control" style="height:auto;"><span class="item-edit-amount">${fmtCurrency(row.amount)}</span></div></div>
+            <div class="col-md-4"><label>Renewal ID</label><input type="text" class="form-control item-edit-input item-edit-renewal-id" value="${frappe.utils.escape_html(renewalId || "")}"></div>
+          </div>
+        </div>
+	
+        <div style="margin-top:12px;border-top:1px solid #e5e7eb;padding-top:10px;">
+          <div style="font-weight:600;margin-bottom:8px;">2. SPQ Details</div>
+          <div class="row" style="row-gap:10px;">
+            <div class="col-md-4"><label>SPQ Amount</label><div class="form-control" style="height:auto;"><span class="item-edit-spq-amount">${fmtCurrency(spqAmount)}</span></div></div>
+            <div class="col-md-4"><label>Margin</label><div class="form-control" style="height:auto;"><span class="item-edit-margin">${fmtCurrency(margin)}</span></div></div>
+          </div>
+        </div>
+	
+        <div style="margin-top:12px;border-top:1px solid #e5e7eb;padding-top:10px;">
+          <div style="font-weight:600;margin-bottom:8px;">3. ORC Details</div>
+          <div class="row" style="row-gap:10px;">
+            <div class="col-md-4"><label>ORC</label><div class="line-items-center" style="height:34px;"><input type="checkbox" class="item-edit-orc" ${isOrcEnabled ? "checked" : ""}></div></div>
+            <div class="col-md-4"><label>Commission Type</label>
+            <select class="form-control item-edit-input item-edit-commission-type" ${isOrcEnabled ? "" : "style=\"display:none;\""}>
+              <option value="">Select</option>
+              <option value="Unit Rate" ${commissionType === "Unit Rate" ? "selected" : ""}>Unit Rate</option>
+              <option value="Value" ${commissionType === "Value" ? "selected" : ""}>Value</option>
+            </select>
+            <span class="item-edit-commission-type-empty ${isOrcEnabled ? "d-none" : ""}">-</span>
+            </div>
+            <div class="col-md-4"><label>Rate Value</label>
+            <input type="number" min="0" step="0.01" class="form-control item-edit-input item-edit-rate-value" value="${isOrcEnabled ? rateValue : 0}" ${isOrcEnabled ? "" : "style=\"display:none;\""}>
+            <span class="item-edit-rate-value-empty ${isOrcEnabled ? "d-none" : ""}">-</span>
+            </div>
+          </div>
+        </div>
+	
+        <input type="hidden" class="item-edit-item-name" value="${frappe.utils.escape_html(itemName || itemCode || "")}">
+        <div style="margin-top:12px;border-top:1px solid #e5e7eb;padding-top:10px;">
+          <div style="font-weight:600;margin-bottom:8px;">Additional Fields</div>
+          <div class="row item-edit-extra-fields" style="row-gap:10px;"></div>
+        </div>
+      </div>
+        </td>
+      </tr>
+    `;
+	
+      $mainRow.after(inlineHtml);
+      const $target = $mainRow.nextAll("tr.item-inline-edit-row").first().find("#detail-items-inline-editor-panel").first();
+      $target.closest(".table-wrap").addClass("is-inline-editing");
+	
+      const syncItemNamePreview = (value = "") => {
+        const clean = String(value || "").trim();
+        const safe = frappe.utils.escape_html(clean);
+        $target.find(".item-edit-item-name-preview").attr("title", safe).text(safe || "-");
+        $target.find(".item-edit-item-name").val(clean);
+      };
+	
+      const applyItemAutofillByCode = async (selectedCode = "", force = false) => {
+        if ($target.data("_suppressDetailItemAutofill")) return;
+        const code = String(selectedCode || "").trim();
+        if (!code) return;
+        const codeChanged = code !== initialInlineItemCode;
+        if (!force && !codeChanged) return;
+        syncItemNamePreview(code);
+	
+        const itemMeta = await this.getItemAutofill(code);
+        if (!itemMeta) return;
+	
+        $target.data("itemMeta", itemMeta);
+        const qtyVal = parseInt(String($target.find(".item-edit-qty").val() || "").replace(/\D+/g, ""), 10) || 0;
+        const newRate = Number(itemMeta.rate || 0);
+        const newSpqRate = Number(itemMeta.buying_rate || 0);
+        const manualRateEdited = Boolean($target.data("_detailManualRateEdited"));
+        const manualSpqRateEdited = Boolean($target.data("_detailManualSpqRateEdited"));
+        if (codeChanged || !manualRateEdited) {
+          $target.find(".item-edit-rate").val(newRate);
+        }
+        if (codeChanged || !manualSpqRateEdited) {
+          if (newSpqRate > 0) {
+            $target.find(".item-edit-spq-rate").val(newSpqRate);
+          }
+        }
+        $target.find(".item-edit-amount").text(fmtCurrency(qtyVal * newRate));
+        const spqRateVal = parseFloat($target.find(".item-edit-spq-rate").val()) || 0;
+        const spqAmountVal = qtyVal * spqRateVal;
+        $target.find(".item-edit-spq-amount").text(fmtCurrency(spqAmountVal));
+        $target.find(".item-edit-margin").text(fmtCurrency((qtyVal * newRate) - spqAmountVal));
+        const brandText = frappe.utils.escape_html(itemMeta.brand || "Others");
+        $target.find(".item-edit-brand-preview").attr("title", brandText).text(brandText);
+        const itemNameText = frappe.utils.escape_html(itemMeta.item_name || code || "");
+        $target.find(".item-edit-item-name-preview").attr("title", itemNameText).text(itemNameText);
+        $target.find(".item-edit-item-name").val(String(itemMeta.item_name || code || "").trim());
+	
+        const extraItemControls = $target.data("extraItemControls") || {};
+        if (extraItemControls.uom?.set_value) {
+          extraItemControls.uom.set_value(String(itemMeta.uom || "").trim());
+        }
+        if (extraItemControls.description?.set_value) {
+          extraItemControls.description.set_value(String(itemMeta.description_html || itemMeta.description || "").trim());
+        }
+	
+        $mainRow.find("td:nth-child(2)").html(`<span class="cell-ellipsis" title="${brandText}">${brandText}</span>`);
+      };
+	
+      const $itemCodeWrap = $target.find(".item-code-link-control");
+      if ($itemCodeWrap.length && frappe?.ui?.form?.make_control) {
+        const linkControl = frappe.ui.form.make_control({
+          parent: $itemCodeWrap,
+          df: {
+            fieldtype: "Link",
+            fieldname: "item_code_inline",
+            label: "",
+            only_input: true,
+            options: "Item",
+            placeholder: __("Item Code"),
+            onchange: async () => {
+              await applyItemAutofillByCode(linkControl.get_value());
+            },
+          },
+          render_input: true,
+        });
+	
+        $target.data("_suppressDetailItemAutofill", true);
+        linkControl.set_value(itemCode || "");
+        $target.removeData("_suppressDetailItemAutofill");
+        $target.data("itemLinkControl", linkControl);
+        this.configureItemAdvancedSearch(linkControl);
+        this.attachInlineLinkPortal(linkControl);
+	
+        const $input = linkControl.$input;
+        if ($input && $input.length) {
+          $input
+            .off("input.itemAutofill change.itemAutofill blur.itemAutofill awesomplete-selectcomplete.itemAutofill awesomplete-select.itemAutofill")
+            .on("input.itemAutofill", function () {
+              syncItemNamePreview($(this).val());
+            })
+            .on("change.itemAutofill blur.itemAutofill awesomplete-selectcomplete.itemAutofill awesomplete-select.itemAutofill", function () {
+              applyItemAutofillByCode(linkControl.get_value());
+            });
+	
+          $target.find(".item-edit-rate")
+            .off("input.detailManualRateFlag change.detailManualRateFlag")
+            .on("input.detailManualRateFlag change.detailManualRateFlag", () => {
+              $target.data("_detailManualRateEdited", true);
+            });
+	
+          $target.find(".item-edit-spq-rate")
+            .off("input.detailManualSpqRateFlag change.detailManualSpqRateFlag")
+            .on("input.detailManualSpqRateFlag change.detailManualSpqRateFlag", () => {
+              $target.data("_detailManualSpqRateEdited", true);
+            });
+	
+          setTimeout(() => {
+            try {
+              $input.trigger("focus");
+            } catch (e) {
+              // no-op
+            }
+          }, 0);
+        }
+	
+        if (String(itemCode || "").trim()) {
+          setTimeout(() => applyItemAutofillByCode(itemCode, false), 0);
+        }
+      }
+	
+      const makeInlineControl = ($container, df, value, dataKey, extraDf = {}) => {
+        if (!$container.length || !frappe?.ui?.form?.make_control) return;
+        let options = df.options || "";
+	
+        if (dataKey === "opportunityTypeControl") {
+          const defaultTypeOptions = ["New", "Renewal", "Additional", "Add-on", "Sales"];
+          const existingTypeOptions = String(options || "")
+            .split("\n")
+            .map((v) => v.trim())
+            .filter(Boolean);
+	
+          for (const opt of defaultTypeOptions) {
+            if (!existingTypeOptions.includes(opt)) {
+              existingTypeOptions.push(opt);
+            }
+          }
+          options = existingTypeOptions.join("\n");
+        }
+	
+        if ((df.fieldtype || "").toLowerCase() === "select") {
+          const existing = String(options || "")
+            .split("\n")
+            .map((v) => v.trim())
+            .filter(Boolean);
+          const current = String(value || "").trim();
+          if (current && !existing.includes(current)) {
+            existing.push(current);
+            options = existing.join("\n");
+          }
+        }
+	
+        const ctrl = frappe.ui.form.make_control({
+          parent: $container,
+          df: {
+            fieldtype: df.fieldtype || "Data",
+            fieldname: dataKey,
+            label: "",
+            only_input: true,
+            options,
+            ...extraDf,
+          },
+          render_input: true,
+        });
+        ctrl.set_value(value || "");
+        $target.data(dataKey, ctrl);
+        if (ctrl.$wrapper?.length) {
+          ctrl.$wrapper.css({ marginBottom: "0", width: "100%" });
+          ctrl.$wrapper.find(".form-group, .clearfix").css({ marginBottom: "0" });
+          ctrl.$wrapper.find(".control-input-wrapper, .awesomplete, .input-with-feedback").css({ width: "100%" });
+        }
+        this.attachInlineLinkPortal(ctrl);
+      };
+	
+      $target.data("salesStageControl", null);
+      $target.data("opportunityTypeControl", null);
+	
+      $target.data("renewalIdControl", null);
+	
+      const extraControls = {};
+      const $extraWrap = $target.find(".item-edit-extra-fields");
+	
+      // UOM field
+      $extraWrap.append(`
+        <div class="col-md-4 item-edit-extra-cell">
+          <label>UOM</label>
+          <div class="item-edit-extra-control" data-fieldname="uom"></div>
+        </div>
+      `);
+      const $uomHolder = $extraWrap.find(".item-edit-extra-control[data-fieldname='uom']").last();
+      if ($uomHolder.length && frappe?.ui?.form?.make_control) {
+        const uomCtrl = frappe.ui.form.make_control({
+          parent: $uomHolder,
+          df: { fieldtype: "Link", fieldname: "uom", label: "", options: "UOM" },
+          render_input: true,
+        });
+        uomCtrl.set_value(row?.uom || "");
+        extraControls["uom"] = uomCtrl;
+        this.attachInlineLinkPortal(uomCtrl);
+      }
+	
+      // Description field
+      $extraWrap.append(`
+        <div class="col-md-12 item-edit-extra-cell">
+          <label>Description</label>
+          <div class="item-edit-extra-control" data-fieldname="description"></div>
+        </div>
+      `);
+      const $descHolder = $extraWrap.find(".item-edit-extra-control[data-fieldname='description']").last();
+      if ($descHolder.length && frappe?.ui?.form?.make_control) {
+        const descCtrl = frappe.ui.form.make_control({
+          parent: $descHolder,
+          df: { fieldtype: "Text Editor", fieldname: "description", label: "" },
+          render_input: true,
+        });
+        // Pass HTML directly — the Text Editor (Quill) needs HTML, not plain text
+        const descHtml = String(row?.description || "");
+        setTimeout(() => descCtrl.set_value(descHtml), 150);
+        extraControls["description"] = descCtrl;
+        const $input = descCtrl.$input || descCtrl.$wrapper?.find("textarea");
+        if ($input?.length) $input.css({ minHeight: "140px", resize: "vertical" });
+      }
+	
+      $target.data("extraItemControls", extraControls);
+	
+      const toggleOrcFields = () => {
+        const enabled = $target.find(".item-edit-orc").is(":checked");
+        const $commission = $target.find(".item-edit-commission-type");
+        const $rateValue = $target.find(".item-edit-rate-value");
+        const $commissionEmpty = $target.find(".item-edit-commission-type-empty");
+        const $rateValueEmpty = $target.find(".item-edit-rate-value-empty");
+	
+        $commission.toggle(enabled);
+        $rateValue.toggle(enabled);
+        $commissionEmpty.toggleClass("d-none", enabled);
+        $rateValueEmpty.toggleClass("d-none", enabled);
+	
+        if (!enabled) {
+          $commission.val("");
+          $rateValue.val(0);
+        }
+	
+        const hasAnyCurrentOrc = (sourceDoc.items || []).some((r) => isTruthyFlag(r?.orc) || isTruthyFlag(r?.is_orc));
+        const hasAnyCheckedInEditRows = $("#detail-items-tbody .item-edit-orc:checked").length > 0;
+        this.setDetailOrcColumnsVisibility(enabled || hasAnyCurrentOrc || hasAnyCheckedInEditRows);
+      };
+	
+      $target.find(".item-edit-orc").off("change").on("change", toggleOrcFields);
+      toggleOrcFields();
+	
+      // Keep all label/control blocks aligned despite mixed native and frappe controls.
+      $target.find("label").css({ display: "block", marginBottom: "6px", fontWeight: "500" });
+      $target.find(".form-control").css({ minHeight: "38px" });
+      $target.find(".item-edit-input").css({ minHeight: "38px" });
+      $target.find(".item-code-link-control, .item-edit-sales-stage-control, .item-edit-opportunity-type-control").each(function () {
+        $(this).find(".frappe-control, .form-group, .clearfix").css({ marginBottom: "0" });
+        $(this).find(".control-input-wrapper, .awesomplete, .input-with-feedback").css({ width: "100%" });
+        $(this).find("input, select").css({ minHeight: "38px" });
+      });
+      $target.find(".item-inline-control .frappe-control").css({ marginTop: "0", paddingTop: "0" });
+    }
+	
+    async addDetailItemRow(preset = {}, options = {}) {
+      const openInlineEditor = options.openInlineEditor !== false;
+      const persistImmediately = Boolean(options.persist);
+      const sourceDoc = this._currentOpportunityDoc || {};
+      if (!Array.isArray(sourceDoc.items)) sourceDoc.items = [];
+	
+      const childDoctype = sourceDoc.items?.[0]?.doctype || "Opportunity Item";
+      const defaultCloseDate = sourceDoc[OPP_CFG.EXPECTED_CLOSE_FIELD] || sourceDoc.expected_closing || frappe.datetime.nowdate();
+	
+      // Flush whatever is currently in the live edit row back into sourceDoc.items
+      // so it survives the re-render. Always use the DOM row with data-editing="1"
+      // — not the first __new_row_ in the array — because after multiple adds the
+      // currently-editing row is never necessarily the first __new_row_ in the list.
+      const $editingRow = $("#detail-items-inline-editor-panel[data-editing='1'], #detail-items-tbody tr[data-editing='1']").first();
+      if ($editingRow.length) {
+        const editingRowName = ($editingRow.attr("data-row-name") || "").trim();
+        const docRow = sourceDoc.items.find((r) => r.name === editingRowName);
+	
+        const linkControl = $editingRow.data("itemLinkControl");
+        const currentItemCode = (linkControl && typeof linkControl.get_value === "function")
+          ? (linkControl.get_value() || "").trim()
+          : String($editingRow.find(".item-code-link-control input, .item-edit-item-code").first().val() || "").trim();
+	
+        if (!currentItemCode) {
+          // Nothing selected in the current edit row — re-focus it instead of adding a new one.
+          frappe.show_alert({ message: __("Please select an item in the current row first."), indicator: "orange" }, 3);
+          if (docRow) {
+            const existingIdx = sourceDoc.items.findIndex((r) => r.name === editingRowName);
+            await this.renderOpportunityItems(sourceDoc);
+            this.bindOpportunityItemRowActions();
+            this.enterOpportunityItemInlineEdit(editingRowName, existingIdx);
+          }
+          return;
+        }
+	
+        // Write live DOM values back to sourceDoc so re-render shows them.
+        if (docRow) {
+          const liveSpqRate = parseFloat($editingRow.find(".item-edit-spq-rate").val() || "0") || 0;
+          docRow.item_code = currentItemCode;
+          docRow.item_name = currentItemCode;
+          docRow.qty = parseInt($editingRow.find(".item-edit-qty").val() || "1", 10) || 1;
+          docRow.rate = parseFloat($editingRow.find(".item-edit-rate").val() || "0") || 0;
+          docRow.amount = docRow.qty * docRow.rate;
+          docRow.spq_rate = liveSpqRate;
+          docRow.buying_rate = liveSpqRate;
+          docRow.purchase_rate = liveSpqRate;
+          docRow.spq_amount = docRow.qty * liveSpqRate;
+          docRow.buying_amount = docRow.spq_amount;
+          docRow.purchase_amount = docRow.spq_amount;
+          docRow.margin = docRow.amount - docRow.spq_amount;
+          const cachedMeta = $editingRow.data("itemMeta");
+          if (cachedMeta) {
+            docRow.brand = cachedMeta.brand || docRow.brand || "";
+            docRow.item_name = cachedMeta.item_name || currentItemCode;
+          }
+        }
+      }
+	
+      // Add a fresh blank row and enter edit mode on it.
+      const newName = `__new_row_${Date.now()}`;
+      sourceDoc.items.push({
+        doctype: childDoctype,
+        name: newName,
+        item_code: String(preset.item_code || ""),
+        item_name: String(preset.item_name || preset.item_code || ""),
+        qty: Number(preset.qty || 1) || 1,
+        rate: Number(preset.rate || 0) || 0,
+        amount: Number(preset.amount || 0) || 0,
+        spq_rate: Number(preset.spq_rate || 0) || 0,
+        spq_amount: Number(preset.spq_amount || 0) || 0,
+        margin: Number(preset.margin || 0) || 0,
+        orc: 0,
+        commission_type: "",
+        rate_value: 0,
+        sales_stage: sourceDoc.sales_stage || "",
+        opportunity_type: String(preset.opportunity_type || sourceDoc.opportunity_type || ""),
+        forecast: String(preset.forecast || sourceDoc.forecast || ""),
+        renewal_id: String(preset.renewal_id || ""),
+        expected_date: String(preset.expected_date || defaultCloseDate || ""),
+        description: String(preset.description || ""),
+        brand: String(preset.brand || ""),
+        item_group: String(preset.item_group || ""),
+        uom: String(preset.uom || ""),
+        hsncode: String(preset.hsncode || ""),
+      });
+	
+      this._currentOpportunityDoc = sourceDoc;
+	
+      if (persistImmediately && this._currentOpportunityName) {
+        try {
+          const saved = await frappe.call({
+            method: "frappe.client.save",
+            args: { doc: sourceDoc },
+            freeze: true,
+            freeze_message: __("Adding item..."),
+          });
+	
+          if (saved?.message) {
+            this._currentOpportunityDoc = saved.message;
+          }
+	
+          await this.load_doc_details(this._currentOpportunityName);
+          frappe.show_alert({ message: __("Item added"), indicator: "green" });
+          return;
+        } catch (e) {
+          frappe.msgprint(__("Unable to add item. Please try again."));
+        }
+      }
+	
+      await this.renderOpportunityItems(sourceDoc);
+      this.bindOpportunityItemRowActions();
+      if (openInlineEditor) {
+        this.enterOpportunityItemInlineEdit(newName, newIdx);
+      }
+    }
+	
+    async saveOpportunityItemInlineEdit($row) {
+      const me = this;
+      const docname = this._currentOpportunityName;
+      if (!docname) return;
+	
+      $(".table-wrap").removeClass("is-inline-editing");
+	
+      const toNumber = (v) => {
+        const n = parseFloat(v);
+        return Number.isFinite(n) ? n : 0;
+      };
+	
+      const toIntegerQty = (v) => {
+        const raw = String(v ?? "").trim();
+        if (!raw) return { valid: true, value: 0 };
+        if (!/^\d+$/.test(raw)) return { valid: false, value: 0 };
+        return { valid: true, value: parseInt(raw, 10) };
+      };
+	
+      const rowName = ($row.attr("data-row-name") || "").trim();
+      const rowIdx = parseInt($row.attr("data-row-idx"), 10);
+      const getControlLiveValue = (ctrl, fallbackSelector = "") => {
+        const controlValue = (ctrl && typeof ctrl.get_value === "function") ? String(ctrl.get_value() || "").trim() : "";
+        if (controlValue) return controlValue;
+        if (ctrl?.$input?.length) {
+          const inputValue = String(ctrl.$input.val() || "").trim();
+          if (inputValue) return inputValue;
+        }
+        if (fallbackSelector) {
+          const domValue = String($row.find(fallbackSelector).val() || "").trim();
+          if (domValue) return domValue;
+        }
+        return "";
+      };
+	
+      const linkControl = $row.data("itemLinkControl");
+      const item_code = getControlLiveValue(linkControl, ".item-code-link-control input, .item-edit-item-code");
+      const qtyInput = String($row.find(".item-edit-qty").val() || "").trim();
+      const qtyResult = toIntegerQty(qtyInput);
+      const qty = qtyResult.valid ? qtyResult.value : 0;
+      const rate = toNumber($row.find(".item-edit-rate").val());
+      const spq_rate = toNumber($row.find(".item-edit-spq-rate").val());
+      const amount = qty * rate;
+      const spq_amount = qty * spq_rate;
+      const margin = amount - spq_amount;
+
+      if (!(margin > 0)) {
+        frappe.msgprint(__("Margin must be greater than 0 before saving."));
+        return;
+      }
+      const orc = $row.find(".item-edit-orc").is(":checked") ? 1 : 0;
+      const commission_type = orc ? String($row.find(".item-edit-commission-type").val() || "").trim() : "";
+      const rate_value = orc ? toNumber($row.find(".item-edit-rate-value").val()) : 0;
+      const salesStageControl = $row.data("salesStageControl");
+      const opportunityTypeControl = $row.data("opportunityTypeControl");
+      const renewalIdControl = $row.data("renewalIdControl");
+      const closureDateControl = $row.data("closureDateControl");
+	
+      const sales_stage = getControlLiveValue(salesStageControl, ".item-edit-sales-stage");
+      const opportunity_type = getControlLiveValue(opportunityTypeControl, ".item-edit-opportunity-type");
+      const forecast = String($row.find(".item-edit-forecast").val() || "").trim();
+      const renewal_id = getControlLiveValue(renewalIdControl, ".item-edit-renewal-id");
+      const closure_date = getControlLiveValue(closureDateControl, ".item-edit-closure-date");
+	
+      const extraItemControls = $row.data("extraItemControls") || {};
+	
+      if (!String(closure_date || "").trim()) {
+        frappe.msgprint(__("Expected Date is required."));
+        return;
+      }
+	
+      if (!item_code) {
+        frappe.msgprint(__("Please set Item Code first."));
+        return;
+      }
+	
+      const latestDoc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, docname);
+      const spqFieldCandidates = await this.getOpportunityItemSpqFieldCandidates();
+      let targetRow = latestDoc.items?.find((r) => r.name === rowName)
+        || (Number.isFinite(rowIdx) ? latestDoc.items?.[rowIdx] : null);
+	
+      if (!targetRow) {
+        if (!Array.isArray(latestDoc.items)) latestDoc.items = [];
+        targetRow = {
+          doctype: latestDoc.items?.[0]?.doctype || this._currentOpportunityDoc?.items?.[0]?.doctype || "Opportunity Item",
+          expected_date: "",
+        };
+        latestDoc.items.push(targetRow);
+      }
+	
+      const itemChildDoctype = String(
+        targetRow.doctype
+        || latestDoc.items?.[0]?.doctype
+        || this._currentOpportunityDoc?.items?.[0]?.doctype
+        || "Opportunity Item"
+      ).trim();
+      await frappe.model.with_doctype(itemChildDoctype);
+      const itemChildMeta = frappe.get_meta(itemChildDoctype);
+      const hasItemChildField = (fieldname) => Boolean(itemChildMeta?.fields?.some((df) => df.fieldname === fieldname));
+      const setItemChildField = (fieldCandidates, value) => {
+        const candidates = Array.isArray(fieldCandidates) ? fieldCandidates : [fieldCandidates];
+        for (const fieldname of candidates) {
+          if (!fieldname || !hasItemChildField(fieldname)) continue;
+          targetRow[fieldname] = value;
+          return true;
+        }
+        return false;
+      };
+	
+      const itemMeta = $row.data("itemMeta") || await this.getItemAutofill(item_code);
+	
+      Object.assign(targetRow, {
+        item_code,
+        item_name,
+        qty,
+        rate,
+        amount: qty * rate,
+        orc,
+        commission_type,
+        rate_value,
+        sales_stage,
+        renewal_id,
+      });
+	
+      Object.entries(extraItemControls).forEach(([fieldname, ctrl]) => {
+        if (!fieldname || !ctrl) return;
+        try {
+          const value = (typeof ctrl.get_value === "function") ? ctrl.get_value() : undefined;
+          if (typeof value !== "undefined") {
+            targetRow[fieldname] = value;
+          }
+        } catch (e) {
+          // ignore failed control reads
+        }
+      });
+	
+      setItemChildField(["spq_rate", "buying_rate", "purchase_rate", "custom_spq_rate"], spq_rate);
+      setItemChildField(["spq_amount", "buying_amount", "purchase_amount", "custom_spq_amount"], spq_amount);
+      setItemChildField(["margin"], margin);
+      (spqFieldCandidates?.rateFields || []).forEach((fieldname) => {
+        if (hasItemChildField(fieldname)) targetRow[fieldname] = spq_rate;
+      });
+      (spqFieldCandidates?.amountFields || []).forEach((fieldname) => {
+        if (hasItemChildField(fieldname)) targetRow[fieldname] = spq_amount;
+      });
+	
+      const metaFieldNames = (itemChildMeta?.fields || []).map((df) => String(df?.fieldname || "")).filter(Boolean);
+      const dynamicRateFields = metaFieldNames.filter((fieldname) => (
+        /(spq|buying|purchase).*rate/i.test(fieldname)
+        && !/(commission|orc|value|sell|cost|valuation|list)/i.test(fieldname)
+      ));
+      const dynamicAmountFields = metaFieldNames.filter((fieldname) => (
+        /(spq|buying|purchase).*amount/i.test(fieldname)
+        && !/(commission|orc|value|sell|cost|valuation|list)/i.test(fieldname)
+      ));
+      dynamicRateFields.forEach((fieldname) => {
+        targetRow[fieldname] = spq_rate;
+      });
+      dynamicAmountFields.forEach((fieldname) => {
+        targetRow[fieldname] = spq_amount;
+      });
+	
+      // Extra safety for schema variants: update any existing SPQ-like keys on this child row.
+      const rowKeys = Object.keys(targetRow || {});
+      rowKeys
+        .filter((key) => /(spq|buying).*rate/i.test(key) && !/(commission|orc|value)/i.test(key))
+        .forEach((key) => {
+          targetRow[key] = spq_rate;
+        });
+      rowKeys
+        .filter((key) => /purchase.*rate/i.test(key) && !/(commission|orc|value)/i.test(key))
+        .forEach((key) => {
+          targetRow[key] = spq_rate;
+        });
+      rowKeys
+        .filter((key) => /(spq|buying).*amount/i.test(key) && !/(commission|orc|value)/i.test(key))
+        .forEach((key) => {
+          targetRow[key] = spq_amount;
+        });
+      rowKeys
+        .filter((key) => /purchase.*amount/i.test(key) && !/(commission|orc|value)/i.test(key))
+        .forEach((key) => {
+          targetRow[key] = spq_amount;
+        });
+	
+      // Persist Opportunity Type in whichever schema field is available.
+      if (Object.prototype.hasOwnProperty.call(targetRow, "opportunity_type")) {
+        targetRow.opportunity_type = opportunity_type;
+      }
+      if (Object.prototype.hasOwnProperty.call(targetRow, "custom_opportunity_type")) {
+        targetRow.custom_opportunity_type = opportunity_type;
+      }
+	
+      // Persist Forecast in whichever schema field is available.
+      if (Object.prototype.hasOwnProperty.call(targetRow, "forecast")) {
+        targetRow.forecast = forecast;
+      }
+      if (Object.prototype.hasOwnProperty.call(targetRow, "custom_forecast")) {
+        targetRow.custom_forecast = forecast;
+      }
+	
+      // Keep item expected/closure date in whichever schema field exists.
+      if (Object.prototype.hasOwnProperty.call(targetRow, "expected_date")) {
+        targetRow.expected_date = closure_date;
+      }
+      if (Object.prototype.hasOwnProperty.call(targetRow, "schedule_date")) {
+        targetRow.schedule_date = closure_date;
+      }
+      if (Object.prototype.hasOwnProperty.call(targetRow, "closure_date")) {
+        targetRow.closure_date = closure_date;
+      }
+      if (Object.prototype.hasOwnProperty.call(targetRow, "closing_date")) {
+        targetRow.closing_date = closure_date;
+      }
+	
+      // Ensure mandatory expected_date is set for newly added child rows.
+      if (!Object.prototype.hasOwnProperty.call(targetRow, "expected_date") || !String(targetRow.expected_date || "").trim()) {
+        targetRow.expected_date = closure_date;
+      }
+	
+      if (itemMeta) {
+        targetRow.item_name = itemMeta.item_name || targetRow.item_name || item_code;
+        targetRow.description = itemMeta.description || targetRow.description || "";
+        targetRow.item_group = itemMeta.item_group || targetRow.item_group || "";
+        targetRow.brand = itemMeta.brand || targetRow.brand || "Others";
+        targetRow.uom = itemMeta.uom || targetRow.uom || "";
+        targetRow.stock_uom = itemMeta.uom || targetRow.stock_uom || "";
+      }
+	
+      frappe.call({
+        method: "frappe.client.save",
+        args: { doc: latestDoc },
+        freeze: true,
+        freeze_message: __("Saving item..."),
+        callback: (r) => {
+          const savedDoc = r?.message;
+          if (!savedDoc || savedDoc.doctype !== OPP_CFG.DOCTYPE) {
+            frappe.msgprint({
+              title: __("Error"),
+              message: __("Failed to update item"),
+              indicator: "red"
+            });
+            return;
+          }
+	
+          const savedItems = Array.isArray(savedDoc.items) ? savedDoc.items : [];
+          const savedRow = savedItems.find((row) => String(row?.name || "") === rowName)
+            || (Number.isFinite(rowIdx) ? savedItems[rowIdx] : null);
+          if (savedRow) {
+            console.log("DEBUG saveOpportunityItemInlineEdit - Saved row SPQ fields:", {
+              rowName,
+              rowIdx,
+              saved_spq_rate: savedRow.spq_rate,
+              saved_buying_rate: savedRow.buying_rate,
+              saved_purchase_rate: savedRow.purchase_rate,
+              saved_spq_amount: savedRow.spq_amount,
+              saved_buying_amount: savedRow.buying_amount,
+              saved_purchase_amount: savedRow.purchase_amount,
+              saved_detected_rate_values: (spqFieldCandidates?.rateFields || []).reduce((acc, key) => {
+                acc[key] = savedRow?.[key];
+                return acc;
+              }, {}),
+              saved_detected_amount_values: (spqFieldCandidates?.amountFields || []).reduce((acc, key) => {
+                acc[key] = savedRow?.[key];
+                return acc;
+              }, {}),
+              saved_row_keys: Object.keys(savedRow || {}),
+            });
+          }
+	
+          me._currentOpportunityDoc = savedDoc;
+          $(me.page.wrapper).find("tr.item-inline-edit-row").remove();
+          $(me.page.wrapper).find("#detail-items-inline-editor-panel").remove();
+          $(".table-wrap").removeClass("is-inline-editing");
+          frappe.show_alert({ message: __("Item updated"), indicator: "green" });
+          me.load_doc_details(docname);
+        },
+        error: () => {
+          frappe.msgprint({
+            title: __("Error"),
+            message: __("Failed to save item. Please try again."),
+            indicator: "red"
+          });
+        }
+      });
+    }
+	
+  */
+
+  async addDetailItemRow(preset = {}, options = {}) {
+    const persistImmediately = Boolean(options.persist);
+    const sourceDoc = this._currentOpportunityDoc || {};
+    if (!Array.isArray(sourceDoc.items)) sourceDoc.items = [];
+
+    const childDoctype = sourceDoc.items?.[0]?.doctype || "Opportunity Item";
+    const defaultCloseDate = sourceDoc[OPP_CFG.EXPECTED_CLOSE_FIELD] || sourceDoc.expected_closing || frappe.datetime.nowdate();
+    const qty = Number(preset.qty || 1) || 1;
+    const rate = Number(preset.rate || 0) || 0;
+    const spqRate = Number(preset.spq_rate || 0) || 0;
+    const amount = Number(preset.amount || (qty * rate)) || (qty * rate);
+    const spqAmount = Number(preset.spq_amount || (qty * spqRate)) || (qty * spqRate);
+    const margin = Number(preset.margin || (amount - spqAmount)) || (amount - spqAmount);
+    const newRow = {
+      doctype: childDoctype,
+      name: `__new_row_${Date.now()}`,
+      item_code: String(preset.item_code || "").trim(),
+      item_name: String(preset.item_name || preset.item_code || "").trim(),
+      qty,
+      rate,
+      amount,
+      spq_rate: spqRate,
+      spq_amount: spqAmount,
+      buying_rate: spqRate,
+      buying_amount: spqAmount,
+      margin,
+      brand: String(preset.brand || "").trim(),
+      item_group: String(preset.item_group || "").trim(),
+      description: String(preset.description || "").trim(),
+      hsncode: String(preset.hsncode || "").trim(),
+      uom: String(preset.uom || "").trim(),
+      forecast: String(preset.forecast || sourceDoc.forecast || "Include").trim() || "Include",
+      renewal_id: String(preset.renewal_id || "").trim(),
+      sales_stage: String(preset.sales_stage || sourceDoc.sales_stage || "Initial Analysis").trim() || "Initial Analysis",
+      opportunity_type: String(preset.opportunity_type || sourceDoc.opportunity_type || "New").trim() || "New",
+      expected_date: String(preset.expected_date || defaultCloseDate || "").trim(),
+      orc: Number(preset.orc || 0) ? 1 : 0,
+      commission_type: String(preset.commission_type || "").trim(),
+      rate_value: Number(preset.rate_value || 0) || 0,
+    };
+
+    sourceDoc.items.push(newRow);
+    this._currentOpportunityDoc = sourceDoc;
+
+    if (persistImmediately && this._currentOpportunityName) {
+      const latestDoc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, this._currentOpportunityName).catch(() => null);
+      if (!latestDoc) {
+        frappe.msgprint(__("Unable to load the latest opportunity before adding the item."));
+        return;
+      }
+      if (!Array.isArray(latestDoc.items)) latestDoc.items = [];
+      latestDoc.items.push({ ...newRow, doctype: childDoctype, name: undefined });
+
+      try {
+        await frappe.call({
+          method: "frappe.client.save",
+          args: { doc: latestDoc },
+          freeze: true,
+          freeze_message: __("Adding item..."),
+        });
+        frappe.show_alert({ message: __("Item added"), indicator: "green" });
+        await this.load_doc_details(this._currentOpportunityName);
+        return;
+      } catch (e) {
+        frappe.msgprint(__("Unable to add item. Please try again."));
+        return;
+      }
+    }
+
+    await this.renderOpportunityItems(sourceDoc);
+    this.bindOpportunityItemRowActions();
+  }
+
+  getOrCreateChartHoverTooltip() {
+    let $tip = $("#opportunity-chart-hover-tooltip");
+    if ($tip.length) return $tip;
+
+    $("body").append(`
+    <div id="opportunity-chart-hover-tooltip" style="position:fixed;z-index:1200;pointer-events:none;background:rgba(17,24,39,0.94);color:#fff;padding:6px 8px;border-radius:6px;font-size:11px;line-height:1.35;display:none;max-width:260px;"></div>
+  `);
+    return $("#opportunity-chart-hover-tooltip");
+  }
+
+  showChartHoverTooltip(content, x, y) {
+    const $tip = this.getOrCreateChartHoverTooltip();
+    if (!$tip.length) return;
+    $tip.html(content).css({ left: `${x + 12}px`, top: `${y + 12}px`, display: "block" });
+  }
+
+  hideChartHoverTooltip() {
+    $("#opportunity-chart-hover-tooltip").hide();
+  }
+
+  bindBrandwisePieHover($pie, rows = [], total = 0) {
+    if (!$pie?.length) return;
+
+    $pie.off("mousemove.brandPie mouseleave.brandPie");
+    this.hideChartHoverTooltip();
+
+    const safeRows = (rows || []).filter((row) => Number(row.amount || 0) > 0);
+    if (!safeRows.length || Number(total || 0) <= 0) return;
+
+    let currentAngle = 0;
+    const slices = safeRows.map((row) => {
+      const amount = Number(row.amount || 0);
+      const percentage = Number(row.percentage || ((amount / total) * 100));
+      const angle = (percentage / 100) * 360;
+      const slice = {
+        brand: String(row.brand || "Others"),
+        amount,
+        percentage,
+        start: currentAngle,
+        end: currentAngle + angle,
+      };
+      currentAngle += angle;
+      return slice;
+    });
+
+    $pie.on("mousemove.brandPie", (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      const radius = Math.min(rect.width, rect.height) / 2;
+      const distance = Math.sqrt((dx * dx) + (dy * dy));
+
+      if (distance > radius) {
+        this.hideChartHoverTooltip();
+        return;
+      }
+
+      const angle = (Math.atan2(dy, dx) * (180 / Math.PI) + 450) % 360;
+      const target = slices.find((slice) => angle >= slice.start && angle < slice.end) || slices[slices.length - 1];
+
+      if (!target) {
+        this.hideChartHoverTooltip();
+        return;
+      }
+
+      const label = frappe.utils.escape_html(target.brand);
+      const value = frappe.utils.escape_html(fmtCurrency(target.amount));
+      const pct = Number(target.percentage || 0).toFixed(1);
+      this.showChartHoverTooltip(`${label}<br>${value} (${pct}%)`, e.clientX, e.clientY);
+    });
+
+    $pie.on("mouseleave.brandPie", () => {
+      this.hideChartHoverTooltip();
+    });
+  }
+
+  renderBrandwiseChart(doc, analytics = null) {
+    const items = doc.items || [];
+    const $pie = $('#chart-brand-pie');
+    const $legend = $('#chart-brand-data');
+
+    const asNumber = (value) => {
+      const parsed = parseFloat(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    const hasBackendAnalytics = analytics && typeof analytics === "object";
+    const backendRows = analytics?.brandwise?.rows || [];
+    const backendTotal = Number(analytics?.brandwise?.total || 0);
+    if (backendRows.length && backendTotal > 0) {
+      const colors = ['#60a5fa', '#22c55e', '#f59e0b', '#8b5cf6', '#ec4899'];
+      let currentAngle = 0;
+      const gradientStops = backendRows.map((row, index) => {
+        const value = Number(row.amount || 0);
+        const percentage = backendTotal > 0 ? (value / backendTotal) * 100 : 0;
+        const angle = (percentage / 100) * 360;
+        const startAngle = currentAngle;
+        const endAngle = currentAngle + angle;
+        currentAngle = endAngle;
+        return `${colors[index % colors.length]} ${startAngle}deg ${endAngle}deg`;
+      }).join(', ');
+
+      $pie.css('background', `conic-gradient(${gradientStops})`);
+
+      $legend.empty();
+      this.bindBrandwisePieHover($pie, backendRows, backendTotal);
+      return;
+    }
+
+    // If backend analytics payload is present but has no rows, keep chart empty instead
+    // of falling back to client-side approximation (which can look inconsistent).
+    if (hasBackendAnalytics) {
+      $pie.css('background', 'conic-gradient(#e5e7eb 0 360deg)');
+      $legend.empty();
+      this.bindBrandwisePieHover($pie, [], 0);
+      return;
+    }
+
+    if (!items.length) {
+      $pie.css('background', 'conic-gradient(#e5e7eb 0 360deg)');
+      $legend.empty();
+      this.bindBrandwisePieHover($pie, [], 0);
+      return;
+    }
+
+    const isExcludedBrandStage = (stage) => {
+      const value = String(stage || '').toLowerCase();
+      if (!value) return false;
+      return (
+        value.includes('dead')
+        || value.includes('closed won')
+        || value.includes('closed lost')
+        || value.includes('won')
+        || value.includes('converted')
+        || value.includes('lost')
+      );
+    };
+
+    const activeBrandItems = items.filter((item) => {
+      const stage = item.sales_stage || item.status || doc.status || doc.sales_stage || '';
+      return !isExcludedBrandStage(stage);
+    });
+
+    if (!activeBrandItems.length) {
+      $pie.css('background', 'conic-gradient(#e5e7eb 0 360deg)');
+      $legend.empty();
+      this.bindBrandwisePieHover($pie, [], 0);
+      return;
+    }
+
+    const brandTotals = {};
+    let grandTotal = 0;
+
+    activeBrandItems.forEach((item) => {
+      const brand = (item.brand || 'Others').trim() || 'Others';
+      const qty = asNumber(item.qty);
+      const rate = asNumber(item.rate);
+      const amount = asNumber(item.amount) || (qty * rate);
+      if (amount <= 0) return;
+
+      brandTotals[brand] = (brandTotals[brand] || 0) + amount;
+      grandTotal += amount;
+    });
+
+    const brandArray = Object.entries(brandTotals)
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 3);
+
+    if (!brandArray.length || grandTotal <= 0) {
+      $pie.css('background', 'conic-gradient(#e5e7eb 0 360deg)');
+      $legend.empty();
+      this.bindBrandwisePieHover($pie, [], 0);
+      return;
+    }
+
+    const colors = ['#60a5fa', '#22c55e', '#f59e0b', '#8b5cf6', '#ec4899'];
+    let currentAngle = 0;
+    const gradientStops = brandArray.map(([brand, value], index) => {
+      const percentage = (value / grandTotal) * 100;
+      const angle = (percentage / 100) * 360;
+      const startAngle = currentAngle;
+      const endAngle = currentAngle + angle;
+      currentAngle = endAngle;
+      return `${colors[index % colors.length]} ${startAngle}deg ${endAngle}deg`;
+    }).join(', ');
+
+    $pie.css('background', `conic-gradient(${gradientStops})`);
+
+    $legend.empty();
+    const hoverRows = brandArray.map(([brand, amount]) => ({
+      brand,
+      amount,
+      percentage: grandTotal > 0 ? ((amount / grandTotal) * 100) : 0,
+    }));
+    this.bindBrandwisePieHover($pie, hoverRows, grandTotal);
+  }
+
+  renderOpenWonLostChart(doc, analytics = null) {
+    const $bars = $('#chart-stage-bars');
+    const $legend = $('#chart-stage-data');
+    if (!$bars.length || !$legend.length) return;
+
+    const palette = ['#60a5fa', '#22c55e', '#f59e0b', '#ef4444', '#06b6d4', '#8b5cf6', '#14b8a6', '#f97316'];
+    const stageMap = new Map();
+    const backendRows = Array.isArray(analytics?.stage_amounts) ? analytics.stage_amounts : [];
+
+    if (backendRows.length) {
+      backendRows.forEach((row) => {
+        const stage = String(row.stage || '').trim();
+        const amount = Number(row.amount || 0);
+        if (!stage || amount <= 0) return;
+        stageMap.set(stage, (stageMap.get(stage) || 0) + amount);
+      });
+    } else {
+      const items = Array.isArray(doc.items) ? doc.items : [];
+      if (items.length) {
+        items.forEach((item) => {
+          const stage = String(item.sales_stage || doc.sales_stage || '').trim();
+          const qty = Number(item.qty || 0);
+          const rate = Number(item.rate || 0);
+          const amount = Number(item.amount || 0) || (qty * rate);
+          if (!stage || amount <= 0) return;
+          stageMap.set(stage, (stageMap.get(stage) || 0) + amount);
+        });
+      }
+    }
+
+    const rows = Array.from(stageMap.entries()).map(([stage, amount], idx) => ({
+      key: `stage_${idx + 1}`,
+      label: stage,
+      color: palette[idx % palette.length],
+      amount: Number(amount || 0),
+    }));
+
+    if (backendRows.length) {
+      const stageOrderMap = new Map(
+        backendRows.map((row, idx) => [String(row?.stage || "").trim(), Number(row?.stage_idx ?? idx)])
+      );
+      rows.sort((a, b) => {
+        const ai = stageOrderMap.has(a.label) ? Number(stageOrderMap.get(a.label)) : 9999;
+        const bi = stageOrderMap.has(b.label) ? Number(stageOrderMap.get(b.label)) : 9999;
+        if (ai !== bi) return ai - bi;
+        return String(a.label || "").localeCompare(String(b.label || ""));
+      });
+    }
+
+    const total = rows.reduce((sum, row) => sum + row.amount, 0);
+    const activeRows = rows.filter((row) => row.amount > 0);
+    if (!activeRows.length || total <= 0) {
+      $bars.html('<div class="chart-empty">No stage amount data</div>');
+      $legend.empty();
+      return;
+    }
+
+    const compactCurrency = (value) => {
+      const amount = Number(value || 0);
+      if (!Number.isFinite(amount)) return "0";
+      try {
+        return new Intl.NumberFormat("en-IN", {
+          notation: "compact",
+          maximumFractionDigits: 1,
+        }).format(amount);
+      } catch (e) {
+        return String(Math.round(amount));
+      }
+    };
+
+    const minWidthPct = activeRows.length <= 2 ? 72 : (activeRows.length === 3 ? 62 : 50);
+    const maxWidthPct = 100;
+    const widthStep = activeRows.length > 1 ? ((maxWidthPct - minWidthPct) / (activeRows.length - 1)) : 0;
+
+    const funnelRowsHtml = activeRows.map((row, idx) => {
+      const widthPct = Math.max(maxWidthPct - (idx * widthStep), minWidthPct);
+      const safeLabel = frappe.utils.escape_html(row.label);
+      const safeAmountShort = frappe.utils.escape_html(compactCurrency(row.amount));
+      const safeAmount = frappe.utils.escape_html(fmtCurrency(row.amount));
+      const isLast = idx === (activeRows.length - 1);
+      const shouldUseTail = activeRows.length >= 4;
+
+      return `
+        <div class="stage-funnel-row ${(isLast && shouldUseTail) ? "is-tail" : ""}" style="width:${widthPct}%; background:${row.color};" title="${safeLabel}: ${safeAmount}">
+          <span class="stage-funnel-text">${safeLabel} ${safeAmountShort}</span>
+          <div class="stage-funnel-gloss"></div>
+          <div class="stage-funnel-edge"></div>
+          <div class="stage-funnel-edge stage-funnel-edge--right"></div>
+        </div>
+      `;
+    }).join('');
+
+    $bars.html(`<div class="stage-funnel-wrap stage-funnel-wrap--pyramid">${funnelRowsHtml}</div>`);
+    this.hideChartHoverTooltip();
+
+    $legend.empty();
+  }
+
+  renderSalesProfitChart(doc, analytics = null) {
+    const items = doc.items || [];
+    const $bars = $('#chart-sales-bars');
+    const $legend = $('#chart-sales-profit-data');
+    if (!$bars.length || !$legend.length) return;
+
+    const renderAmountRows = (sales, profit, supplier = 0, commission = 0) => {
+      const safeSales = Number(sales || 0);
+      const safeProfit = Number(profit || 0);
+      const safeCost = Math.max(Number(supplier || 0) + Number(commission || 0), 0);
+
+      const rows = [
+        { label: 'Closed Won Sales', amount: Math.max(safeSales, 0), color: '#5b8def' },
+
+        { label: 'Supplier + ORC', amount: safeCost, color: '#8b5cf6' },
+        { label: safeProfit >= 0 ? 'Profit' : 'Loss', amount: Math.abs(safeProfit), color: safeProfit >= 0 ? '#22c55e' : '#ef4444' },
+      ].filter((row) => row.amount > 0);
+
+      if (!rows.length) {
+        $bars.html('<div class="chart-empty">No amount data</div>');
+        $legend.empty();
+        return;
+      }
+
+      const maxAmount = Math.max(...rows.map((row) => row.amount), 1);
+      const activeIndex = rows.reduce((bestIdx, row, idx) => (
+        row.amount > rows[bestIdx].amount ? idx : bestIdx
+      ), 0);
+
+      $bars.html(`
+      <div class="sales-amount-list">
+        ${rows.map((row, idx) => {
+        const width = Math.max((row.amount / maxAmount) * 100, 4);
+        const safeLabel = frappe.utils.escape_html(row.label);
+        const safeAmount = frappe.utils.escape_html(fmtCurrency(row.amount));
+        return `
+            <div class="sales-amount-item ${idx === activeIndex ? 'is-active' : ''}" title="${safeLabel}: ${safeAmount}">
+              <span class="sales-amount-dot" style="background:${row.color}"></span>
+              <span class="sales-amount-name">${safeLabel}</span>
+              <span class="sales-amount-pill">${safeAmount}</span>
+              <div class="sales-amount-track">
+                <div class="sales-amount-fill" style="width:${width}%;background:${row.color}"></div>
+              </div>
+            </div>
+          `;
+      }).join('')}
+      </div>
+    `);
+
+      $legend.empty();
+    };
+
+    const backendSales = Number(analytics?.sales_profit?.sales || 0);
+    const backendSupplier = Number(analytics?.sales_profit?.supplier || 0);
+    const backendCommission = Number(analytics?.sales_profit?.commission || 0);
+    const backendProfit = Number(analytics?.sales_profit?.profit || 0);
+    if (analytics?.sales_profit && backendSales > 0) {
+      renderAmountRows(backendSales, backendProfit, backendSupplier, backendCommission);
+      return;
+    }
+
+    const asNumber = (value) => {
+      const parsed = parseFloat(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    if (!items.length) {
+      $bars.html('<div class="chart-empty">No item data</div>');
+      $legend.empty();
+      return;
+    }
+
+    const isClosedWon = (stage) => {
+      const value = String(stage || '').toLowerCase();
+      return value.includes('won') || value.includes('converted') || value.includes('closed won');
+    };
+
+    const wonItems = items.filter((item) => {
+      const stage = item.sales_stage || item.status || doc.status || doc.sales_stage || '';
+      return isClosedWon(stage);
+    });
+
+    if (!wonItems.length) {
+      $bars.html('<div class="chart-empty">No closed-won data</div>');
+      $legend.empty();
+      return;
+    }
+
+    let totalSales = 0;
+    let totalSupplier = 0;
+    let totalCommission = 0;
+
+    wonItems.forEach((item) => {
+      const qty = asNumber(item.qty);
+      const rate = asNumber(item.rate);
+      const amount = asNumber(item.amount) || (qty * rate);
+      if (amount <= 0) return;
+
+      const supplierAmount = asNumber(item.supplier_amount)
+        || (asNumber(item.supplier_rate) * qty)
+        || (asNumber(item.cost) * qty)
+        || (asNumber(item.valuation_rate) * qty)
+        || 0;
+
+      const commissionAmount = asNumber(item.orc_amount)
+        || asNumber(item.commission_amount)
+        || asNumber(item.commission)
+        || asNumber(item.orc)
+        || 0;
+
+      totalSales += amount;
+      totalSupplier += supplierAmount;
+      totalCommission += commissionAmount;
+    });
+
+    if (totalSales <= 0) {
+      $bars.html('<div class="chart-empty">No revenue data</div>');
+      $legend.empty();
+      return;
+    }
+
+    const profit = totalSales - totalSupplier - totalCommission;
+    renderAmountRows(totalSales, profit, totalSupplier, totalCommission);
+  }
+
+  async fetchUsersBasic(users) {
+    if (!users?.length) return [];
+    const r = await frappe.call({
+      method: OPP_CFG.API.get_users_basic_info,
+      args: { users }
+    });
+    const out = (r.message || []).map(u => ({
+      name: u.name,
+      full_name: u.full_name || u.name,
+      image: u.user_image ? frappe.utils.get_file_link(u.user_image) : ""
+    }));
+    return out;
+  }
+
+  bind_doc_actions(name) {
+    // Create dropdown actions
+    $("#doc-actions-dropdown")
+      .off("click", "a[data-action]")
+      .on("click", "a[data-action]", (e) => {
+        e.preventDefault();
+        const action = $(e.currentTarget).data("action");
+
+        if (action === "create_quotation") {
+          this.openQuotationItemSelector(name);
+          return;
+        }
+
+        if (action === "create_supplier_quotation") {
+          this.openQuotationItemSelector(name, "supplier_quotation");
+          return;
+        }
+
+        if (action === "create_orc_list") {
+          frappe.new_doc("ORC List", { opportunity: name });
+        }
+      });
+  }
+
+  bind_followup_check(name) {
+    const me = this;
+    $("#followup-check-btn")
+      .off("click")
+      .on("click", async function (e) {
+        e.preventDefault();
+        const $btn = $(this);
+        const originalLabel = $btn.text();
+        $btn.prop("disabled", true).text("Checking...");
+
+        try {
+          await me.show_followup_summary(name);
+        } finally {
+          $btn.prop("disabled", false).text(originalLabel || "Follow Up");
+        }
+      });
+  }
+
+  async doctype_has_field(doctype, fieldname) {
+    this._doctypeFieldCache = this._doctypeFieldCache || {};
+    const key = `${doctype}::${fieldname}`;
+    if (Object.prototype.hasOwnProperty.call(this._doctypeFieldCache, key)) {
+      return Boolean(this._doctypeFieldCache[key]);
+    }
+
+    let hasField = false;
+    try {
+      await frappe.model.with_doctype(doctype);
+      const meta = frappe.get_meta(doctype);
+      hasField = Boolean(meta?.fields?.some((df) => df.fieldname === fieldname));
+    } catch (e) {
+      hasField = false;
+    }
+
+    this._doctypeFieldCache[key] = hasField;
+    return hasField;
+  }
+
+  async get_doctype_count(doctype, filters = {}) {
+    try {
+      const r = await frappe.call({
+        method: "frappe.client.get_count",
+        args: { doctype, filters },
+      });
+      return Number(r?.message || 0) || 0;
+    } catch (e) {
+      try {
+        const rows = await frappe.db.get_list(doctype, {
+          fields: ["name"],
+          filters,
+          limit: 1000,
+        });
+        return Array.isArray(rows) ? rows.length : 0;
+      } catch (e2) {
+        return 0;
+      }
+    }
+  }
+
+  async count_by_candidate_fields(doctype, candidates = [], value = "") {
+    const lookupValue = String(value || "").trim();
+    if (!lookupValue) return { count: 0, fieldUsed: "" };
+
+    for (const fieldname of candidates) {
+      if (!fieldname) continue;
+      const hasField = await this.doctype_has_field(doctype, fieldname);
+      if (!hasField) continue;
+
+      const filters = { [fieldname]: lookupValue };
+      if (fieldname === "prevdoc_docname" && await this.doctype_has_field(doctype, "prevdoc_doctype")) {
+        filters.prevdoc_doctype = OPP_CFG.DOCTYPE;
+      }
+
+      const count = await this.get_doctype_count(doctype, filters);
+      if (count > 0) {
+        return { count, fieldUsed: fieldname };
+      }
+    }
+
+    return { count: 0, fieldUsed: "" };
+  }
+
+  async get_connections_summary(name) {
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    if (!opportunityName) return [];
+
+    const doc = this._currentOpportunityDoc || {};
+    const customerName = String(doc.customer || doc.party_name || "").trim();
+
+    const defs = [
+      {
+        key: "quotation",
+        label: "Quotation",
+        doctype: "Quotation",
+        value: opportunityName,
+        fields: ["opportunity", "source_opportunity", "against_opportunity", "prevdoc_docname"],
+      },
+      {
+        key: "supplier_quotation",
+        label: "Supplier Quotation",
+        doctype: "Supplier Quotation",
+        value: opportunityName,
+        fields: ["opportunity", "source_opportunity", "against_opportunity", "prevdoc_docname"],
+      },
+      {
+        key: "renewal_list",
+        label: "Renewal List",
+        doctype: "Renewal List",
+        value: customerName,
+        fields: ["customer", "party_name", "customer_name"],
+      },
+      {
+        key: "orc_list",
+        label: "ORC List",
+        doctype: "ORC List",
+        value: opportunityName,
+        fields: ["opportunity", "source_opportunity", "against_opportunity", "prevdoc_docname"],
+      },
+      {
+        key: "call_list",
+        label: "Call List",
+        doctype: "Call List",
+        value: opportunityName,
+        fields: ["custom_opportunity", "opportunity"],
+      },
+    ];
+
+    const out = [];
+    for (const def of defs) {
+      if (!canReadDoctype(def.doctype)) continue;
+      const result = await this.count_by_candidate_fields(def.doctype, def.fields, def.value);
+      if (!def.value) {
+        out.push({ ...def, count: 0, fieldUsed: "" });
+        continue;
+      }
+      out.push({ ...def, count: Number(result.count || 0), fieldUsed: result.fieldUsed || "" });
+    }
+    return out;
+  }
+
+  open_connection_list(entry = {}) {
+    const doctype = String(entry?.doctype || "").trim();
+    if (!doctype) return;
+
+    const fieldUsed = String(entry?.fieldUsed || "").trim();
+    const value = String(entry?.value || "").trim();
+    if (fieldUsed && value) {
+      frappe.set_route("List", doctype, { [fieldUsed]: ["=", value] });
+      return;
+    }
+
+    frappe.set_route("List", doctype);
+  }
+
+  create_connection_doc(entry = {}, opportunityName = "") {
+    const key = String(entry?.key || "").trim();
+    const name = String(opportunityName || this._currentOpportunityName || "").trim();
+    const doc = this._currentOpportunityDoc || {};
+    const customerName = String(doc.customer || doc.party_name || "").trim();
+
+    if (key === "quotation") {
+      this.openQuotationItemSelector(name);
+      return;
+    }
+    if (key === "supplier_quotation") {
+      this.openQuotationItemSelector(name, "supplier_quotation");
+      return;
+    }
+    if (key === "orc_list") {
+      frappe.new_doc("ORC List", { opportunity: name });
+      return;
+    }
+    if (key === "call_list") {
+      frappe.new_doc("Call List", { custom_opportunity: name });
+      return;
+    }
+    if (key === "renewal_list") {
+      frappe.new_doc("Renewal List", customerName ? { customer: customerName } : {});
+      return;
+    }
+
+    const fallbackDoctype = String(entry?.doctype || "").trim();
+    if (fallbackDoctype) {
+      frappe.new_doc(fallbackDoctype);
+    }
+  }
+
+  async show_connections_popup(name) {
+    const me = this;
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    if (!opportunityName) {
+      frappe.msgprint(__("Opportunity context is missing."));
+      return;
+    }
+
+    const rows = await this.get_connections_summary(opportunityName);
+    const esc = (v) => frappe.utils.escape_html(String(v || ""));
+    const host = this.getRightPanelPersonCardHost();
+    if (!host) return;
+
+    const { $panel, $card } = host;
+    const isConnectionsOpen = !$card.hasClass("d-none") && this._rightPanelCardType === "connections";
+    if (!isConnectionsOpen || !this._rightPanelPrevState) {
+      this._rightPanelPrevState = {
+        tabsHidden: $panel.find(".panel__tabs").hasClass("d-none"),
+        headerHidden: $panel.find(".panel__header").hasClass("d-none"),
+        cardsHidden: $panel.find("#panel-cards-section").hasClass("d-none"),
+        formHidden: $panel.find("#panel-form-section").hasClass("d-none"),
+      };
+    }
+
+    const totalCount = rows.reduce((sum, row) => sum + Number(row.count || 0), 0);
+    const html = rows.length
+      ? rows.map((row) => `
+				<div class="opp-conn-row" data-conn-key="${esc(row.key)}" data-conn-doctype="${esc(row.doctype)}" data-conn-field="${esc(row.fieldUsed)}" data-conn-value="${esc(row.value)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:10px;background:#fff;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+					<div style="display:flex;align-items:center;gap:10px;min-width:0;">
+						<span style="font-weight:700;color:#0f172a;white-space:nowrap;">${esc(row.label)}</span>
+						<span style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 7px;border-radius:999px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:700;">${Number(row.count || 0)}</span>
+					</div>
+					<button type="button" class="btn btn-default btn-xs" data-conn-create="${esc(row.key)}" style="width:30px;height:30px;border-radius:10px;padding:0;display:inline-flex;align-items:center;justify-content:center;">
+						<i class="fa fa-plus"></i>
+					</button>
+				</div>
+			`).join("")
+      : `<div class="text-muted" style="padding:8px 0;">No connections found.</div>`;
+
+    $card.html(`
+			<div class="panel-person-head">
+				<div class="panel-person-head-left">
+					<div class="panel-person-title-wrap">
+						<div class="panel-person-name" title="${esc(__("Connections"))}"><i class="fa fa-link text-primary"></i>&nbsp; ${esc(__("Connections"))}</div>
+						<div class="small muted">${esc(totalCount ? `${totalCount} document${totalCount === 1 ? "" : "s"}` : "No linked documents")}</div>
+					</div>
+				</div>
+				<button type="button" class="panel-person-close" aria-label="Close">&times;</button>
+			</div>
+			<div style="padding-top:8px; max-height:calc(100vh - 220px); overflow:auto;">
+				${html}
+			</div>
+		`);
+
+    $panel.find(".panel__tabs, .panel__header, #panel-cards-section, #panel-form-section").addClass("d-none");
+    $card.removeClass("d-none");
+    this._rightPanelCardType = "connections";
+
+    $card.off("click", ".panel-person-close").on("click", ".panel-person-close", () => {
+      this._rightPanelCardType = "";
+      this.hideRightPanelPersonCard();
+    });
+
+    $card.off("click", ".opp-conn-row").on("click", ".opp-conn-row", function () {
+      const entry = {
+        key: String($(this).data("connKey") || "").trim(),
+        doctype: String($(this).data("connDoctype") || "").trim(),
+        fieldUsed: String($(this).data("connField") || "").trim(),
+        value: String($(this).data("connValue") || "").trim(),
+      };
+      me.open_connection_list(entry);
+    });
+
+    $card.off("click", "[data-conn-create]").on("click", "[data-conn-create]", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = String($(this).data("connCreate") || "").trim();
+      const entry = rows.find((row) => String(row.key || "") === key) || {};
+      me.create_connection_doc(entry, opportunityName);
+    });
+  }
+
+  bind_connections_button(name) {
+    const me = this;
+    $("#connections-btn")
+      .off("click")
+      .on("click", async function (e) {
+        e.preventDefault();
+        const $btn = $(this);
+        const originalLabel = $btn.text();
+        $btn.prop("disabled", true).text("Loading...");
+        try {
+          await me.show_connections_popup(name);
+        } finally {
+          $btn.prop("disabled", false).text(originalLabel || "Connections");
+        }
+      });
+  }
+
+  async resolveAppointmentOpportunityField() {
+    if (Object.prototype.hasOwnProperty.call(this, "_appointmentOpportunityField")) {
+      return this._appointmentOpportunityField;
+    }
+
+    this._appointmentOpportunityField = "";
+    try {
+      await frappe.model.with_doctype("Appointment");
+      const appointmentMeta = frappe.get_meta("Appointment");
+      const hasField = (fieldname) => Boolean(
+        appointmentMeta?.fields?.some((df) => df.fieldname === fieldname)
+      );
+      this._appointmentOpportunityField = ["custom_opportunity", "opportunity"].find(hasField) || "";
+    } catch (e) {
+      this._appointmentOpportunityField = "";
+    }
+
+    return this._appointmentOpportunityField;
+  }
+
+  async show_followup_summary(name) {
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    if (!opportunityName) {
+      frappe.msgprint(__("Opportunity context is missing."));
+      return;
+    }
+
+    const appointmentField = await this.resolveAppointmentOpportunityField();
+
+    const callPromise = frappe.db.get_list("Call List", {
+      fields: ["name", "subject", "status", "start_date", "start_timing", "modified"],
+      filters: { custom_opportunity: opportunityName },
+      limit: 5,
+      order_by: "modified desc",
+    }).catch(() => []);
+
+    const appointmentPromise = appointmentField
+      ? frappe.db.get_list("Appointment", {
+        fields: ["name", "customer_name", "party", "appointment_with", "scheduled_time", "custom_start_date", "custom_start_time", "modified"],
+        filters: { [appointmentField]: opportunityName },
+        limit: 5,
+        order_by: "modified desc",
+      }).catch(() => [])
+      : Promise.resolve([]);
+
+    const [calls, appointments] = await Promise.all([callPromise, appointmentPromise]);
+    const callRows = Array.isArray(calls) ? calls : [];
+    const appointmentRows = Array.isArray(appointments) ? appointments : [];
+
+    const esc = (v) => frappe.utils.escape_html(String(v || ""));
+    const total = callRows.length + appointmentRows.length;
+    const summary = total > 0
+      ? `<div style="margin-bottom:8px;color:#166534;font-weight:600;">${__("Follow-up activities found")}: ${total}</div>`
+      : `<div style="margin-bottom:8px;color:#92400e;font-weight:600;">${__("No follow-up activity found")}</div>`;
+
+    const callHtml = callRows.length
+      ? `<div style="margin-top:8px;"><div style="font-weight:600;margin-bottom:4px;">${__("Recent Calls")}</div><ul style="margin:0;padding-left:18px;">${callRows.map((row) => {
+        const label = esc(row.subject || row.name);
+        const when = esc([row.start_date, row.start_timing].filter(Boolean).join(" ") || row.modified || "");
+        return `<li><a href="/app/call-list/${esc(row.name)}" target="_blank" rel="noopener noreferrer">${label}</a>${when ? ` <span class="text-muted">(${when})</span>` : ""}</li>`;
+      }).join("")}</ul></div>`
+      : `<div style="margin-top:8px;"><span class="text-muted">${__("No calls linked to this opportunity")}</span></div>`;
+
+    const appointmentHtml = appointmentRows.length
+      ? `<div style="margin-top:10px;"><div style="font-weight:600;margin-bottom:4px;">${__("Recent Appointments")}</div><ul style="margin:0;padding-left:18px;">${appointmentRows.map((row) => {
+        const label = esc(row.customer_name || row.party || row.appointment_with || row.name);
+        const when = esc(row.scheduled_time || [row.custom_start_date, row.custom_start_time].filter(Boolean).join(" ") || row.modified || "");
+        return `<li><a href="/app/appointment/${esc(row.name)}" target="_blank" rel="noopener noreferrer">${label}</a>${when ? ` <span class="text-muted">(${when})</span>` : ""}</li>`;
+      }).join("")}</ul></div>`
+      : `<div style="margin-top:8px;"><span class="text-muted">${__("No appointments linked to this opportunity")}</span></div>`;
+
+    frappe.msgprint({
+      title: __("Follow Up Check"),
+      message: `${summary}${callHtml}${appointmentHtml}`,
+      indicator: total > 0 ? "green" : "orange",
+      wide: true,
+    });
+  }
+
+  async openQuotationItemSelector(name, targetType = "quotation") {
+    const sourceName = String(name || this._currentOpportunityName || "").trim();
+    const normalizedTarget = String(targetType || "quotation").trim().toLowerCase();
+    const isSupplierQuotation = normalizedTarget === "supplier_quotation";
+    if (!sourceName) {
+      frappe.msgprint(__("Opportunity is not available"));
+      return;
+    }
+
+    let doc = this._currentOpportunityDoc;
+    if (!doc || doc.name !== sourceName) {
+      try {
+        doc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, sourceName);
+      } catch (e) {
+        frappe.msgprint(__("Unable to load opportunity items"));
+        return;
+      }
+    }
+
+    const items = Array.isArray(doc?.items) ? doc.items : [];
+    if (!items.length) {
+      frappe.msgprint(__("No items found in this opportunity"));
+      return;
+    }
+
+    const normalizedItems = items
+      .map((row) => ({
+        name: String(row?.name || "").trim(),
+        item_code: String(row?.item_code || "").trim(),
+        item_name: String(row?.item_name || "").trim(),
+        qty: parseFloat(String(row?.qty ?? "").replace(/,/g, "")) || 0,
+        rate: parseFloat(String(row?.rate ?? "").replace(/,/g, "")) || 0,
+        amount: parseFloat(String(row?.amount ?? "").replace(/,/g, "")) || 0,
+      }))
+      .filter((row) => row.name && row.item_code);
+
+    if (!normalizedItems.length) {
+      frappe.msgprint(__("No valid item rows found in this opportunity"));
+      return;
+    }
+
+    const dialog = new frappe.ui.Dialog({
+      title: isSupplierQuotation ? __("Select Items for Supplier Quotation") : __("Select Items for Quotation"),
+      size: "extra-large",
+      fields: [
+        {
+          fieldname: "item_selector_html",
+          fieldtype: "HTML",
+        },
+      ],
+      primary_action_label: isSupplierQuotation ? __("Create Supplier Quotation") : __("Create Quotation"),
+      primary_action: async () => {
+        const selectedRowNames = new Set();
+        const $wrapper = dialog.get_field("item_selector_html").$wrapper;
+        $wrapper.find(".opp-quotation-item-check:checked").each(function () {
+          const rowName = String($(this).data("row-name") || "").trim();
+          if (rowName) selectedRowNames.add(rowName);
+        });
+
+        if (!selectedRowNames.size) {
+          frappe.show_alert({ message: __("Please select at least one item"), indicator: "red" }, 4);
+          return;
+        }
+
+        const selectedItems = (Array.isArray(doc?.items) ? doc.items : []).filter((row) =>
+          selectedRowNames.has(String(row?.name || "").trim())
+        );
+
+        const spqFieldCandidates = await this.getOpportunityItemSpqFieldCandidates().catch(() => ({ rateFields: [], amountFields: [] }));
+        const selectedItemsForTarget = selectedItems.map((row) => {
+          if (!isSupplierQuotation) return row;
+
+          const qty = parseFloat(String(row?.qty ?? "").replace(/,/g, "")) || 0;
+          const spqRate = this.getItemSpqRateNumber(row, row?.rate, spqFieldCandidates?.rateFields || []);
+          const spqAmount = this.getItemSpqAmountNumber(row, row?.amount || (qty * spqRate), spqFieldCandidates?.amountFields || []) || (qty * spqRate);
+          const supplier = this.getItemSupplierName(row);
+
+          return {
+            ...row,
+            rate: spqRate,
+            amount: spqAmount,
+            spq_rate: spqRate,
+            spq_amount: spqAmount,
+            supplier,
+            supplier_name: supplier,
+            source_detail_name: String(row?.name || "").trim(),
+            opportunity_item: String(row?.name || "").trim(),
+          };
+        });
+
+        const firstItemSupplier = String(
+          selectedItemsForTarget.find((row) => String(row?.supplier || row?.supplier_name || "").trim())?.supplier
+          || selectedItemsForTarget.find((row) => String(row?.supplier || row?.supplier_name || "").trim())?.supplier_name
+          || ""
+        ).trim();
+
+        const sourceContactRows =
+          (Array.isArray(doc?.contact_list) && doc.contact_list)
+          || (Array.isArray(doc?.contacts) && doc.contacts)
+          || (Array.isArray(doc?.party_contacts) && doc.party_contacts)
+          || [];
+
+        const contactList = sourceContactRows
+          .map((row) => {
+            const contact = String(
+              row?.contact
+              || row?.contact_person
+              || row?.contact_name
+              || row?.party_contact
+              || row?.name1
+              || row?.user_name
+              || ""
+            ).trim();
+            if (!contact) return null;
+
+            return {
+              contact,
+              full_name: String(row?.full_name || row?.contact_name || row?.person_name || "").trim(),
+              phone: String(row?.mobile_no || row?.contact_mobile || row?.phone || row?.phone_no || "").trim(),
+              email: String(row?.email_id || row?.contact_email || row?.email || "").trim(),
+              designation: String(row?.designation || row?.desgination || "").trim(),
+              tpoc: Number(row?.tpoc || row?.is_tpoc || row?.is_primary_contact || row?.is_primary || 0) === 1 ? 1 : 0,
+            };
+          })
+          .filter(Boolean);
+
+        const pendingQuotationPayload = {
+          opportunity: sourceName,
+          opportunity_name: sourceName,
+          customer: String(doc?.party_name || doc?.customer || "").trim(),
+          party_name: String(doc?.party_name || doc?.customer || "").trim(),
+          supplier: String(doc?.supplier || firstItemSupplier || "").trim(),
+          contact_person: String(doc?.contact_person || contactList?.[0]?.contact || "").trim(),
+          subject: String(doc?.subject || doc?.title || "").trim(),
+          description: String(doc?.description || doc?.remarks || "").trim(),
+          transaction_date: frappe.datetime.nowdate(),
+          valid_till: frappe.datetime.add_days(frappe.datetime.nowdate(), 7),
+          owner: String(doc?.owner || "").trim(),
+          company: String(doc?.company || "").trim(),
+          customer_address: String(
+            doc?.customer_address
+            || doc?.customer_address_name
+            || doc?.billing_address_name
+            || doc?.billing_address
+            || ""
+          ).trim(),
+          shipping_address_name: String(doc?.shipping_address_name || doc?.shipping_address || "").trim(),
+          company_address: String(doc?.company_address || "").trim(),
+          tax_category: String(doc?.tax_category || "").trim(),
+          taxes_and_charges: String(doc?.taxes_and_charges || "").trim(),
+          payment_terms_template: String(doc?.payment_terms_template || "").trim(),
+          tc_name: String(doc?.tc_name || doc?.terms_template || "").trim(),
+          contact_list: contactList,
+          sales_team: Array.isArray(doc?.sales_team) ? doc.sales_team : [],
+          selected_row_names: Array.from(selectedRowNames),
+          items: selectedItemsForTarget,
+        };
+
+        frappe._pendingQuotationFromOpportunity = pendingQuotationPayload;
+        try {
+          window.sessionStorage.setItem(
+            "quotation_list_pending_from_opportunity",
+            JSON.stringify(pendingQuotationPayload)
+          );
+        } catch (e) {
+          // no-op
+        }
+
+        dialog.hide();
+
+        if (isSupplierQuotation) {
+          frappe.set_route("supplier-quotations", "new");
+        } else {
+          // For regular Quotation, use existing flow
+          frappe.set_route("quotation-list", "new");
+        }
+      },
+    });
+
+    // Inject scoped styles once
+    if (!document.getElementById("opp-quotation-dialog-style")) {
+      const style = document.createElement("style");
+      style.id = "opp-quotation-dialog-style";
+      style.textContent = `
+				.opp-quot-dialog-header {
+					display: flex;
+					align-items: center;
+					justify-content: space-between;
+					margin-bottom: 14px;
+					gap: 12px;
+				}
+				.opp-quot-dialog-hint {
+					font-size: 13px;
+					color: #6b7280;
+					margin: 0;
+				}
+				.opp-quot-select-all-label {
+					display: inline-flex;
+					align-items: center;
+					gap: 7px;
+					font-size: 13px;
+					font-weight: 500;
+					color: #374151;
+					cursor: pointer;
+					white-space: nowrap;
+				}
+				.opp-quot-select-all-label input[type="checkbox"] {
+					width: 15px;
+					height: 15px;
+					cursor: pointer;
+					accent-color: #2563eb;
+				}
+				.opp-quot-table-wrap {
+					border: 1px solid #e5e7eb;
+					border-radius: 10px;
+					overflow: hidden;
+				}
+				.opp-quot-table-scroll {
+					max-height: 420px;
+					overflow-y: auto;
+					overflow-x: auto;
+				}
+				.opp-quot-table {
+					width: 100%;
+					border-collapse: collapse;
+					font-size: 13px;
+					min-width: 680px;
+				}
+				.opp-quot-table thead tr {
+					background: #f3f4f6;
+					border-bottom: 1px solid #e5e7eb;
+				}
+				.opp-quot-table thead th {
+					padding: 10px 14px;
+					font-weight: 600;
+					color: #374151;
+					text-align: left;
+					white-space: nowrap;
+				}
+				.opp-quot-table thead th.text-right { text-align: right; }
+				.opp-quot-table thead th.text-center { text-align: center; }
+				.opp-quot-table tbody tr {
+					border-bottom: 1px solid #f0f0f0;
+					transition: background 0.12s;
+				}
+				.opp-quot-table tbody tr:last-child { border-bottom: none; }
+				.opp-quot-table tbody tr:hover { background: #f9fafb; }
+				.opp-quot-table tbody tr.is-checked { background: #eff6ff; }
+				.opp-quot-table tbody td {
+					padding: 10px 14px;
+					color: #111827;
+					vertical-align: middle;
+				}
+				.opp-quot-table tbody td.text-right { text-align: right; }
+				.opp-quot-table tbody td.text-center { text-align: center; }
+				.opp-quot-item-check {
+					width: 15px;
+					height: 15px;
+					cursor: pointer;
+					accent-color: #2563eb;
+				}
+				.opp-quot-item-name {
+					font-weight: 500;
+					color: #111827;
+				}
+				.opp-quot-item-code {
+					color: #6b7280;
+					font-size: 12px;
+				}
+				.opp-quot-table tbody td .opp-quot-item-name + .opp-quot-item-code {
+					margin-top: 2px;
+				}
+				.opp-quot-footer-info {
+					margin-top: 12px;
+					font-size: 12px;
+					color: #6b7280;
+				}
+				.modal-dialog.modal-extra-large .modal-body {
+					padding: 20px 24px;
+				}
+			`;
+      document.head.appendChild(style);
+    }
+
+    const rowsHtml = normalizedItems.map((row) => {
+      const itemName = frappe.utils.escape_html(row.item_name || row.item_code);
+      const itemCode = frappe.utils.escape_html(row.item_code || "-");
+      const rowNameSafe = frappe.utils.escape_html(row.name);
+      const qtyText = frappe.utils.escape_html(String(parseFloat(row.qty || 0) % 1 === 0 ? parseInt(row.qty || 0) : parseFloat(row.qty || 0)));
+      const rateText = frappe.utils.escape_html(String(fmtCurrency(row.rate || 0) || "0"));
+      const amountText = frappe.utils.escape_html(String(fmtCurrency(row.amount || (row.qty * row.rate)) || "0"));
+      return `
+				<tr class="is-checked">
+					<td class="text-center">
+						<input type="checkbox" class="opp-quot-item-check opp-quotation-item-check"
+							data-row-name="${rowNameSafe}" checked />
+					</td>
+					<td>
+						<div class="opp-quot-item-name">${itemName}</div>
+						<div class="opp-quot-item-code">${itemCode}</div>
+					</td>
+					<td class="text-right">${qtyText}</td>
+					<td class="text-right">${rateText}</td>
+					<td class="text-right">${amountText}</td>
+				</tr>
+			`;
+    }).join("");
+
+    const html = `
+			<div class="opp-quot-dialog-header">
+				<p class="opp-quot-dialog-hint">${__("Select the items to include in the quotation.")}</p>
+				<label class="opp-quot-select-all-label">
+					<input type="checkbox" id="opp-quotation-select-all" checked />
+					${__("Select All")}
+				</label>
+			</div>
+			<div class="opp-quot-table-wrap">
+				<div class="opp-quot-table-scroll">
+					<table class="opp-quot-table">
+						<thead>
+							<tr>
+								<th style="width:48px;" class="text-center">
+									<i class="fa fa-check" style="color:#9ca3af;font-size:11px;"></i>
+								</th>
+								<th>${__("Item")}</th>
+								<th class="text-right">${__("Qty")}</th>
+								<th class="text-right">${__("Rate")}</th>
+								<th class="text-right">${__("Amount")}</th>
+							</tr>
+						</thead>
+						<tbody id="opp-quot-tbody">${rowsHtml}</tbody>
+					</table>
+				</div>
+			</div>
+			<div class="opp-quot-footer-info">
+				${__("Total items")}: <strong>${normalizedItems.length}</strong>
+			</div>
+		`;
+
+    dialog.get_field("item_selector_html").$wrapper.html(html);
+
+    const $wrapper = dialog.get_field("item_selector_html").$wrapper;
+
+    const updateSelectAllState = () => {
+      const total = $wrapper.find(".opp-quotation-item-check").length;
+      const checked = $wrapper.find(".opp-quotation-item-check:checked").length;
+      $wrapper.find("#opp-quotation-select-all").prop("checked", total > 0 && checked === total);
+      $wrapper.find(".opp-quot-footer-info").html(
+        `${__("Selected")}: <strong>${checked}</strong> / ${total}`
+      );
+    };
+
+    $wrapper.off("change", "#opp-quotation-select-all").on("change", "#opp-quotation-select-all", function () {
+      const isChecked = $(this).is(":checked");
+      $wrapper.find(".opp-quotation-item-check").prop("checked", isChecked);
+      $wrapper.find(".opp-quot-table tbody tr").toggleClass("is-checked", isChecked);
+      updateSelectAllState();
+    });
+
+    $wrapper.off("change", ".opp-quotation-item-check").on("change", ".opp-quotation-item-check", function () {
+      $(this).closest("tr").toggleClass("is-checked", $(this).is(":checked"));
+      updateSelectAllState();
+    });
+
+    dialog.show();
+    updateSelectAllState();
+
+    // Force modal to full usable width
+    setTimeout(() => {
+      $(dialog.$wrapper).find(".modal-dialog").css({
+        "max-width": "min(92vw, 900px)",
+        "width": "min(92vw, 900px)",
+      });
+    }, 0);
+  }
+
+  openAssignDialog(name) {
+    const d = new frappe.ui.form.AssignToDialog({
+      doctype: OPP_CFG.DOCTYPE,
+      docname: name
+    });
+    d.dialog.set_primary_action(__("Assign"), () => {
+      const values = d.dialog.get_values();
+      if (!values) return;
+      d.dialog.hide();
+      frappe.call({
+        method: "frappe.desk.form.assign_to.add",
+        args: {
+          doctype: OPP_CFG.DOCTYPE,
+          name,
+          assign_to: values.assign_to,
+          assign_to_me: values.assign_to_me,
+          assign_to_user_group: values.assign_to_user_group,
+          description: values.description,
+          due_date: values.due_date,
+          priority: values.priority,
+          notify: values.notify || 0
+        },
+        callback: () => {
+          frappe.show_alert({ message: __("Assigned successfully"), indicator: "green" });
+          this.load_doc_details(name);
+        }
+      });
+    });
+    d.dialog.show();
+  }
+
+
+  init_attachment_section(name) {
+    const me = this;
+    const $btn = $("#add-attachment-btn");
+    if (!$btn.length || !name) return;
+
+    $btn.off("click.addAttachment").on("click.addAttachment", async (e) => {
+      e.preventDefault();
+      await me.show_attachments_popup(name, { openUploader: true });
+    });
+
+    if (this._rightPanelCardType === "attachments") {
+      this.render_doc_attachments(name);
+    }
+  }
+
+  open_attachment_uploader(name) {
+    const me = this;
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    if (!opportunityName) {
+      frappe.msgprint(__("Opportunity context is missing."));
+      return;
+    }
+
+    new frappe.ui.FileUploader({
+      doctype: OPP_CFG.DOCTYPE,
+      docname: opportunityName,
+      allow_multiple: true,
+      make_attachments_public: true,
+      on_success() {
+        frappe.show_alert({ message: __("Attachment added"), indicator: "green" });
+        me.render_doc_attachments(opportunityName);
+      }
+    });
+  }
+
+  async delete_attachment_file(fileName, opportunityName) {
+    const normalizedFileName = String(fileName || "").trim();
+    const normalizedOpportunity = String(opportunityName || this._currentOpportunityName || "").trim();
+    if (!normalizedFileName) return;
+
+    const confirmed = await new Promise((resolve) => {
+      frappe.confirm(
+        __("Delete this attachment?"),
+        () => resolve(true),
+        () => resolve(false)
+      );
+    });
+    if (!confirmed) return;
+
+    try {
+      await frappe.call({
+        method: "frappe.client.delete",
+        args: {
+          doctype: "File",
+          name: normalizedFileName,
+        },
+      });
+
+      frappe.show_alert({ message: __("Attachment deleted"), indicator: "green" });
+      this.render_doc_attachments(normalizedOpportunity);
+    } catch (e) {
+      frappe.msgprint(__("Unable to delete attachment"));
+    }
+  }
+
+  async show_attachments_popup(name, options = {}) {
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    if (!opportunityName) {
+      frappe.msgprint(__("Opportunity context is missing."));
+      return;
+    }
+
+    const host = this.getRightPanelPersonCardHost();
+    if (!host) return;
+
+    const { $panel, $card } = host;
+    const isAttachmentsOpen = !$card.hasClass("d-none") && this._rightPanelCardType === "attachments";
+    if (!isAttachmentsOpen || !this._rightPanelPrevState) {
+      this._rightPanelPrevState = {
+        tabsHidden: $panel.find(".panel__tabs").hasClass("d-none"),
+        headerHidden: $panel.find(".panel__header").hasClass("d-none"),
+        cardsHidden: $panel.find("#panel-cards-section").hasClass("d-none"),
+        formHidden: $panel.find("#panel-form-section").hasClass("d-none"),
+      };
+    }
+
+    const esc = (value) => frappe.utils.escape_html(String(value || ""));
+    $card.html(`
+			<div class="panel-person-head">
+				<div class="panel-person-head-left">
+					<div class="panel-person-title-wrap">
+						<div class="panel-person-name" title="${esc(__("Attachments"))}">${esc(__("Attachments"))}</div>
+						<div class="small muted" id="right-panel-attachments-count">${esc(__("Loading..."))}</div>
+					</div>
+				</div>
+				<div class="d-flex align-items-center" style="gap:8px;">
+					<button type="button" class="btn btn-default btn-xs" id="right-panel-upload-btn">${esc(__("Add"))}</button>
+					<button type="button" class="panel-person-close" aria-label="Close">&times;</button>
+				</div>
+			</div>
+			<div id="right-panel-attachments-list" style="padding-top:8px;max-height:calc(100vh - 220px);overflow:auto;"></div>
+		`);
+
+    $panel.find(".panel__tabs, .panel__header, #panel-cards-section, #panel-form-section").addClass("d-none");
+    $card.removeClass("d-none");
+    this._rightPanelCardType = "attachments";
+
+    $card.off("click", ".panel-person-close").on("click", ".panel-person-close", () => {
+      this._rightPanelCardType = "";
+      this.hideRightPanelPersonCard();
+    });
+
+    $card.off("click", "#right-panel-upload-btn").on("click", "#right-panel-upload-btn", (e) => {
+      e.preventDefault();
+      this.open_attachment_uploader(opportunityName);
+    });
+
+    $card.off("click", ".attachment-delete-btn").on("click", ".attachment-delete-btn", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const encodedFileName = String($(e.currentTarget).data("fileName") || "").trim();
+      const fileName = decodeURIComponent(encodedFileName || "");
+      if (!fileName) return;
+      await this.delete_attachment_file(fileName, opportunityName);
+    });
+
+    await this.render_doc_attachments(opportunityName, { targetSelector: "#right-panel-attachments-list" });
+
+    if (options.openUploader) {
+      this.open_attachment_uploader(opportunityName);
+    }
+  }
+
+  render_doc_attachments(name, options = {}) {
+    const opportunityName = String(name || this._currentOpportunityName || "").trim();
+    const targetSelector = String(options.targetSelector || "").trim();
+
+    const targets = [];
+    const addTarget = ($el) => {
+      if (!$el || !$el.length) return;
+      if (targets.some((entry) => entry.get(0) === $el.get(0))) return;
+      targets.push($el);
+    };
+
+    if (targetSelector) {
+      addTarget($(targetSelector));
+    } else {
+      addTarget($("#doc-attachments-list"));
+      if (this._rightPanelCardType === "attachments") {
+        addTarget($("#right-panel-attachments-list"));
+      }
+    }
+
+    if (!targets.length) return Promise.resolve([]);
+
+    const updateAll = (html) => {
+      targets.forEach(($target) => $target.html(html));
+    };
+
+    if (!opportunityName) {
+      updateAll(`<span class="text-muted">No attachments to show</span>`);
+      $("#right-panel-attachments-count").text("0 files");
+      return Promise.resolve([]);
+    }
+
+    updateAll(`<span class="text-muted">Loading attachments...</span>`);
+
+    return frappe.db.get_list("File", {
+      fields: ["name", "file_name", "file_url", "creation", "owner"],
+      filters: { attached_to_doctype: OPP_CFG.DOCTYPE, attached_to_name: opportunityName, is_folder: 0 },
+      order_by: "creation desc",
+      limit: 50
+    }).then((files) => {
+      const rows = Array.isArray(files) ? files : [];
+      const countLabel = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
+      $("#right-panel-attachments-count").text(countLabel);
+
+      if (!rows.length) {
+        updateAll(`<span class="text-muted">No attachments yet</span>`);
+        return rows;
+      }
+
+      const html = rows.map((file) => {
+        const label = frappe.utils.escape_html(file.file_name || file.file_url || file.name);
+        const url = file.file_url ? encodeURI(file.file_url) : "";
+        const encodedFileName = encodeURIComponent(String(file.name || ""));
+        return `
+				<div class="d-flex align-items-center gap-2 px-2 py-1 border rounded bg-light attachment-chip" title="${label}">
+          <i class="fa fa-paperclip text-muted"></i>
+          ${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-truncate">${label}</a>`
+            : `<span class="text-muted text-truncate">${label}</span>`}
+					<button type="button" class="btn btn-link text-danger p-0 ms-auto attachment-delete-btn" data-file-name="${encodedFileName}" title="${frappe.utils.escape_html(__("Delete attachment"))}" aria-label="${frappe.utils.escape_html(__("Delete attachment"))}">
+						<i class="fa fa-trash"></i>
+					</button>
+        </div>
+      `;
+      }).join("");
+
+      updateAll(html);
+      return rows;
+    }).catch(() => {
+      updateAll(`<span class="text-danger">Unable to load attachments</span>`);
+      $("#right-panel-attachments-count").text("0 files");
+      return [];
+    });
+  }
+
+
+
+  load_activity(name) {
+    const renderTimelineItems = (rows = []) => {
+      const container = $("#activity-timeline");
+      if (!container.length) return;
+
+      if (!rows.length) {
+        container.html(`
+          <div class="timeline-empty">
+            <i class="fa fa-inbox text-muted"></i>
+            <p class="text-muted">No activity yet</p>
+          </div>
+        `);
+        return;
+      }
+
+      const html = rows.map((c) => {
+        const docLink = c.reference_doctype
+          ? `<a href="/app/${c.reference_doctype}/${c.reference_name}">${frappe.utils.escape_html(c.reference_name || "")}</a>`
+          : "";
+        const senderName = frappe.utils.escape_html(c.sender_full_name || c.sender || "System");
+        const isEmail = (c.communication_type || "").toLowerCase() === "email";
+        const isFeedback = !!(c.feedback_type || "");
+        const icon = isEmail ? "envelope" : isFeedback ? "star" : "comment";
+        const iconClass = isEmail ? "email" : "comment";
+
+        const time = frappe.datetime.str_to_user(c.communication_date || c.creation || "");
+        const subject = frappe.utils.escape_html(c.subject || "");
+        const contentPreview = (c.content || "").substring(0, 140).replace(/<[^>]*>/g, "");
+
+        return `
+          <div class="timeline-item email-notification">
+            <div class="timeline-item-icon ${iconClass}">
+              <i class="fa fa-${icon}"></i>
+            </div>
+            <div class="timeline-item-content">
+              <div class="timeline-item-meta">
+                <span class="timeline-item-time">${time}</span>
+                ${docLink ? `<span class="text-muted">•</span><span>${docLink}</span>` : ""}
+              </div>
+              ${subject ? `<div class="timeline-item-title">${subject}</div>` : ""}
+              <div class="timeline-item-body">${contentPreview}${contentPreview.length > 130 ? "..." : ""}</div>
+              <div class="text-muted mt-2" style="font-size: 11px;">By ${senderName}</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      container.html(html);
+    };
+
+    // Users without Comment access can still view Communication entries.
+    if (!canReadDoctype("Comment")) {
+      frappe.db.get_list("Communication", {
+        fields: [
+          "name",
+          "creation",
+          "communication_date",
+          "subject",
+          "content",
+          "sender",
+          "sender_full_name",
+          "reference_doctype",
+          "reference_name",
+          "communication_type",
+          "feedback_type",
+        ],
+        filters: {
+          reference_doctype: OPP_CFG.DOCTYPE,
+          reference_name: name,
+        },
+        limit: 20,
+        order_by: "creation desc",
+      }).then((rows) => {
+        renderTimelineItems(Array.isArray(rows) ? rows : []);
+      }).catch(() => {
+        renderTimelineItems([]);
+      });
+      return;
+    }
+
+    // Load communications and activities
+    frappe.call({
+      method: "frappe.desk.form.load.get_communications",
+      args: { doctype: OPP_CFG.DOCTYPE, name, start: 0, limit: 20 },
+      callback: (r) => {
+        const comms = (r.message && r.message.communication) || [];
+        renderTimelineItems(comms);
+      },
+      error: () => {
+        renderTimelineItems([]);
+      },
+    });
+  }
+
+  bind_comment_and_email(name) {
+    const me = this;
+
+    // Add comment button
+    const $commentBtn = $("#add-comment-btn");
+    const $commentInput = $("#new-comment-input");
+
+    $commentBtn.off("click").on("click", async () => {
+      let content = ($commentInput.html() || "").trim();
+      content = await me.processAndAttachInlineImages(content, name);
+      const plainText = (frappe.utils.strip_html ? frappe.utils.strip_html(content) : $("<div>").html(content).text()).trim();
+
+      if (!plainText) {
+        frappe.msgprint(__("Please enter a comment."));
+        return;
+      }
+
+      frappe.call({
+        method: "frappe.desk.form.utils.add_comment",
+        args: {
+          reference_doctype: OPP_CFG.DOCTYPE,
+          reference_name: name,
+          content: content,
+          comment_email: frappe.session.user,
+          comment_by: frappe.session.user_fullname
+        },
+        callback: () => {
+          frappe.show_alert({ message: __("Comment added"), indicator: "green" });
+          $commentInput.html("").focus();
+          me.load_activity(name);
+        },
+        error: () => {
+          frappe.show_alert({ message: __("Failed to add comment"), indicator: "red" });
+        }
+      });
+    });
+
+    // Allow Enter to submit (Ctrl+Enter or Cmd+Enter)
+    $commentInput.off("keydown").on("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        $commentBtn.click();
+      }
+    });
+
+    // Email dialog
+    const $emailBtn = $("#email-send");
+    $emailBtn.off("click").on("click", async (e) => {
+      e.preventDefault();
+
+      const doc = await frappe.db.get_doc(OPP_CFG.DOCTYPE, name);
+      const defaultEmail = doc.contact_email || "";
+
+      const d = new frappe.ui.Dialog({
+        title: __("Send Email"),
+        fields: [
+          { label: __("To"), fieldname: "recipients", fieldtype: "Data", reqd: 1, default: defaultEmail },
+          { label: __("Subject"), fieldname: "subject", fieldtype: "Data", reqd: 1, default: doc[OPP_CFG.TITLE_FIELD] || doc.name },
+          { label: __("Message"), fieldname: "content", fieldtype: "Text Editor", reqd: 1 },
+        ],
+        primary_action_label: __("Send"),
+        primary_action: async (v) => {
+          if (!v.recipients || !v.subject || !v.content) {
+            frappe.msgprint(__("All fields are required"));
+            return;
+          }
+
+          const processedContent = await me.processAndAttachInlineImages(v.content, name);
+
+          d.hide();
+          frappe.call({
+            method: "frappe.core.doctype.communication.email.make",
+            args: {
+              doctype: OPP_CFG.DOCTYPE,
+              name,
+              recipients: v.recipients,
+              subject: v.subject,
+              content: processedContent,
+              send_email: 1,
+            },
+            freeze: true,
+            freeze_message: __("Sending email..."),
+            callback: () => {
+              frappe.show_alert({ message: __("Email sent"), indicator: "green" });
+              me.load_activity(name);
+              const activeTab = $(".panel__tabs .ptab.is-active").text().trim().replace(/^[^\w\s]+\s*/, "").trim();
+              if (activeTab === "Email") {
+                me.loadPanelCards("Email");
+              }
+            },
+            error: () => frappe.msgprint(__("Failed to send email.")),
+          });
+        },
+      });
+      d.show();
+    });
+  }
+
+  bindTagEvents(opportunityName, leftCol, rightCol) {
+    const opportunity_name = opportunityName;
+    const self = this;
+
+    const getQuickViewPanelHtml = () => `
+			<div id="quick-view-panel" class="d-flex flex-column gap-2">
+				<div class="card border-0 bg-light mb-0">
+					<div class="card-body p-2">
+						<div class="d-flex align-items-center justify-content-between mb-1">
+							<span class="mb-0 text-muted fw-semibold" style="font-size:12px;">Pending Tasks</span>
+						</div>
+						<div id="quick-pending-tasks-list" class="mt-1" style="max-height: 150px; overflow-y: auto;">
+							<div class="text-center p-2 text-muted small">Loading...</div>
+						</div>
+					</div>
+				</div>
+				<div class="card border-0 bg-light mb-0">
+					<div class="card-body p-2">
+						<div class="d-flex align-items-center justify-content-between mb-1">
+							<span class="mb-0 text-muted fw-semibold" style="font-size:12px;">Today & Upcoming Calls</span>
+						</div>
+						<div id="quick-open-calls-list" class="mt-1" style="max-height: 150px; overflow-y: auto;">
+							<div class="text-center p-2 text-muted small">Loading...</div>
+						</div>
+					</div>
+				</div>
+				<div class="card border-0 bg-light mb-0">
+					<div class="card-body p-2">
+						<div class="d-flex align-items-center justify-content-between mb-1">
+							<span class="mb-0 text-muted fw-semibold" style="font-size:12px;">Today & Upcoming Appointments</span>
+						</div>
+						<div id="quick-open-appointments-list" class="mt-1" style="max-height: 150px; overflow-y: auto;">
+							<div class="text-center p-2 text-muted small">Loading...</div>
+						</div>
+					</div>
+				</div>
+				<div class="card border-0 bg-light mb-0">
+					<div class="card-body p-2">
+						<div class="d-flex align-items-center justify-content-between mb-1">
+							<span class="mb-0 text-muted fw-semibold" style="font-size:12px;">Latest Note</span>
+						</div>
+						<div id="quick-latest-note" class="mt-1" style="max-height: 150px; overflow-y: auto;">
+							<div class="text-center p-2 text-muted small">Loading...</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		`;
+
+    // Render lucide icons if available
+    if (window.lucide) lucide.createIcons();
+
+    $(document)
+      .off("click", ".tag-item .tag-texts")
+      .on("click", ".tag-item .tag-texts", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const isDesktop = window.matchMedia("(min-width: 992px)").matches;
+        if (isDesktop) {
+          return;
+        }
+
+        const $sourcePanel = rightCol.length ? rightCol : $(".detail-panel").first();
+        if (!$sourcePanel.length) return;
+
+        const getSectionHtml = (selector, options = {}) => {
+          const $clone = $sourcePanel.find(selector).first().clone();
+          if (!$clone.length) return `<div class="text-muted small">No data</div>`;
+          if (options.removeNoteInput) {
+            $clone.find("#quick-note-text, #save-quick-note-btn").remove();
+          }
+          $clone.find("#hidden-activity-cards").remove();
+          $clone.find("[id]").removeAttr("id");
+          return $clone.html() || `<div class="text-muted small">No data</div>`;
+        };
+
+        const notesHtml = getSectionHtml("#ticket-activity-notes-section", { removeNoteInput: true });
+        const tasksHtml = getSectionHtml("#ticket-activity-tasks-section");
+        const callsHtml = getSectionHtml("#ticket-activity-calls-section");
+        const appointmentsHtml = getSectionHtml("#ticket-activity-appointments-section");
+        const emailHtml = getSectionHtml("#ticket-activity-email-section");
+
+        const mobilePanelHtml = `
+					<div class="ticket-detail-panel mobile-ticket-panel">
+						<div class="panel__tabs">
+							<button class="ptab is-active" data-type="Notes" title="Notes"><span class="ptab__icon">📝</span><span class="ptab__label">Notes</span></button>
+							<button class="ptab" data-type="Tasks" title="Tasks"><span class="ptab__icon">✅</span><span class="ptab__label">Tasks</span></button>
+							<button class="ptab" data-type="Calls" title="Calls"><span class="ptab__icon">📞</span><span class="ptab__label">Calls</span></button>
+							<button class="ptab" data-type="Appointments" title="Appointments"><span class="ptab__icon">📅</span><span class="ptab__label">Appointments</span></button>
+							<button class="ptab" data-type="Tasks" title="Tasks"><span class="ptab__icon">✅</span><span class="ptab__label">Tasks</span></button>
+						</div>
+						<div class="panel__header">
+							<div class="panel__subtitle" id="mobile-ticket-panel-subtitle">Notes</div>
+							<button class="btn-panel-create" id="mobile-ticket-btn-panel-add"><i class="fa fa-plus"></i> New Note</button>
+						</div>
+						<div class="panel__cards">
+							<div class="mobile-ticket-section" data-type="Notes">${notesHtml}</div>
+							<div class="mobile-ticket-section d-none" data-type="Tasks">${tasksHtml}</div>
+							<div class="mobile-ticket-section d-none" data-type="Calls">${callsHtml}</div>
+							<div class="mobile-ticket-section d-none" data-type="Appointments">${appointmentsHtml}</div>
+							<div class="mobile-ticket-section d-none" data-type="Email">${emailHtml}</div>
+						</div>
+						<div class="panel__form d-none" id="mobile-ticket-panel-form">
+							<div class="panel__form-head d-flex justify-content-between align-items-center mb-2">
+								<div class="panel__form-title" id="mobile-ticket-panel-form-title">New Activity</div>
+								<button type="button" class="btn btn-sm btn-light" id="mobile-ticket-btn-form-close"><i class="fa fa-times"></i></button>
+							</div>
+							<div id="mobile-ticket-panel-form-body"></div>
+							<div class="d-flex justify-content-end gap-2 mt-2">
+								<button type="button" class="btn btn-sm btn-primary" id="mobile-ticket-panel-save-btn">Save</button>
+							</div>
+						</div>
+					</div>
+				`;
+
+        showRightPanelModal("Ticket Panel", mobilePanelHtml, "");
+
+        setTimeout(() => {
+          const $modal = $("#mobile-sla-modal");
+          let mobileUsers = [];
+          let mobileCustomer = "";
+          const subtitleByType = {
+            Notes: "Notes",
+            Tasks: "Tasks",
+            Email: "Emails",
+            Calls: "Recent Calls",
+            Appointments: "Recent Appointments",
+          };
+          const createLabelByType = {
+            Notes: "New Note",
+            Tasks: "New Task",
+            Email: "New Email",
+            Calls: "Create",
+            Appointments: "Create",
+          };
+
+          const getActiveType = () => (
+            $modal.find(".mobile-ticket-panel .ptab.is-active").data("type") || "Notes"
+          ).toString();
+
+          const usersOptionsHtml = () => mobileUsers.map((u) => {
+            const label = frappe.utils.escape_html(String(u.full_name || u.name || u.email || "User"));
+            const value = frappe.utils.escape_html(String(u.email || u.name || ""));
+            return `<option value="${value}">${label}</option>`;
+          }).join("");
+
+          const ensureMobileContext = async () => {
+            if (!mobileCustomer) {
+              try {
+                const issueRes = await frappe.call({
+                  method: "frappe.client.get_value",
+                  args: {
+                    doctype: "Opportunity",
+                    filters: { name: opportunity_name },
+                    fieldname: ["party_name"],
+                  },
+                  silent: true,
+                });
+                mobileCustomer = issueRes?.message?.party_name || "";
+              } catch (e) {
+                mobileCustomer = "";
+              }
+            }
+
+            if (!mobileUsers.length) {
+              try {
+                const usersRes = await frappe.call({
+                  method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_enabled_users",
+                  silent: true,
+                });
+                mobileUsers = Array.isArray(usersRes?.message) ? usersRes.message : [];
+              } catch (e) {
+                mobileUsers = [];
+              }
+            }
+          };
+
+          const showMobileForm = async (type) => {
+            await ensureMobileContext();
+            const $panel = $modal.find(".mobile-ticket-panel");
+            $panel.find(".panel__cards").addClass("d-none");
+            $panel.find("#mobile-ticket-panel-form").removeClass("d-none");
+            $panel.find("#mobile-ticket-btn-panel-add").hide();
+            $panel.find(".panel__subtitle").text(type === "Calls" ? "New Call" : type === "Tasks" ? "New Task" : type === "Appointments" ? "New Appointment" : "New Note");
+            $panel.find("#mobile-ticket-panel-form-title").text(type === "Calls" ? "New Call" : type === "Tasks" ? "New Task" : type === "Appointments" ? "New Appointment" : "New Note");
+
+            if (type === "Notes") {
+              $panel.find("#mobile-ticket-panel-save-btn").text("Save Note");
+              $panel.find("#mobile-ticket-panel-form-body").html(`
+								<div class="panel__field">
+									<label>Note</label>
+									<textarea class="panel__input" id="mobile-note-text" rows="4" placeholder="Write a note"></textarea>
+								</div>
+							`);
+              return;
+            }
+
+            if (type === "Tasks") {
+              $panel.find("#mobile-ticket-panel-save-btn").text("Save Task");
+              $panel.find("#mobile-ticket-panel-form-body").html(`
+								<div class="panel__field"><label>Subject *</label><input type="text" class="panel__input" id="mobile-task-subject" /></div>
+								<div class="panel__field"><label>Assign To</label><select class="panel__input" id="mobile-task-assign" multiple>${usersOptionsHtml()}</select></div>
+								<div class="panel__field"><label>Expected End Date</label><input type="datetime-local" class="panel__input" id="mobile-task-end-date" /></div>
+								<div class="panel__field"><label>Description</label><textarea class="panel__input" id="mobile-task-desc" rows="3"></textarea></div>
+							`);
+              return;
+            }
+
+            if (type === "Calls") {
+              $panel.find("#mobile-ticket-panel-save-btn").text("Save Call");
+              $panel.find("#mobile-ticket-panel-form-body").html(`
+								<div class="panel__field"><label>Subject *</label><input type="text" class="panel__input" id="mobile-call-subject" /></div>
+								<div class="panel__field"><label>Related To</label><select class="panel__input" id="mobile-call-related-to"><option value="Customer" selected>Customer</option><option value="Contact">Contact</option></select></div>
+								<div class="panel__field"><label>Full Name *</label><input type="text" class="panel__input" id="mobile-call-name" value="${frappe.utils.escape_html(mobileCustomer)}" /></div>
+								<div class="panel__field"><label>Status</label><select class="panel__input" id="mobile-call-status"><option value="Held">Held</option><option value="Scheduled">Scheduled</option><option value="Cancelled">Cancelled</option></select></div>
+								<div class="panel__field"><label>Start Date</label><input type="date" class="panel__input" id="mobile-call-start-date" /></div>
+								<div class="panel__field"><label>Start Time</label><input type="time" class="panel__input" id="mobile-call-start-time" /></div>
+								<div class="panel__field"><label>End Date</label><input type="date" class="panel__input" id="mobile-call-end-date" /></div>
+								<div class="panel__field"><label>End Time</label><input type="time" class="panel__input" id="mobile-call-end-time" /></div>
+								<div class="panel__field"><label>Description</label><textarea class="panel__input" id="mobile-call-desc" rows="3"></textarea></div>
+							`);
+
+              const callDefaults = getActivityDateTimeDefaults("Calls");
+              $panel.find("#mobile-call-start-date").val(callDefaults.start_date);
+              $panel.find("#mobile-call-start-time").val(callDefaults.start_time);
+              $panel.find("#mobile-call-end-date").val(callDefaults.end_date);
+              $panel.find("#mobile-call-end-time").val(callDefaults.end_time);
+
+              $panel.find("#mobile-call-related-to")
+                .off("change.mobileTicketCallRelated")
+                .on("change.mobileTicketCallRelated", function () {
+                  const relatedTo = ($(this).val() || "").toString();
+                  if (relatedTo === "Customer") {
+                    $panel.find("#mobile-call-name").val(mobileCustomer || "");
+                  } else {
+                    $panel.find("#mobile-call-name").val("");
+                  }
+                });
+              return;
+            }
+
+            $panel.find("#mobile-ticket-panel-save-btn").text("Schedule Appointment");
+            $panel.find("#mobile-ticket-panel-form-body").html(`
+							<div class="panel__field"><label>Appointment With</label><select class="panel__input" id="mobile-apt-with"><option value="Customer" selected>Customer</option><option value="Lead">Lead</option></select></div>
+							<div class="panel__field"><label>Party</label><input type="text" class="panel__input" id="mobile-apt-party" value="${frappe.utils.escape_html(mobileCustomer)}" /></div>
+							<div class="panel__field"><label>Name *</label><input type="text" class="panel__input" id="mobile-apt-name" /></div>
+							<div class="panel__field"><label>Email *</label><input type="email" class="panel__input" id="mobile-apt-email" /></div>
+							<div class="panel__field"><label>Phone Number</label><input type="text" class="panel__input" id="mobile-apt-phone" /></div>
+							<div class="panel__field"><label>Participants *</label><select class="panel__input" id="mobile-apt-participants" multiple>${usersOptionsHtml()}</select></div>
+							<div class="panel__field"><label>Start Date *</label><input type="date" class="panel__input" id="mobile-apt-start-date" /></div>
+							<div class="panel__field"><label>Start Time *</label><input type="time" class="panel__input" id="mobile-apt-start-time" /></div>
+							<div class="panel__field"><label>End Date *</label><input type="date" class="panel__input" id="mobile-apt-end-date" /></div>
+							<div class="panel__field"><label>End Time *</label><input type="time" class="panel__input" id="mobile-apt-end-time" /></div>
+							<div class="panel__field"><label>Details</label><textarea class="panel__input" id="mobile-apt-details" rows="3"></textarea></div>
+						`);
+
+            const appointmentDefaults = getActivityDateTimeDefaults("Appointments");
+            $panel.find("#mobile-apt-start-date").val(appointmentDefaults.start_date);
+            $panel.find("#mobile-apt-start-time").val(appointmentDefaults.start_time);
+            $panel.find("#mobile-apt-end-date").val(appointmentDefaults.end_date);
+            $panel.find("#mobile-apt-end-time").val(appointmentDefaults.end_time);
+
+            $panel.find("#mobile-apt-with")
+              .off("change.mobileTicketAppointmentWith")
+              .on("change.mobileTicketAppointmentWith", function () {
+                const appointmentWith = ($(this).val() || "").toString();
+                if (appointmentWith === "Customer") {
+                  $panel.find("#mobile-apt-party").val(mobileCustomer || "");
+                } else {
+                  $panel.find("#mobile-apt-party").val("");
+                }
+              });
+          };
+
+          const hideMobileForm = () => {
+            const $panel = $modal.find(".mobile-ticket-panel");
+            $panel.find("#mobile-ticket-panel-form").addClass("d-none");
+            $panel.find(".panel__cards").removeClass("d-none");
+            $panel.find("#mobile-ticket-btn-panel-add").show();
+            updateMobileHeader(getActiveType());
+          };
+
+          const updateMobileHeader = (type) => {
+            $modal.find("#mobile-ticket-panel-subtitle").text(subtitleByType[type] || type);
+            $modal.find("#mobile-ticket-btn-panel-add").html(`<i class="fa fa-plus"></i> ${createLabelByType[type] || "Create"}`);
+          };
+
+          $modal.off("click.mobileTicketTabs", ".mobile-ticket-panel .ptab");
+          $modal.on("click.mobileTicketTabs", ".mobile-ticket-panel .ptab", function () {
+            const type = ($(this).data("type") || "Notes").toString();
+            const $panel = $modal.find(".mobile-ticket-panel");
+            $panel.find(".ptab").removeClass("is-active");
+            $(this).addClass("is-active");
+            $panel.find(".mobile-ticket-section").addClass("d-none");
+            $panel.find(`.mobile-ticket-section[data-type='${type}']`).removeClass("d-none");
+            hideMobileForm();
+            updateMobileHeader(type);
+          });
+
+          $modal.off("click.mobileTicketCreate", "#mobile-ticket-btn-panel-add");
+          $modal.on("click.mobileTicketCreate", "#mobile-ticket-btn-panel-add", async function () {
+            const activeType = getActiveType();
+            await showMobileForm(activeType);
+          });
+
+          $modal.off("click.mobileTicketFormClose", "#mobile-ticket-btn-form-close");
+          $modal.on("click.mobileTicketFormClose", "#mobile-ticket-btn-form-close", function () {
+            hideMobileForm();
+          });
+
+          $modal.off("click.mobileTicketFormSave", "#mobile-ticket-panel-save-btn");
+          $modal.on("click.mobileTicketFormSave", "#mobile-ticket-panel-save-btn", async function () {
+            const activeType = getActiveType();
+            const $saveBtn = $(this);
+            $saveBtn.prop("disabled", true).text("Saving...");
+
+            try {
+              if (activeType === "Notes") {
+                const noteText = ($modal.find("#mobile-note-text").val() || "").trim();
+                if (!noteText) {
+                  frappe.msgprint(__("Please enter note"));
+                  return;
+                }
+                await frappe.call({
+                  method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.add_issue_note",
+                  args: { opportunity_name, note_text: noteText },
+                });
+                frappe.show_alert({ message: __("Note added"), indicator: "green" });
+                self.loadAndRenderNotes(opportunity_name);
+                hideMobileForm();
+                return;
+              }
+
+              if (activeType === "Tasks") {
+                const subject = ($modal.find("#mobile-task-subject").val() || "").trim();
+                if (!subject) {
+                  frappe.msgprint(__("Please enter subject"));
+                  return;
+                }
+                const desc = ($modal.find("#mobile-task-desc").val() || "").trim();
+                const expEnd = ($modal.find("#mobile-task-end-date").val() || "").trim();
+                const selectedUsers = $modal.find("#mobile-task-assign").val() || [];
+                await frappe.call({
+                  method: "frappe.client.insert",
+                  args: {
+                    doc: {
+                      doctype: "Task",
+                      subject,
+                      description: desc,
+                      exp_end_date: expEnd,
+                      reference: "Opportunity",
+                      reference_to: opportunity_name,
+                      custom_users: (Array.isArray(selectedUsers) ? selectedUsers : [selectedUsers]).filter(Boolean).map((email) => ({ user: email })),
+                    }
+                  }
+                });
+                frappe.show_alert({ message: __("Task created"), indicator: "green" });
+                self.bindTaskCardsEvents(opportunity_name);
+                hideMobileForm();
+                return;
+              }
+
+              if (activeType === "Calls") {
+                const subject = ($modal.find("#mobile-call-subject").val() || "").trim();
+                const name1 = ($modal.find("#mobile-call-name").val() || "").trim();
+                if (!subject || !name1) {
+                  frappe.msgprint(__("Please fill required call fields"));
+                  return;
+                }
+                const related_to = ($modal.find("#mobile-call-related-to").val() || "Customer").trim();
+                let custom_sales_person = "";
+                if (related_to === "Customer") {
+                  try {
+                    const salesRes = await frappe.call({
+                      method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_customer_sales_person",
+                      args: { customer: name1 },
+                      silent: true,
+                    });
+                    custom_sales_person = salesRes?.message || "";
+                  } catch (e) {
+                    custom_sales_person = "";
+                  }
+                }
+                await frappe.call({
+                  method: "frappe.client.insert",
+                  args: {
+                    doc: {
+                      doctype: "Call List",
+                      subject,
+                      name1,
+                      related_to,
+                      status: ($modal.find("#mobile-call-status").val() || "Held").trim(),
+                      description: ($modal.find("#mobile-call-desc").val() || "").trim(),
+                      reference: "Opportunity",
+                      reference_to: opportunity_name,
+                      custom_date: frappe.datetime.get_today(),
+                      start_date: ($modal.find("#mobile-call-start-date").val() || "").trim(),
+                      end_date: ($modal.find("#mobile-call-end-date").val() || "").trim(),
+                      start_timing: ($modal.find("#mobile-call-start-time").val() || "").trim(),
+                      end_timing: ($modal.find("#mobile-call-end-time").val() || "").trim(),
+                      custom_sales_person,
+                    }
+                  }
+                });
+                frappe.show_alert({ message: __("Call created"), indicator: "green" });
+                self.bindcallcardsEvents(opportunity_name);
+                hideMobileForm();
+                return;
+              }
+
+              const customer_name = ($modal.find("#mobile-apt-name").val() || "").trim();
+              const customer_email = ($modal.find("#mobile-apt-email").val() || "").trim();
+              const startDate = ($modal.find("#mobile-apt-start-date").val() || "").trim();
+              const startTime = ($modal.find("#mobile-apt-start-time").val() || "").trim();
+              const endDate = ($modal.find("#mobile-apt-end-date").val() || "").trim();
+              const endTime = ($modal.find("#mobile-apt-end-time").val() || "").trim();
+              const participants = $modal.find("#mobile-apt-participants").val() || [];
+              if (!customer_name || !customer_email || !startDate || !startTime || !endDate || !endTime || !participants.length) {
+                frappe.msgprint(__("Please fill all required appointment fields"));
+                return;
+              }
+              await frappe.call({
+                method: "frappe.client.insert",
+                args: {
+                  doc: {
+                    doctype: "Appointment",
+                    appointment_with: ($modal.find("#mobile-apt-with").val() || "Customer").trim(),
+                    party: ($modal.find("#mobile-apt-party").val() || "").trim(),
+                    customer_name,
+                    customer_phone_number: ($modal.find("#mobile-apt-phone").val() || "").trim(),
+                    customer_email,
+                    scheduled_time: frappe.datetime?.now_datetime ? frappe.datetime.now_datetime() : "",
+                    custom_participants: participants.map((user) => ({ user })),
+                    customer_details: ($modal.find("#mobile-apt-details").val() || "").trim(),
+                    custom_start_date: startDate,
+                    custom_start_time: startTime,
+                    custom_end_date: endDate,
+                    custom_end_time: endTime,
+                    reference: "Opportunity",
+                    reference_to: opportunity_name,
+                  }
+                }
+              });
+              frappe.show_alert({ message: __("Appointment created"), indicator: "green" });
+              self.bindAppointmentCardsEvents(opportunity_name);
+              self.bindcallcardsEvents(opportunity_name);
+              hideMobileForm();
+            } finally {
+              $saveBtn.prop("disabled", false).text(activeType === "Appointments" ? "Schedule Appointment" : activeType === "Calls" ? "Save Call" : activeType === "Tasks" ? "Save Task" : "Save Note");
+            }
+          });
+
+          updateMobileHeader("Notes");
+        }, 0);
+      });
+
+
+    $(document)
+      .off("click", "#add-note-btn")
+      .on("click", "#add-note-btn", function () {
+        const d = frappe.prompt(
+          [{ label: "Note", fieldname: "note", fieldtype: "Small Text", reqd: true }],
+          function (values) {
+            frappe.call({
+              method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.add_issue_note",
+              args: { opportunity_name, note_text: values.note },
+              callback: function (r) {
+                if (r.message?.notes) self.renderNotesList(r.message.notes);
+              }
+            });
+          },
+          "Add Note"
+        );
+        setTimeout(() => {
+          try {
+            if (d && d.get_close_btn) {
+              d.get_close_btn().off("click").on("click", () => d.hide());
+            } else {
+              $(".modal:visible .btn-modal-close").off("click").on("click", () => {
+                $(".modal:visible").modal("hide");
+                $(".modal-backdrop").remove();
+              });
+            }
+          } catch (err) {
+            console.error("Failed to bind dialog close:", err);
+          }
+        }, 50);
+      });
+
+    $(document)
+      .off("click", ".note-edit")
+      .on("click", ".note-edit", function () {
+        const idx = $(this).data("idx");
+        const currentText = $(this).closest(".note-card").find(".note-text").text().trim();
+
+        const d = frappe.prompt(
+          [{ label: "Edit Note", fieldname: "note", fieldtype: "Small Text", default: currentText }],
+          function (values) {
+            frappe.call({
+              method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.update_issue_note",
+              args: { opportunity_name, idx, note_text: values.note },
+              callback: function (r) {
+                if (r.message?.notes) self.renderNotesList(r.message.notes);
+              }
+            });
+          },
+          "Edit Note"
+        );
+        setTimeout(() => {
+          try {
+            if (d && d.get_close_btn) {
+              d.get_close_btn().off("click").on("click", () => d.hide());
+            } else {
+              $(".modal:visible .btn-modal-close").off("click").on("click", () => {
+                $(".modal:visible").modal("hide");
+                $(".modal-backdrop").remove();
+              });
+            }
+          } catch (err) {
+            console.error("Failed to bind dialog close:", err);
+          }
+        }, 50);
+      });
+
+    function waitForConfirmModal(callback) {
+      let tries = 0;
+      const maxTries = 20;
+
+      const check = () => {
+        const $modal = $(".modal:visible");
+        if ($modal.length) {
+          callback($modal);
+        } else if (tries < maxTries) {
+          tries++;
+          setTimeout(check, 20);
+        }
+      };
+
+      check();
+    }
+
+    $(document)
+      .off("click", ".note-delete")
+      .on("click", ".note-delete", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = $(this).data("idx");
+        frappe.confirm(
+          "Delete this note?",
+          () => {
+            frappe.call({
+              method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.delete_issue_note",
+              args: { opportunity_name, idx },
+              callback: function (r) {
+                if (r.message?.notes) self.renderNotesList(r.message.notes);
+              }
+            });
+          }
+        );
+        waitForConfirmModal(($modal) => {
+          const $close = $modal.find(".btn-modal-close");
+          $close.off("click.note-confirm").on("click.note-confirm", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              $modal.modal("hide");
+            } catch (err) {
+              $modal.removeClass("show in").hide();
+            }
+            $(".modal-backdrop").remove();
+          });
+        });
+      });
+
+
+    function renderRightCard(title, content, titleButtonHTML = "") {
+      rightCol.show();
+
+      const $infoCard = rightCol.find("#ticket-info-card");
+      if ($infoCard.length) {
+        // Update title
+        $infoCard.find(".sla-title").html(title);
+        // Update optional extra button (preserve quick-view and time-logs buttons)
+        $infoCard.find(".sla-extra-btn").remove();
+        if (titleButtonHTML) {
+          $infoCard.find(".sla-header .d-flex.align-items-center.gap-1.flex-shrink-0").append(`<span class="sla-extra-btn">${titleButtonHTML}</span>`);
+        }
+        $infoCard.find(".sla-body").html(content);
+      } else {
+        const $panel = rightCol;
+        const $panelInfoCard = $panel.find("#ticket-panel-info-card");
+        if ($panel.length && $panelInfoCard.length) {
+          const prevState = {
+            tabsHidden: $panel.find(".panel__tabs").hasClass("d-none"),
+            headerHidden: $panel.find(".panel__header").hasClass("d-none"),
+            cardsHidden: $panel.find("#ticket-panel-cards-section").hasClass("d-none"),
+            formHidden: $panel.find("#ticket-panel-form-section").hasClass("d-none"),
+          };
+          if ($panelInfoCard.hasClass("d-none") || !$panel.data("ticketPanelPrevState")) {
+            $panel.data("ticketPanelPrevState", prevState);
+          }
+
+          $panel.find("#ticket-panel-info-title").html(title || "Details");
+          $panel.find("#ticket-panel-info-content").html(content || "");
+
+          $panel.find(".panel__tabs, .panel__header, #ticket-panel-cards-section, #ticket-panel-form-section").addClass("d-none");
+          $panelInfoCard.removeClass("d-none");
+
+          $panel.off("click.ticketPanelInfo", "#ticket-panel-info-close").on("click.ticketPanelInfo", "#ticket-panel-info-close", function () {
+            const saved = $panel.data("ticketPanelPrevState") || {};
+            $panelInfoCard.addClass("d-none");
+            if (saved.tabsHidden) $panel.find(".panel__tabs").addClass("d-none"); else $panel.find(".panel__tabs").removeClass("d-none");
+            if (saved.headerHidden) $panel.find(".panel__header").addClass("d-none"); else $panel.find(".panel__header").removeClass("d-none");
+            if (saved.cardsHidden) $panel.find("#ticket-panel-cards-section").addClass("d-none"); else $panel.find("#ticket-panel-cards-section").removeClass("d-none");
+            if (saved.formHidden) $panel.find("#ticket-panel-form-section").addClass("d-none"); else $panel.find("#ticket-panel-form-section").removeClass("d-none");
+            $panel.removeData("ticketPanelPrevState");
+          });
+        }
+      }
+      showRightPanelModal(title, `<div class="card sla-compare-card p-2"><div class="sla-body">${content}</div></div>`, titleButtonHTML);
+    }
+
+    $(document).off("click", ".quick-view-btn");
+
+
+  }
+
+  /* helper to load notes from server and render */
+  loadAndRenderNotes(opportunity_name) {
+    // show loading placeholder in notes list
+    $("#main-notes-list").html(`
+			<div class="d-flex align-items-center text-muted small py-2">
+				<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+				<span>Loading notes...</span>
+			</div>
+		`);
+
+    const self = this;
+    frappe.call({
+      method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_issue_notes",
+      args: { opportunity_name: opportunity_name },
+      callback: function (r) {
+        const notes = (r.message && r.message.notes) || [];
+        self.renderNotesList(notes);
+
+        // Update pipeline notes count
+        const notesCount = notes.length || 0;
+        $("#pipeline-notes-count").text(notesCount);
+        if (typeof self.updatePipelineAllCount === "function") {
+          self.updatePipelineAllCount();
+        }
+      }
+    });
+  }
+
+
+  async processAndAttachInlineImages(htmlContent, opportunityName = "") {
+    const html = this.sanitizeRichTextImages(String(htmlContent || ""));
+    if (!html) return html;
+
+    const docname = String(opportunityName || this._currentOpportunityName || "").trim();
+    if (!docname) return html;
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+
+    const images = Array.from(container.querySelectorAll("img[src]"));
+    if (!images.length) return html;
+
+    for (const image of images) {
+      const src = (image.getAttribute("src") || "").trim();
+      if (!src || !/^data:image\//i.test(src)) continue;
+
+      const uploadedUrl = await this.uploadInlineImageToAttachment(src, docname);
+      if (uploadedUrl) {
+        image.setAttribute("src", uploadedUrl);
+      }
+    }
+
+    return this.sanitizeRichTextImages(container.innerHTML);
+  }
+
+  normalizeRichTextContent(htmlContent) {
+    const html = String(htmlContent || "").trim();
+    if (!html) return "";
+
+    const decodeHtmlEntities = (value) => {
+      const textarea = document.createElement("textarea");
+      textarea.innerHTML = String(value || "");
+      return String(textarea.value || "");
+    };
+
+    const decodedHtml = /&lt;|&gt;|&amp;|&#[0-9]+;|&#x[0-9a-f]+;/i.test(html)
+      ? decodeHtmlEntities(html)
+      : html;
+    const sourceHtml = String(decodedHtml || html || "").trim();
+    if (!sourceHtml) return "";
+
+    const container = document.createElement("div");
+    container.innerHTML = sourceHtml;
+    const qlRoot = container.querySelector(".ql-editor");
+    if (qlRoot) {
+      return this.sanitizeRichTextImages(qlRoot.innerHTML || "");
+    }
+    return this.sanitizeRichTextImages(sourceHtml);
+  }
+
+  richTextToPlainText(htmlContent) {
+    const normalized = this.normalizeRichTextContent(htmlContent);
+    if (!normalized) return "";
+
+    const container = document.createElement("div");
+    container.innerHTML = normalized;
+
+    Array.from(container.querySelectorAll("br")).forEach((node) => {
+      node.replaceWith("\n");
+    });
+
+    Array.from(container.querySelectorAll("li")).forEach((node) => {
+      const text = String(node.textContent || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+      node.replaceWith(text ? `\n• ${text}` : "");
+    });
+
+    Array.from(container.querySelectorAll("p, div, section, article, tr")).forEach((node) => {
+      if (node.querySelector("li")) return;
+      node.appendChild(document.createTextNode("\n"));
+    });
+
+    return String(container.textContent || "")
+      .replace(/\u00a0/g, " ")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n[ \t]+/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  richTextToDisplayText(htmlContent) {
+    const plainText = this.richTextToPlainText(htmlContent);
+    if (!plainText) return "";
+
+    let formatted = String(plainText || "").trim();
+
+    // Legacy item descriptions are often stored as one paragraph with " - " separators.
+    // Convert them into point-wise lines for editable textarea display.
+    if (!/\n/.test(formatted)) {
+      const dashCount = (formatted.match(/\s-\s/g) || []).length;
+      if (dashCount >= 2) {
+        const firstDashIndex = formatted.indexOf(" - ");
+        if (firstDashIndex > 0) {
+          const leadText = formatted.slice(0, firstDashIndex).trim();
+          const remainder = formatted.slice(firstDashIndex + 3);
+          const listItems = remainder
+            .split(/\s-\s/g)
+            .map((item) => String(item || "").trim())
+            .filter(Boolean);
+          if (listItems.length >= 2) {
+            formatted = `${leadText}\n- ${listItems.join("\n- ")}`;
+          }
+        }
+      }
+    }
+
+    return formatted
+      .replace(/\s+(Domain:)/gi, "\n$1")
+      .replace(/\s+(License Period:)/gi, "\n$1")
+      .replace(/\s+(Note:)/gi, "\n$1")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  sanitizeRichTextImages(htmlContent) {
+    const html = String(htmlContent || "");
+    if (!html) return "";
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+
+    Array.from(container.querySelectorAll("img")).forEach((img) => {
+      const src = String(img.getAttribute("src") || "").trim();
+      const badSrc = !src
+        || src === "null"
+        || src === "undefined"
+        || src === "about:blank";
+      if (badSrc) {
+        img.remove();
+      }
+    });
+
+    return container.innerHTML;
+  }
+
+  async uploadInlineImageToAttachment(dataUrl, docname) {
+    const payload = String(dataUrl || "").trim();
+    const match = payload.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) return "";
+
+    const mimeType = match[1] || "image/png";
+    const filedata = match[2] || "";
+    if (!filedata) return "";
+
+    const extensionMap = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/gif": "gif",
+      "image/webp": "webp",
+      "image/svg+xml": "svg",
+    };
+    const extension = extensionMap[mimeType.toLowerCase()] || "png";
+    const stamp = new Date().toISOString().replace(/[.:TZ-]/g, "");
+    const random = Math.random().toString(36).slice(2, 8);
+    const filename = `opp-${frappe.scrub(String(docname || "doc"))}-${stamp}-${random}.${extension}`;
+
+    try {
+      const binary = atob(filedata);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+
+      const blob = new Blob([bytes], { type: mimeType });
+      const formData = new FormData();
+      formData.append("file", blob, filename);
+      formData.append("doctype", OPP_CFG.DOCTYPE);
+      formData.append("docname", docname);
+      formData.append("is_private", "0");
+      formData.append("from_form", "1");
+
+      const response = await fetch("/api/method/upload_file", {
+        method: "POST",
+        body: formData,
+        credentials: "same-origin",
+        headers: {
+          "X-Frappe-CSRF-Token": frappe.csrf_token || "",
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Upload failed with status ${response.status}`);
+      }
+
+      const payload = await response.json();
+      const message = payload?.message || {};
+      const url = message.file_url || "";
+      if (url) {
+        this.render_doc_attachments(docname);
+      }
+      return url;
+    } catch (e) {
+      frappe.show_alert({
+        message: __("One image could not be uploaded"),
+        indicator: "orange",
+      });
+      return "";
+    }
+  }
+
+  ensurePanelNotesEditor() {
+    if (this._panelNotesEditor) {
+      return this._panelNotesEditor;
+    }
+
+    const $editorHost = $("#panel-notes-editor");
+    if (!$editorHost.length || !frappe?.ui?.form?.make_control) {
+      return null;
+    }
+
+    this._panelNotesEditor = frappe.ui.form.make_control({
+      parent: $editorHost,
+      df: {
+        fieldtype: "Text Editor",
+        fieldname: "panel_notes_editor",
+        label: "",
+      },
+      render_input: true,
+    });
+
+    return this._panelNotesEditor;
+  }
+
+  async ensurePanelParticipantUsers() {
+    const $host = $("#panel-custom-participants-control");
+    if (!$host.length) return;
+
+    if (!this._panelParticipantUsersLoaded) {
+      this._panelParticipantUsersLoaded = true;
+      this._panelParticipantUsers = [];
+
+      try {
+        const res = await frappe.call({
+          method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_enabled_users",
+        });
+        this._panelParticipantUsers = Array.isArray(res?.message) ? res.message : [];
+      } catch (e) {
+        this._panelParticipantUsers = [];
+      }
+    }
+
+    const selected = this.getPanelParticipantValues();
+    const options = (this._panelParticipantUsers || []).map((user) => {
+      const value = String(user?.user_id || user?.email || "").trim();
+      const label = String(user?.name || user?.email || value).trim();
+      if (!value) return null;
+      return {
+        label,
+        value,
+        description: user?.email || value,
+      };
+    }).filter(Boolean);
+
+    if (!this._panelParticipantsControl && frappe?.ui?.form?.make_control) {
+      $host.empty();
+      this._panelParticipantsControl = frappe.ui.form.make_control({
+        parent: $host,
+        df: {
+          fieldtype: "MultiSelect",
+          fieldname: "panel_custom_participants",
+          label: "",
+          options,
+        },
+        render_input: true,
+      });
+    }
+
+    if (this._panelParticipantsControl) {
+      this._panelParticipantsControl.df.options = options;
+      if (this._panelParticipantsControl.refresh) {
+        this._panelParticipantsControl.refresh();
+      }
+      this.setPanelParticipantValues(selected);
+    }
+  }
+
+  getPanelParticipantValues() {
+    const control = this._panelParticipantsControl;
+    if (!control || typeof control.get_value !== "function") {
+      return [];
+    }
+
+    const raw = control.get_value();
+    if (Array.isArray(raw)) {
+      return raw.map((value) => String(value || "").trim()).filter(Boolean);
+    }
+
+    return String(raw || "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+  }
+
+  setPanelParticipantValues(values = []) {
+    const control = this._panelParticipantsControl;
+    if (!control || typeof control.set_value !== "function") {
+      return;
+    }
+
+    const normalized = (Array.isArray(values) ? values : [values])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+
+    try {
+      control.set_value(normalized);
+    } catch (e) {
+      control.set_value(normalized.join(", "));
+    }
+  }
+
+  configurePanelFormByType(type) {
+    const isCall = type === "Call";
+    const isAppointment = type === "Appointment";
+    const isNotes = type === "Notes";
+    const $formSection = $("#panel-form-section");
+    const $callFields = $("#panel-call-fields");
+    const $appointmentFields = $("#panel-appointment-fields");
+    const $dateField = $("#panel-datetime").closest(".panel__field");
+    const $assigneeField = $("#panel-assignee").closest(".panel__field");
+    const $notesField = $("#panel-notes").closest(".panel__field");
+    const $notesTextarea = $("#panel-notes");
+    const $notesEditorWrap = $("#panel-notes-editor-wrap");
+
+    if (isCall) {
+      $formSection.removeClass("panel--appointment-mode").addClass("panel--call-mode");
+      $callFields.removeClass("d-none");
+      $appointmentFields.addClass("d-none");
+      $dateField.addClass("d-none");
+      $assigneeField.addClass("d-none");
+      $notesField.addClass("d-none");
+      $notesEditorWrap.addClass("d-none");
+      $notesTextarea.addClass("d-none");
+      $("#panel-save-btn").text("Save Call");
+    } else if (isAppointment) {
+      $formSection.removeClass("panel--call-mode").addClass("panel--appointment-mode");
+      $callFields.addClass("d-none");
+      $appointmentFields.removeClass("d-none");
+      $dateField.addClass("d-none");
+      $assigneeField.addClass("d-none");
+      $notesField.addClass("d-none");
+      $notesEditorWrap.addClass("d-none");
+      $notesTextarea.addClass("d-none");
+      $("#panel-save-btn").text("Schedule Appointment");
+    } else if (isNotes) {
+      $formSection.removeClass("panel--appointment-mode panel--call-mode");
+      $callFields.addClass("d-none");
+      $appointmentFields.addClass("d-none");
+      $dateField.addClass("d-none");
+      $assigneeField.addClass("d-none");
+      $notesField.removeClass("d-none");
+      $notesField.find("label").text("Note");
+      $notesTextarea.addClass("d-none");
+      $notesEditorWrap.removeClass("d-none");
+      this.ensurePanelNotesEditor();
+      $("#panel-save-btn").text("Save Note");
+    } else {
+      $formSection.removeClass("panel--appointment-mode panel--call-mode");
+      $callFields.addClass("d-none");
+      $appointmentFields.addClass("d-none");
+      $dateField.removeClass("d-none");
+      $assigneeField.removeClass("d-none");
+      $notesField.removeClass("d-none");
+      $notesField.find("label").text("Notes");
+      $notesEditorWrap.addClass("d-none");
+      $notesTextarea.removeClass("d-none").attr("placeholder", "Notes").attr("rows", 8);
+      $("#panel-save-btn").text("Save");
+    }
+  }
+
+  showPanelForm(type) {
+    this.getPanelCardsContainer().addClass("d-none");
+    $("#panel-form-section").removeClass("d-none");
+    $("#btn-panel-create").hide();
+    $(".panel__header").hide();
+    this.configurePanelFormByType(type);
+    this.initPanelDefaults();
+    if (type === "Appointment") {
+      this.ensurePanelParticipantUsers();
+    }
+    this.updateLineItemsFullWidth();
+  }
+
+  hidePanelForm() {
+    $("#panel-form-section").addClass("d-none").removeClass("panel--appointment-mode panel--call-mode");
+    this.getPanelCardsContainer().removeClass("d-none");
+    $("#btn-panel-create").show();
+    $(".panel__header").show();
+    this.clearPanelForm();
+    this.updateLineItemsFullWidth();
+  }
+
+  getPanelCardsContainer() {
+    const $container = $("#ticket-panel-cards-section, #panel-cards-section").first();
+    return $container;
+  }
+
+  getPanelSectionContainer(type = "Notes") {
+    const normalizedType = String(type || "Notes").trim();
+    if (normalizedType === "Notes") return $("#main-notes-list").first();
+    if (normalizedType === "Call") return $("#activity-calls-container").first();
+    if (normalizedType === "Appointment") return $("#activity-appointments-container").first();
+    if (normalizedType === "Email") return $("#activity-email-container").first();
+    return this.getPanelCardsContainer();
+  }
+
+  renderPanelEmptyState($container, title, description = "") {
+    const safeTitle = frappe.utils.escape_html(title || "No records");
+    const safeDescription = frappe.utils.escape_html(description || "");
+    $container.html(`
+    <div class="empty-state">
+      <i class="fa fa-phone"></i>
+      <p class="empty-state__title">${safeTitle}</p>
+      ${safeDescription ? `<p class="empty-state__desc">${safeDescription}</p>` : ""}
+    </div>
+  `);
+  }
+
+  renderPanelLoadingState($container, label = "Loading...") {
+    const safeLabel = frappe.utils.escape_html(label || "Loading...");
+    $container.html(`<div class="chart-empty">${safeLabel}</div>`);
+  }
+
+  loadPanelCards(type) {
+    const me = this;
+    const normalizedType = type === "Calls" ? "Call" : type === "Appointments" ? "Appointment" : type;
+    const $container = me.getPanelSectionContainer(normalizedType);
+
+    if (!me._currentOpportunityName) {
+      me.renderPanelEmptyState($container, `No ${String(normalizedType || type).toLowerCase()}s`, "Create one from the panel to get started.");
+      return;
+    }
+
+    let doctype = "";
+    let filters = {};
+    let fields = ["name", "creation", "modified"];
+
+    if (normalizedType === "Call") {
+      me.renderPanelLoadingState($container, "Loading calls...");
+
+      const requestedFields = [
+        "name",
+        "creation",
+        "modified",
+        "subject",
+        "status",
+        "custom_sales_person",
+        "custom_opportunity",
+        "start_date",
+        "start_timing",
+        "end_date",
+        "end_timing",
+        "related_to",
+        "name1",
+        "description",
+      ];
+
+      frappe.db.get_list("Call List", {
+        fields: requestedFields,
+        filters: {
+          reference: "Opportunity",
+          reference_to: me._currentOpportunityName,
+        },
+        limit: 20,
+        order_by: "modified desc",
+      }).then((rows) => {
+        const groups = [Array.isArray(rows) ? rows : []];
+        const map = new Map();
+        (groups || []).flat().forEach((row) => {
+          if (row?.name && !map.has(row.name)) {
+            map.set(row.name, row);
+          }
+        });
+
+        const calls = Array.from(map.values()).sort((a, b) => {
+          const at = new Date(a.modified || a.creation || 0).getTime();
+          const bt = new Date(b.modified || b.creation || 0).getTime();
+          return bt - at;
+        });
+
+        if (!calls.length) {
+          me.renderPanelEmptyState($container, "No calls", "Recent call activities will appear here.");
+          return;
+        }
+
+        me.renderPanelCards(calls.slice(0, 20), "Call", "Call List");
+        setTimeout(() => me.updateLineItemsFullWidth(), 0);
+        setTimeout(() => me.updateLineItemsFullWidth(), 120);
+      }).catch(() => {
+        me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+      });
+      return;
+    } else if (normalizedType === "Appointment") {
+      me.renderPanelLoadingState($container, "Loading appointments...");
+
+      const requestedFields = [
+        "name",
+        "creation",
+        "modified",
+        "appointment_with",
+        "party",
+        "customer_name",
+        "scheduled_time",
+        "custom_start_date",
+        "custom_start_time",
+        "custom_end_date",
+        "custom_end_time",
+      ];
+
+      const opportunityName = String(me._currentOpportunityName || "").trim();
+      const customerName = String(me._currentPartyName || "").trim();
+
+      const resolveOpportunityLinkField = async () => {
+        try {
+          await frappe.model.with_doctype("Appointment");
+          const appointmentMeta = frappe.get_meta("Appointment");
+          const hasField = (fieldname) => Boolean(
+            appointmentMeta?.fields?.some((df) => df.fieldname === fieldname)
+          );
+          return ["custom_opportunity", "opportunity"].find(hasField) || "";
+        } catch (e) {
+          return "";
+        }
+      };
+
+      resolveOpportunityLinkField().then((opportunityFieldname) => {
+        if (!opportunityFieldname) {
+          me.renderPanelEmptyState(
+            $container,
+            "No appointments",
+            "Appointment doctype has no Opportunity link field. Add custom_opportunity/opportunity to isolate records per opportunity."
+          );
+          return;
+        }
+
+        if (!opportunityName) {
+          me.renderPanelEmptyState($container, "No appointments", "Opportunity context is missing.");
+          return;
+        }
+
+        frappe.db.get_list("Appointment", {
+          fields: requestedFields,
+          filters: {
+            reference: "Opportunity",
+            reference_to: opportunityName,
+          },
+          limit: 20,
+          order_by: "modified desc",
+        }).then((rows) => {
+          const groups = [Array.isArray(rows) ? rows : []];
+          const map = new Map();
+          (groups || []).flat().forEach((row) => {
+            if (row?.name && !map.has(row.name)) {
+              map.set(row.name, row);
+            }
+          });
+
+          let appointments = Array.from(map.values()).sort((a, b) => {
+            const at = new Date(a.modified || a.creation || 0).getTime();
+            const bt = new Date(b.modified || b.creation || 0).getTime();
+            return bt - at;
+          });
+
+          if (!appointments.length) {
+            me.renderPanelEmptyState($container, "No appointments", "Recent appointment activities will appear here.");
+            return;
+          }
+
+          me.renderPanelCards(appointments.slice(0, 20), "Appointment", "Appointment");
+          setTimeout(() => me.updateLineItemsFullWidth(), 0);
+          setTimeout(() => me.updateLineItemsFullWidth(), 120);
+        }).catch(() => {
+          if (customerName) {
+            me.renderPanelEmptyState(
+              $container,
+              "No appointments",
+              "Could not load opportunity-linked appointments."
+            );
+            return;
+          }
+          me.renderPanelEmptyState($container, "No appointments", "No customer is set on this opportunity.");
+        });
+      }).catch(() => {
+        me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+      });
+      return;
+    } else if (normalizedType === "Notes") {
+      me.renderPanelLoadingState($container, "Loading notes...");
+
+      const crmNotePromise = frappe.db.get_doc(OPP_CFG.DOCTYPE, me._currentOpportunityName)
+        .then((doc) => Array.isArray(doc?.notes) ? doc.notes : [])
+        .catch(() => []);
+
+      const commentPromise = canReadDoctype("Comment")
+        ? frappe.db.get_list("Comment", {
+          fields: ["name", "creation", "content", "owner", "comment_type"],
+          filters: {
+            reference_doctype: OPP_CFG.DOCTYPE,
+            reference_name: me._currentOpportunityName,
+            comment_type: "Comment",
+          },
+          limit: 20,
+          order_by: "creation desc",
+        }).catch(() => [])
+        : Promise.resolve([]);
+
+      Promise.all([crmNotePromise, commentPromise]).then(([crmRows, commentRows]) => {
+        const crmNotes = (crmRows || []).map((row) => ({
+          name: row.name,
+          creation: row.added_on || row.creation,
+          content: row.note || "",
+          owner: row.added_by || row.owner || "",
+          owner_full_name: row.added_by || row.owner || "",
+          _note_doctype: "CRM Note",
+          _note_parent: me._currentOpportunityName,
+        }));
+
+        const comments = (commentRows || []).map((row) => ({
+          name: row.name,
+          creation: row.creation,
+          content: row.content || "",
+          owner: row.owner || "",
+          owner_full_name: row.owner || "",
+          _note_doctype: "Comment",
+        }));
+
+        const map = new Map();
+        [...crmNotes, ...comments].forEach((row) => {
+          const key = `${row._note_doctype}:${row.name}`;
+          if (!map.has(key)) {
+            map.set(key, row);
+          }
+        });
+
+        const merged = Array.from(map.values()).sort((a, b) => {
+          const at = new Date(a.creation || 0).getTime();
+          const bt = new Date(b.creation || 0).getTime();
+          return bt - at;
+        });
+
+        if (!merged.length) {
+          me.renderPanelEmptyState($container, "No notes", "Recent notes will show up here.");
+          return;
+        }
+
+        me.renderPanelCards(merged.slice(0, 20), "Notes", "Mixed");
+        setTimeout(() => me.updateLineItemsFullWidth(), 0);
+        setTimeout(() => me.updateLineItemsFullWidth(), 120);
+      }).catch(() => {
+        me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+      });
+      return;
+    } else if (normalizedType === "Email") {
+      me.renderPanelLoadingState($container, "Loading emails...");
+
+      frappe.db.get_list("Communication", {
+        fields: [
+          "name",
+          "creation",
+          "communication_date",
+          "subject",
+          "content",
+          "sender",
+          "recipients",
+          "communication_type",
+          "communication_medium",
+          "sent_or_received",
+        ],
+        filters: {
+          reference_doctype: OPP_CFG.DOCTYPE,
+          reference_name: me._currentOpportunityName,
+          communication_medium: "Email",
+        },
+        limit: 20,
+        order_by: "creation desc",
+      }).then((emails) => {
+        if (emails && emails.length) {
+          me.renderPanelCards(emails, "Email", "Communication");
+          setTimeout(() => me.updateLineItemsFullWidth(), 0);
+          setTimeout(() => me.updateLineItemsFullWidth(), 120);
+          return;
+        }
+
+        frappe.call({
+          method: "frappe.desk.form.load.get_communications",
+          args: {
+            doctype: OPP_CFG.DOCTYPE,
+            name: me._currentOpportunityName,
+            start: 0,
+            limit: 20,
+          },
+          callback: (r) => {
+            const comms = ((r.message && r.message.communication) || []).filter((c) => {
+              const referenceDoctype = String(c.reference_doctype || "").trim();
+              const referenceName = String(c.reference_name || "").trim();
+              const communicationType = (c.communication_type || "").toLowerCase();
+              const communicationMedium = (c.communication_medium || "").toLowerCase();
+              const direction = (c.sent_or_received || "").toLowerCase();
+              const isSameOpportunity = referenceDoctype === OPP_CFG.DOCTYPE
+                && referenceName === String(me._currentOpportunityName || "").trim();
+              return isSameOpportunity && (
+                communicationType === "email"
+                || communicationMedium === "email"
+                || direction === "sent"
+                || direction === "received"
+              );
+            });
+
+            if (!comms.length) {
+              me.renderPanelEmptyState($container, "No emails", "Email activities will appear here.");
+              return;
+            }
+
+            me.renderPanelCards(comms, "Email", "Communication");
+            setTimeout(() => me.updateLineItemsFullWidth(), 0);
+            setTimeout(() => me.updateLineItemsFullWidth(), 120);
+          },
+          error: () => {
+            me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+          },
+        });
+      }).catch(() => {
+        me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+      });
+      return;
+    }
+
+    if (!doctype) {
+      me.renderPanelEmptyState($container, `No ${String(normalizedType || type).toLowerCase()}s`);
+      return;
+    }
+
+    me.renderPanelLoadingState($container, "Loading activities...");
+
+    frappe.db.get_list(doctype, {
+      fields: fields,
+      filters: filters,
+      limit: 10,
+      order_by: "modified desc"
+    }).then(items => {
+      if (!items || items.length === 0) {
+        me.renderPanelEmptyState($container, `No ${type.toLowerCase()}s`, "Recent activities will show up here.");
+        return;
+      }
+
+      me.renderPanelCards(items, type, doctype);
+      setTimeout(() => me.updateLineItemsFullWidth(), 0);
+      setTimeout(() => me.updateLineItemsFullWidth(), 120);
+    }).catch(() => {
+      me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+      setTimeout(() => me.updateLineItemsFullWidth(), 0);
+    });
+  }
+
+  // ================= CARD RENDERING HELPERS =================
+  _getCardHelpers() {
+    const esc = frappe.utils.escape_html;
+
+    const safeId = (v) => String(v).replace(/[^a-zA-Z0-9-_]/g, "_");
+
+    const formatDate = (dt) => {
+      if (!dt) return "";
+      const [y, m, d] = String(dt).split(" ")[0].split("-");
+      return `${d}-${m}-${y}`;
+    };
+
+    const formatTime = (t) => {
+      if (!t) return "";
+      return String(t).split(".")[0].split(" ")[1] || t;
+    };
+
+    const statusBadgeClass = (status) => {
+      switch (status) {
+        case "Held":
+          return "bg-warning text-white";
+        case "Scheduled":
+          return "bg-primary text-white";
+        case "Cancelled":
+          return "bg-danger text-white";
+        default:
+          return "bg-secondary text-white";
+      }
+    };
+
+    const appointmentStatusBadgeClass = (status) => {
+      switch (status) {
+        case "Open":
+          return "bg-success text-white";
+        case "Closed":
+          return "bg-secondary text-white";
+        case "Unverified":
+          return "bg-warning text-white";
+        default:
+          return "bg-light text-dark";
+      }
+    };
+
+    const simpleInitialAvatar = (owner) => {
+      const init = (owner || "U").substring(0, 2).toUpperCase();
+      return `
+      <span style="width:22px;height:22px;border-radius:50%;
+        background:#4A81D4;color:#fff;
+        display:flex;align-items:center;justify-content:center;font-size:11px;">
+        ${init}
+      </span>`;
+    };
+
+    const buildCallCard = (c, hidden = false) => {
+      const id = safeId(c.name);
+      return `
+      <div class="call-card p-2 mb-2 rounded shadow-sm ${hidden ? "call-hidden" : ""}"
+        style="background:#f8f9fa;border:1px solid #e6e6e6;">
+
+        <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+          <div class="fw-bold text-primary text-truncate" title="${esc(c.subject || "")}">
+            ${esc(c.subject || "")}
+          </div>
+          <div id="avatar-${id}" title="${esc(c.owner || "")}">
+            ${simpleInitialAvatar(c.owner)}
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+          <span class="text-dark text-truncate" title="${esc(c.name1 || "")}">${esc(c.name1 || "")}</span>
+          <span class="text-truncate status-badge ${statusBadgeClass(c.status)} rounded" title="${esc(c.status || "")}">${esc(c.status || "")}</span>
+          <span class="call-open badge bg-light p-1"
+            data-name="${esc(c.name)}" title="${esc(c.name)}"
+            style="cursor:pointer;border:1px solid #ddd;">
+            ${esc(c.name)}
+          </span>
+        </div>
+
+        <div class="row small">
+          <div class="col-6">
+            ${c.start_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.start_date))}</div>` : ""}
+            ${c.start_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.start_timing))}</div>` : ""}
+          </div>
+
+          <div class="col-6">
+            ${c.end_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.end_date))}</div>` : ""}
+            ${c.end_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.end_timing))}</div>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+    };
+
+    const buildAppointmentCard = (a, hidden = false) => {
+      const id = safeId(a.name);
+      const startDate = a.custom_start_date ? formatDate(a.custom_start_date) : "";
+      const startTime = a.custom_start_time || "";
+      const endDate = a.custom_end_date ? formatDate(a.custom_end_date) : "";
+      const endTime = a.custom_end_time || "";
+      return `
+      <div class="call-card p-2 mb-2 rounded shadow-sm ${hidden ? "call-hidden" : ""}"
+        style="background:#f8f9fa;border:1px solid #e6e6e6;">
+
+        <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+          <div class="fw-bold text-primary text-truncate" title="${esc(a.customer_name || "")}">
+            ${esc(a.customer_name || "")}
+          </div>
+          <div>
+            ${simpleInitialAvatar(a.owner)}
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+          <span class="text-dark text-truncate" title="${esc(a.customer_phone_number || "")}">
+            ${esc(a.customer_phone_number || "")}
+          </span>
+          <span class="text-truncate status-badge ${appointmentStatusBadgeClass(a.status)} rounded" title="${esc(a.status || "")}">
+            ${esc(a.status || "")}
+          </span>
+          <span class="appointment-open badge bg-light p-1"
+            data-name="${esc(a.name)}" title="${esc(a.name)}"
+            style="cursor:pointer;border:1px solid #ddd;">
+            ${esc(a.name)}
+          </span>
+        </div>
+        <div class="row small">
+          <div class="col-12">
+            ${a.customer_email ? `<div title="${esc(a.customer_email)}"><i class="fa fa-envelope text-primary mr-1"></i>${esc(a.customer_email)}</div>` : ""}
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+          <div class="">
+            ${startDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(startDate)}</div>` : ""}
+            ${startTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(startTime)}</div>` : ""}
+          </div>
+          <div class="">
+            ${endDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(endDate)}</div>` : ""}
+            ${endTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(endTime)}</div>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+    };
+
+    return { esc, safeId, formatDate, formatTime, statusBadgeClass, appointmentStatusBadgeClass, simpleInitialAvatar, buildCallCard, buildAppointmentCard };
+  }
+
+  renderPanelCards(items, type, doctype) {
+    const $container = this.getPanelSectionContainer(type);
+    const helpers = this._getCardHelpers();
+
+    if (type === "Notes") {
+      const html = items.map((item) => {
+        const owner = frappe.utils.escape_html(item.owner_full_name || item.owner || "User");
+        const rawContent = this.normalizeRichTextContent((item.content || "").trim());
+        const content = rawContent
+          ? (frappe.dom?.remove_script_and_style ? frappe.dom.remove_script_and_style(rawContent) : frappe.utils.escape_html(rawContent).replace(/\n/g, "<br>"))
+          : "-";
+        const date = item.creation ? frappe.datetime.str_to_user(item.creation) : "";
+        const initial = frappe.utils.escape_html((item.owner || "U").charAt(0).toUpperCase());
+        const noteDoctype = frappe.utils.escape_html(item._note_doctype || "Comment");
+        const noteParent = frappe.utils.escape_html(item._note_parent || this._currentOpportunityName || "");
+
+        return `
+        <div class="note-row" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}">
+          <div class="note-avatar">${initial}</div>
+          <div class="note-main">
+            <div class="note-meta">
+              <span class="note-owner">${owner}</span>
+              <span class="note-date">${frappe.utils.escape_html(date)}</span>
+            </div>
+            <div class="note-content">${content}</div>
+          </div>
+          <div class="note-actions">
+            <button class="note-action-btn note-edit" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Edit Note"><i class="fa fa-pencil"></i></button>
+            <button class="note-action-btn note-delete" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Delete Note"><i class="fa fa-trash"></i></button>
+          </div>
+        </div>
+      `;
+      }).join("");
+
+      $container.html(html);
+      this.bindNoteCardActions();
+      return;
+    }
+
+    // Use rich card rendering for Call and Appointment types
+    if (type === "Call") {
+      const html = items.map(item => helpers.buildCallCard(item, false)).join("");
+      $container.html(html);
+      return;
+    }
+
+    if (type === "Appointment") {
+      const html = items.map(item => helpers.buildAppointmentCard(item, false)).join("");
+      $container.html(html);
+      return;
+    }
+
+    // Default rendering for Email and other types
+    const html = items.map(item => {
+      let title = "";
+      let body = "";
+      let date = "";
+      let meta = "";
+      let link = "";
+
+      if (type === "Email") {
+        title = item.subject || "Email";
+        body = (item.content || "").replace(/<[^>]*>/g, "").substring(0, 100);
+        date = item.communication_date ? frappe.datetime.str_to_user(item.communication_date) : "";
+        meta = item.sender ? `<i class="fa fa-envelope"></i> ${helpers.esc(item.sender)}` : "";
+        link = "#";
+      }
+
+      return `
+      <div class="panel-card" onclick="window.open('${link}', '_blank')">
+        <div class="panel-card-header">
+          <div class="panel-card-title">${helpers.esc(title)}</div>
+          <div class="panel-card-date">${helpers.esc(date)}</div>
+        </div>
+        <div class="panel-card-body">${helpers.esc(body)}</div>
+        ${meta ? `<div class="panel-card-meta">${meta}</div>` : ""}
+      </div>
+    `;
+    }).join("");
+
+    $container.html(html);
+  }
+
+  bindNoteCardActions() {
+    const me = this;
+    const $container = $("#panel-cards-section");
+
+    $container.find(".note-edit").off("click").on("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const noteName = $(this).data("note-name");
+      const noteDoctype = ($(this).data("note-doctype") || "Comment").toString();
+      const noteParent = ($(this).data("note-parent") || me._currentOpportunityName || "").toString();
+      if (!noteName) return;
+
+      const loadDocPromise = noteDoctype === "CRM Note"
+        ? frappe.db.get_doc(OPP_CFG.DOCTYPE, noteParent || me._currentOpportunityName).then((parentDoc) => {
+          const row = (parentDoc.notes || []).find((n) => n.name === noteName);
+          return row || {};
+        })
+        : frappe.db.get_doc(noteDoctype, noteName);
+
+      loadDocPromise.then((doc) => {
+        const dialog = new frappe.ui.Dialog({
+          title: __("Edit Note"),
+          fields: [
+            {
+              fieldname: "note_content",
+              fieldtype: "Text Editor",
+              label: __("Note"),
+              reqd: 1,
+              default: me.normalizeRichTextContent((noteDoctype === "CRM Note" ? doc.note : doc.content) || ""),
+            },
+          ],
+          primary_action_label: __("Save"),
+          primary_action: async (values) => {
+            let noteContent = (values?.note_content || "").trim();
+            noteContent = await me.processAndAttachInlineImages(noteContent, me._currentOpportunityName);
+            const plain = (frappe.utils.strip_html ? frappe.utils.strip_html(noteContent) : $("<div>").html(noteContent).text()).trim();
+            if (!plain) {
+              frappe.msgprint(__("Please enter a note"));
+              return;
+            }
+
+            if (noteDoctype === "CRM Note") {
+              me.updateOpportunityCrmNote(noteName, noteContent, noteParent || me._currentOpportunityName)
+                .then(() => {
+                  dialog.hide();
+                  frappe.show_alert({ message: __("Note updated"), indicator: "green" });
+                  me.loadPanelCards("Notes");
+                if (me._currentOpportunityName) me.loadAndRenderNotes(me._currentOpportunityName);
+                  if (me._currentOpportunityName) me.loadAndRenderNotes(me._currentOpportunityName);
+                  if (me._currentOpportunityName) {
+                    me.load_activity(me._currentOpportunityName);
+                  }
+                })
+                .catch(() => {
+                  frappe.msgprint(__("Failed to update note. Please try again."));
+                });
+              return;
+            }
+
+            frappe.call({
+              method: "frappe.client.set_value",
+              args: {
+                doctype: noteDoctype,
+                name: noteName,
+                fieldname: "content",
+                value: noteContent,
+              },
+              callback: () => {
+                dialog.hide();
+                frappe.show_alert({ message: __("Note updated"), indicator: "green" });
+                me.loadPanelCards("Notes");
+                if (me._currentOpportunityName) me.loadAndRenderNotes(me._currentOpportunityName);
+                if (me._currentOpportunityName) {
+                  me.load_activity(me._currentOpportunityName);
+                }
+              },
+            });
+          },
+        });
+
+        dialog.show();
+      });
+    });
+
+    $container.find(".note-delete").off("click").on("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const noteName = $(this).data("note-name");
+      const noteDoctype = ($(this).data("note-doctype") || "Comment").toString();
+      const noteParent = ($(this).data("note-parent") || me._currentOpportunityName || "").toString();
+      if (!noteName) return;
+
+      frappe.confirm(__("Delete this note?"), () => {
+        if (noteDoctype === "CRM Note") {
+          me.deleteOpportunityCrmNote(noteName, noteParent || me._currentOpportunityName)
+            .then(() => {
+              frappe.show_alert({ message: __("Note deleted"), indicator: "green" });
+              me.loadPanelCards("Notes");
+              if (me._currentOpportunityName) {
+                me.load_activity(me._currentOpportunityName);
+              }
+            })
+            .catch(() => {
+              frappe.msgprint(__("Failed to delete note. Please try again."));
+            });
+          return;
+        }
+
+        frappe.call({
+          method: "frappe.client.delete",
+          args: {
+            doctype: noteDoctype,
+            name: noteName,
+          },
+          callback: () => {
+            frappe.show_alert({ message: __("Note deleted"), indicator: "green" });
+            me.loadPanelCards("Notes");
+            if (me._currentOpportunityName) {
+              me.load_activity(me._currentOpportunityName);
+            }
+          },
+        });
+      });
+    });
+  }
+
+  savePanelActivity(type, data) {
+    const me = this;
+
+    const normalizeDateTimeInput = (value) => {
+      const raw = String(value || "").trim();
+      if (!raw) return "";
+
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) {
+        return `${raw.replace("T", " ")}:00`;
+      }
+
+      if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+        return raw.includes("T") ? raw.replace("T", " ") : (raw.length === 16 ? `${raw}:00` : raw);
+      }
+
+      return raw;
+    };
+
+    if (type === "Email") {
+      // For Email, use the existing email dialog from comments section
+      frappe.msgprint(__("Please use the 'New Email' button in the Comments section to send emails"));
+      return;
+    }
+
+    if (type === "Call") {
+      const primaryDate = (data.start_date || frappe.datetime.nowdate() || "").trim();
+      const opportunityName = (data.opportunity || me._currentOpportunityName || "").trim();
+      const salesPerson = (data.sales_team || "").trim();
+      const callDoc = {
+        doctype: "Call List",
+        subject: data.subject,
+        status: data.status,
+        date: primaryDate,
+        custom_date: primaryDate,
+        reference: "Opportunity",
+        reference_to: opportunityName,
+        custom_sales_person: salesPerson,
+        start_date: data.start_date,
+        start_timing: data.start_time,
+        end_date: data.end_date,
+        end_timing: data.end_time,
+        related_to: data.related_to,
+        name1: data.name1,
+        description: data.description || "",
+        direction: "Outbound",
+      };
+
+      if (salesPerson) {
+        callDoc.sales_team = [
+          {
+            doctype: "Sales Team",
+            sales_person: salesPerson,
+            allocated_percentage: 100,
+          },
+        ];
+      }
+
+      frappe.call({
+        method: "frappe.client.insert",
+        args: {
+          doc: callDoc,
+        },
+        callback: (r) => {
+          if (r.message) {
+            frappe.show_alert({ message: __("Call scheduled successfully"), indicator: "green" });
+            me.hidePanelForm();
+            me.loadPanelCards(type);
+            me.load_activity(data.opportunity);
+          }
+        },
+        error: () => {
+          frappe.msgprint(__("Failed to create call. Please try again."));
+        }
+      });
+    } else if (type === "Appointment") {
+      const participants = (() => {
+        const raw = Array.isArray(data.custom_participants)
+          ? data.custom_participants
+          : String(data.custom_participants || "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
+        return raw.map((user) => ({ user }));
+      })();
+
+      const appointmentDoc = {
+        doctype: "Appointment",
+        appointment_with: data.appointment_with,
+        party: data.party,
+        customer_name: data.customer_name,
+        customer_phone_number: data.customer_phone_number,
+        customer_email: data.customer_email,
+        custom_participants: participants,
+        custom_start_date: data.custom_start_date,
+        custom_start_time: data.custom_start_time,
+        custom_end_date: data.custom_end_date,
+        custom_end_time: data.custom_end_time,
+        custon_end_time: data.custon_end_time,
+        customer_details: data.customer_details,
+        scheduled_time: normalizeDateTimeInput(data.scheduled_time),
+        reference: 'Opportunity',
+        reference_to: (data.opportunity || me._currentOpportunityName || ''),
+      };
+
+      const insertAppointment = (doc) => {
+        frappe.call({
+          method: "frappe.client.insert",
+          args: {
+            doc,
+          },
+          callback: (r) => {
+            if (r.message) {
+              frappe.show_alert({ message: __("Appointment scheduled successfully"), indicator: "green" });
+              me.hidePanelForm();
+              me.loadPanelCards(type);
+              me.load_activity(data.opportunity);
+            }
+          },
+          error: () => {
+            frappe.msgprint(__("Failed to create appointment. Please try again."));
+          }
+        });
+      };
+
+      const opportunityName = String(data.opportunity || me._currentOpportunityName || "").trim();
+
+      frappe.model.with_doctype("Appointment").then(() => {
+        const appointmentMeta = frappe.get_meta("Appointment");
+        const hasField = (fieldname) => Boolean(
+          appointmentMeta?.fields?.some((df) => df.fieldname === fieldname)
+        );
+
+        if (opportunityName) {
+          if (hasField("custom_opportunity")) {
+            appointmentDoc.custom_opportunity = opportunityName;
+          } else if (hasField("opportunity")) {
+            appointmentDoc.opportunity = opportunityName;
+          }
+        }
+
+        insertAppointment(appointmentDoc);
+      }).catch(() => {
+        insertAppointment(appointmentDoc);
+      });
+    } else if (type === "Notes") {
+      this.createOpportunityCrmNote(data.opportunity, data.notes)
+        .then(() => {
+          frappe.show_alert({ message: __("Note created successfully"), indicator: "green" });
+          me.hidePanelForm();
+          me.loadPanelCards(type);
+          me.load_activity(data.opportunity);
+        })
+        .catch(() => {
+          frappe.msgprint(__("Failed to create note. Please try again."));
+        });
+    }
+  }
+
+  createOpportunityCrmNote(opportunityName, noteHtml) {
+    return frappe.db.get_doc(OPP_CFG.DOCTYPE, opportunityName).then((doc) => {
+      doc.notes = Array.isArray(doc.notes) ? doc.notes : [];
+      doc.notes.push({
+        doctype: "CRM Note",
+        note: noteHtml,
+        added_by: frappe.session.user_fullname || frappe.session.user,
+        added_on: frappe.datetime.now_datetime(),
+      });
+      return frappe.call({
+        method: "frappe.client.save",
+        args: { doc },
+      });
+    });
+  }
+
+  updateOpportunityCrmNote(noteName, noteHtml, opportunityName) {
+    return frappe.db.get_doc(OPP_CFG.DOCTYPE, opportunityName).then((doc) => {
+      const rows = Array.isArray(doc.notes) ? doc.notes : [];
+      const row = rows.find((entry) => entry.name === noteName);
+      if (!row) {
+        throw new Error("CRM Note row not found");
+      }
+      row.note = noteHtml;
+      return frappe.call({
+        method: "frappe.client.save",
+        args: { doc },
+      });
+    });
+  }
+
+  deleteOpportunityCrmNote(noteName, opportunityName) {
+    return frappe.db.get_doc(OPP_CFG.DOCTYPE, opportunityName).then((doc) => {
+      const rows = Array.isArray(doc.notes) ? doc.notes : [];
+      doc.notes = rows.filter((entry) => entry.name !== noteName);
+      return frappe.call({
+        method: "frappe.client.save",
+        args: { doc },
+      });
+    });
+  }
+
+  clearPanelForm() {
+    $("#panel-call-subject").val("");
+    $("#panel-call-status").val("Scheduled");
+    $("#panel-call-start-date").val("");
+    $("#panel-call-start-time").val("");
+    $("#panel-call-end-date").val("");
+    $("#panel-call-end-time").val("");
+    $("#panel-call-related-to").val("");
+    $("#panel-call-name1").val("");
+    $("#panel-call-description").val("");
+    $("#panel-call-sales-team").val("");
+
+    $("#panel-datetime").val("");
+    $("#panel-assignee").val("");
+    $("#panel-notes").val("");
+
+    $("#panel-appointment-with").val("Customer");
+    $("#panel-party").val("");
+    $("#panel-customer-name").val("");
+    $("#panel-customer-phone-number").val("");
+    $("#panel-customer-email").val("");
+    this.setPanelParticipantValues([]);
+    $("#panel-custom-start-date").val("");
+    $("#panel-custom-start-time").val("");
+    $("#panel-custom-end-date").val("");
+    $("#panel-custom-end-time").val("");
+    $("#panel-customer-details").val("");
+    $("#panel-scheduled-time").val("");
+
+    if (this._panelNotesEditor && this._panelNotesEditor.set_value) {
+      this._panelNotesEditor.set_value("");
+    }
+  }
+
+  initPanelDefaults() {
+    const now = new Date();
+    const end = new Date(now.getTime() + (30 * 60 * 1000));
+
+    const fmtDate = (dt) => {
+      const year = dt.getFullYear();
+      const month = String(dt.getMonth() + 1).padStart(2, "0");
+      const day = String(dt.getDate()).padStart(2, "0");
+      return `${year}-${month}-${day}`;
+    };
+
+    const fmtTime = (dt) => {
+      const hours = String(dt.getHours()).padStart(2, "0");
+      const minutes = String(dt.getMinutes()).padStart(2, "0");
+      return `${hours}:${minutes}`;
+    };
+
+    const opportunityTitle = (this._currentOpportunityDoc?.[OPP_CFG.TITLE_FIELD] || this._currentOpportunityName || "").trim();
+    const relatedTo = this._currentContactId ? "Contact" : (this._currentPartyName ? "Customer" : "");
+    const relatedName = relatedTo === "Contact" ? this._currentContactId : (this._currentPartyName || "");
+    const defaultSalesPerson = (this._currentSalesTeamSummary?.[0]?.sales_person || "").trim();
+    const defaultCustomerName = (this._currentPartyName || "").trim();
+    const defaultCustomerEmail = (
+      this._currentOpportunityDoc?.contact_email
+      || this._currentOpportunityDoc?.email_id
+      || this._currentOpportunityDoc?.customer_email
+      || ""
+    ).trim();
+    const defaultCustomerPhone = (
+      this._currentOpportunityDoc?.contact_mobile
+      || this._currentOpportunityDoc?.mobile_no
+      || this._currentOpportunityDoc?.phone
+      || ""
+    ).trim();
+
+    $("#panel-call-subject").val(opportunityTitle ? `Call: ${opportunityTitle}` : "");
+    $("#panel-call-status").val("Scheduled");
+    $("#panel-call-start-date").val(fmtDate(now));
+    $("#panel-call-start-time").val(fmtTime(now));
+    $("#panel-call-end-date").val(fmtDate(end));
+    $("#panel-call-end-time").val(fmtTime(end));
+    $("#panel-call-related-to").val(relatedTo);
+    $("#panel-call-name1").val(relatedName);
+    $("#panel-call-sales-team").val(defaultSalesPerson);
+
+    // Set default assignee to current user
+    $("#panel-assignee").val(frappe.session.user);
+
+    // Set default datetime to current time
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const hours = String(now.getHours()).padStart(2, '0');
+    const minutes = String(now.getMinutes()).padStart(2, '0');
+    const datetimeLocal = `${year}-${month}-${day}T${hours}:${minutes}`;
+    $("#panel-datetime").val(datetimeLocal);
+
+    const endYear = end.getFullYear();
+    const endMonth = String(end.getMonth() + 1).padStart(2, '0');
+    const endDay = String(end.getDate()).padStart(2, '0');
+    const endHours = String(end.getHours()).padStart(2, '0');
+    const endMinutes = String(end.getMinutes()).padStart(2, '0');
+    const endDatetimeLocal = `${endYear}-${endMonth}-${endDay}T${endHours}:${endMinutes}`;
+
+    $("#panel-appointment-with").val("Customer");
+    $("#panel-party").val(defaultCustomerName);
+    $("#panel-customer-name").val(defaultCustomerName);
+    $("#panel-customer-phone-number").val(defaultCustomerPhone);
+    $("#panel-customer-email").val(defaultCustomerEmail);
+    this.ensurePanelParticipantUsers().then(() => {
+      const currentUser = (frappe.session.user || "").trim();
+      const availableValues = new Set(
+        (this._panelParticipantUsers || []).map((user) => String(user?.user_id || user?.email || "").trim()).filter(Boolean)
+      );
+
+      if (currentUser && availableValues.has(currentUser)) {
+        this.setPanelParticipantValues([currentUser]);
+      } else {
+        this.setPanelParticipantValues([]);
+      }
+    });
+    $("#panel-custom-start-date").val(fmtDate(now));
+    $("#panel-custom-start-time").val(fmtTime(now));
+    $("#panel-custom-end-date").val(fmtDate(end));
+    $("#panel-custom-end-time").val(fmtTime(end));
+    $("#panel-scheduled-time").val(datetimeLocal);
+    $("#panel-customer-details").val("");
+  }
+
+
+  activatePanelTab(type = "Notes") {
+    const sectionKey = String(type || "Notes").toLowerCase();
+    const loadType = type === "Calls" ? "Call" : type === "Appointments" ? "Appointment" : type;
+    const $panel = $(".detail-panel, .ticket-detail-panel").first();
+    if (!$panel.length) return;
+
+    const $tab = $panel.find(`.panel__tabs .ptab[data-type='${type}']`).first();
+    const $section = $panel.find(`#ticket-activity-${sectionKey}-section`);
+
+    $panel.find(".ptab").removeClass("is-active");
+    if ($tab.length) $tab.addClass("is-active");
+    $panel.find(".ticket-panel-section").addClass("d-none");
+    if ($section.length) $section.removeClass("d-none");
+    $panel.find("#ticket-panel-subtitle").text(type);
+    if (typeof this.loadPanelCards === "function") {
+      this.loadPanelCards(loadType);
+    }
+  }
+
+
+
+
+
+  // -------- FILTERS / PAGING --------
+  bindPaginationEvents() {
+    const wrapper = this.page.wrapper[0] || this.page.wrapper;
+    let btns = wrapper.querySelectorAll(".btn-paging");
+
+    // reset listeners
+    btns.forEach(b => b.replaceWith(b.cloneNode(true)));
+    btns = wrapper.querySelectorAll(".btn-paging");
+
+    btns.forEach(btn => {
+      btn.addEventListener("click", async () => {
+        btns.forEach(b => { b.classList.remove("btn-info", "active-pagination"); b.style.backgroundColor = ""; b.style.color = ""; });
+        btn.classList.add("btn-info", "active-pagination");
+        btn.style.backgroundColor = "#6C5CE7";
+        btn.style.color = "white";
+        this.page_length = parseInt(btn.dataset.value, 10);
+        await this.fetch_list_data({ reset: true, saved_filters: this.saved_filters });
+      });
+    });
+
+    // restore from localStorage
+    const saved = localStorage.getItem(OPP_CFG.LS.page_len);
+    this.page_length = saved ? parseInt(saved, 10) : 20;
+    const activeBtn = wrapper.querySelector(`.btn-paging[data-value="${this.page_length}"]`);
+    if (activeBtn) {
+      activeBtn.classList.add("btn-info", "active-pagination");
+      activeBtn.style.backgroundColor = "#6C5CE7";
+      activeBtn.style.color = "white";
+    }
+
+    const loadMoreBtn = wrapper.querySelector(".btn-more");
+    if (loadMoreBtn) {
+      loadMoreBtn.addEventListener("click", async () => {
+        loadMoreBtn.classList.add("active-pagination");
+        loadMoreBtn.style.backgroundColor = "#E7E5F9";
+        loadMoreBtn.style.color = "black";
+        await this.fetch_list_data({ reset: false, saved_filters: this.saved_filters });
+        setTimeout(() => {
+          loadMoreBtn.classList.remove("active-pagination");
+          loadMoreBtn.style.backgroundColor = "";
+          loadMoreBtn.style.color = "";
+        }, 400);
+      });
+    }
+  }
+
+  bindFilterEvents() {
+    const me = this;
+    const wrapper = this.page.wrapper[0] || this.page.wrapper;
+
+    // ========= CONFIG =========
+    const DOCTYPE = me.filter_doctype || "Opportunity";
+    const LS_KEY = `${DOCTYPE.toLowerCase()}_theme_last_filters`;
+
+    const parseFiltersParam = (rawValue = "") => {
+      const raw = String(rawValue || "").trim();
+      if (!raw) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        try {
+          const decoded = decodeURIComponent(raw);
+          const parsed = JSON.parse(decoded);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+          return [];
+        }
+      }
+    };
+
+    // ========= BASIC FILTERS =========
+    const statusFilter = wrapper.querySelector('[data-table-filter="status"]')
+      || wrapper.querySelector('#filterStatus');
+    // const probabilityFilter = wrapper.querySelector('[data-table-filter="probability"]');
+
+    const filterButton = wrapper.querySelector('.filter-button');
+    const clearFilterButton = wrapper.querySelector('.filter-x-button');
+
+    me.updateAdvancedFilterButtonCount();
+
+    // ========= OWNER DROPDOWN =========
+    // ========= OWNER DROPDOWN =========
+    const ownerChip = document.getElementById("filterowner");
+    const dropdown = document.getElementById("owner-dropdown");
+    const search = document.getElementById("owner-search-dropdown");
+
+    me.selectedOwners = Array.isArray(me.selectedOwners) ? me.selectedOwners : [];
+
+    // Place and flip the dropdown depending on space
+    const placeOwnerDropdown = () => {
+      if (!ownerChip || !dropdown || dropdown.style.display === "none") return;
+      const rect = ownerChip.getBoundingClientRect();
+      const vh = window.innerHeight;
+      // Ensure dropdown isn't narrower than trigger
+      dropdown.style.minWidth = rect.width + "px";
+
+      // Flip above when not enough room below
+      const belowSpace = vh - rect.bottom;
+      const want = Math.min(vh * 0.5, 360) + 48; // list + sticky search approx
+      if (belowSpace < want && rect.top > want) {
+        dropdown.classList.add("owner-menu--above");
+      } else {
+        dropdown.classList.remove("owner-menu--above");
+      }
+    };
+
+    ownerChip?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = dropdown.style.display === "block";
+      dropdown.style.display = open ? "none" : "block";
+      if (!open) {
+        if (search) { search.value = ""; setTimeout(() => search.focus(), 20); }
+        me.renderOwners("");        // fresh paint
+        placeOwnerDropdown();       // position smartly
+      }
+    });
+
+    // Close on outside click
+    document.addEventListener("click", (e) => {
+      if (!dropdown || dropdown.style.display === "none") return;
+      if (dropdown.contains(e.target) || ownerChip.contains(e.target)) return;
+      dropdown.style.display = "none";
+    });
+
+    // Keep position on resize/scroll
+    window.addEventListener("resize", placeOwnerDropdown, { passive: true });
+    window.addEventListener("scroll", placeOwnerDropdown, { passive: true });
+
+    // Debounced search
+    const debounce1 = (fn, ms = 180) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+    search?.addEventListener("input", debounce1((e) => {
+      e.stopPropagation();
+      me.renderOwners(e.target.value || "");
+    }, 180));
+
+    // Optional: close with Escape
+    dropdown?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        dropdown.style.display = "none";
+        ownerChip?.focus?.();
+      }
+    });
+
+    // IMPORTANT: remove old checkbox-based change listener if present,
+    // because your renderOwners() uses clickable <div> rows (no inputs).
+    // If you kept a `dropdown.addEventListener("change", ...)` for ".owner-option",
+    // please delete that block.
+
+    // ========= ENTITY + DATE FILTERS =========
+    const createdFrom = wrapper.querySelector('[data-table-filter="created_from"]');
+    const createdTo = wrapper.querySelector('[data-table-filter="created_to"]');
+    const modifiedFrom = wrapper.querySelector('[data-table-filter="modified_from"]');
+    const modifiedTo = wrapper.querySelector('[data-table-filter="modified_to"]');
+    const closeFrom = wrapper.querySelector('[data-table-filter="close_from"]');
+    const closeTo = wrapper.querySelector('[data-table-filter="close_to"]');
+
+    const dealMin = wrapper.querySelector('[data-table-filter="deal_min"]');
+    const dealMax = wrapper.querySelector('[data-table-filter="deal_max"]');
+
+    const customerInput = wrapper.querySelector('[data-table-filter="customer"]')
+      || wrapper.querySelector('[data-table-filter="account"]');
+    const contactInput = wrapper.querySelector('[data-table-filter="contact"]');
+    const industrySel = wrapper.querySelector('[data-table-filter="industry"]');
+    const regionSel = wrapper.querySelector('[data-table-filter="region"]');
+    const productSel = wrapper.querySelector('[data-table-filter="product"]');
+    const tagsInput = wrapper.querySelector('[data-table-filter="tags"]');
+
+    // ========= HELPERS =========
+    const debounce = (fn, wait = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), wait); }; };
+    const parseNumber = (el) => el && el.value ? Number(el.value.replace(/,/g, '')) : null;
+    const asDate = (el) => (el && el.value) ? el.value : "";
+
+    // ========= CUSTOMER DROPDOWN =========
+    const $customerInput = $(customerInput || []);
+    const $customerDropdown = $("#customer-dropdown");
+    const $customerOptions = $("#customer-options-dropdown");
+
+    const placeCustomerDropdown = () => {
+      if (!customerInput || !$customerDropdown.length || !$customerDropdown.is(":visible")) return;
+      const rect = customerInput.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const belowSpace = vh - rect.bottom;
+      const want = Math.min(vh * 0.45, 300);
+      if (belowSpace < want && rect.top > want) {
+        $customerDropdown.addClass("customer-menu--above");
+      } else {
+        $customerDropdown.removeClass("customer-menu--above");
+      }
+    };
+
+    const closeCustomerDropdown = () => {
+      $customerDropdown.hide();
+    };
+
+    const openCustomerDropdown = () => {
+      if (!$customerDropdown.length) return;
+      $customerDropdown.show();
+      placeCustomerDropdown();
+    };
+
+    const fetchCustomerSuggestions = async (text = "") => {
+      try {
+        const r = await frappe.call({
+          method: OPP_CFG.API.get_customer_options,
+          args: { search_text: text || "", limit: 20 },
+        });
+        const rows = r?.message;
+        return Array.isArray(rows) ? rows : [];
+      } catch (e) {
+        return [];
+      }
+    };
+
+    const renderCustomerSuggestions = async (text = "") => {
+      if (!$customerOptions.length) return;
+      const values = await fetchCustomerSuggestions(text);
+      if (!values.length) {
+        $customerOptions.html('<div class="customer-option-empty">No customers found</div>');
+        return;
+      }
+      $customerOptions.html(values.map((value) => {
+        const raw = String(value || "");
+        const label = frappe.utils.escape_html(raw);
+        const encoded = encodeURIComponent(raw);
+        return `<div class="customer-option" data-value="${encoded}" title="${label}">${label}</div>`;
+      }).join(""));
+    };
+
+    const onCustomerInput = debounce(async () => {
+      if (!customerInput) return;
+      me.active_customer = (customerInput.value || "").trim();
+      fetchWithFilters();
+      updateUrl();
+      await renderCustomerSuggestions(me.active_customer);
+      openCustomerDropdown();
+    }, 260);
+
+    $customerInput.off("focus.customerFilter input.customerFilter keydown.customerFilter");
+    $customerInput.on("focus.customerFilter", async () => {
+      await renderCustomerSuggestions((customerInput?.value || "").trim());
+      openCustomerDropdown();
+    });
+    $customerInput.on("input.customerFilter", () => {
+      onCustomerInput();
+    });
+    $customerInput.on("keydown.customerFilter", (e) => {
+      if (e.key === "Escape") closeCustomerDropdown();
+      if (e.key === "Enter") {
+        me.active_customer = (customerInput?.value || "").trim();
+        fetchWithFilters();
+        updateUrl();
+        closeCustomerDropdown();
+      }
+    });
+
+    $customerOptions.off("click.customerFilter").on("click.customerFilter", ".customer-option", function () {
+      const val = decodeURIComponent(String($(this).data("value") || "")).trim();
+      if (customerInput) customerInput.value = val;
+      me.active_customer = val;
+      fetchWithFilters();
+      updateUrl();
+      closeCustomerDropdown();
+    });
+
+    $(document).off("mousedown.customerFilter").on("mousedown.customerFilter", (e) => {
+      const inWrapper = $(e.target).closest(".customer-dropdown-wrapper").length;
+      if (!inWrapper) closeCustomerDropdown();
+    });
+    $(window).off("resize.customerFilter scroll.customerFilter");
+    $(window).on("resize.customerFilter", placeCustomerDropdown);
+    $(window).on("scroll.customerFilter", placeCustomerDropdown);
+
+    function validateRanges() {
+      const min = parseNumber(dealMin);
+      const max = parseNumber(dealMax);
+      if (min != null && max != null && min > max) {
+        me.showToast?.("Deal min cannot exceed max", "warning");
+        return false;
+      }
+      const ranges = [
+        { from: asDate(createdFrom), to: asDate(createdTo), name: "Created" },
+        { from: asDate(modifiedFrom), to: asDate(modifiedTo), name: "Modified" },
+        { from: asDate(closeFrom), to: asDate(closeTo), name: "Expected Close" }
+      ];
+      for (let r of ranges) {
+        if (r.from && r.to && r.from > r.to) {
+          me.showToast?.(`${r.name}: start > end`, "warning");
+          return false;
+        }
+      }
+      return true;
+    }
+
+    // ========= BUILD BASIC FILTERS =========
+    function basicFilters() {
+      const f = [];
+      const F = (field, op, val) => f.push([DOCTYPE, field, op, val]);
+
+      if (me.active_status) F("status", "=", me.active_status);
+
+      // if (me.active_probability) {
+      //   const m = String(me.active_probability).match(/^(\d+)\s*-\s*(\d+)$/);
+      //   if (m) F("probability", "between", [Number(m[1]), Number(m[2])]);
+      //   else   F("probability", "=", Number(me.active_probability));
+      // }
+
+      if (me.selectedOwners.length)
+        F("owner", "in", me.selectedOwners);
+
+      if (asDate(createdFrom)) F("creation", ">=", asDate(createdFrom));
+      if (asDate(createdTo)) F("creation", "<=", asDate(createdTo));
+      if (asDate(modifiedFrom)) F("modified", ">=", asDate(modifiedFrom));
+      if (asDate(modifiedTo)) F("modified", "<=", asDate(modifiedTo));
+      if (asDate(closeFrom)) F("expected_closing", ">=", asDate(closeFrom));
+      if (asDate(closeTo)) F("expected_closing", "<=", asDate(closeTo));
+
+      const dmin = parseNumber(dealMin), dmax = parseNumber(dealMax);
+      if (dmin != null) F("amount", ">=", dmin);
+      if (dmax != null) F("amount", "<=", dmax);
+
+      const customerValue = me.active_customer || me.active_account || "";
+      if (customerValue) F("party_name", "like", `%${customerValue}%`);
+      if (me.active_contact) F("contact_person", "like", `%${me.active_contact}%`);
+      if (me.active_industry) F("industry", "=", me.active_industry);
+      if (me.active_region) F("territory", "=", me.active_region);
+      if (me.active_product) F("item_group", "=", me.active_product);
+      if (me.active_tags) F("_user_tags", "like", `%${me.active_tags}%`);
+
+      return f;
+    }
+
+    function fetchWithFilters() {
+      const merged = [...basicFilters(), ...(me.saved_filters || [])];
+      me.fetch_list_data({
+        reset: true,
+        saved_filters: merged,
+        override_filters: {
+          status: me.active_status || "",
+          // probability: me.active_probability || "",
+          owners: me.selectedOwners
+        }
+      });
+    }
+    me._fetchWithFilters = fetchWithFilters;
+
+    function updateUrl() {
+      // Start from a clean URL (pathname only) so no stale params from previous state survive.
+      const newUrl = new URL(window.location.pathname, window.location.origin);
+      const params = {
+        status: me.active_status || "",
+        // probability: me.active_probability || "",
+        owners: me.selectedOwners.join(","),
+        created_from: asDate(createdFrom),
+        created_to: asDate(createdTo),
+        modified_from: asDate(modifiedFrom),
+        modified_to: asDate(modifiedTo),
+        close_from: asDate(closeFrom),
+        close_to: asDate(closeTo),
+        deal_min: parseNumber(dealMin) ?? "",
+        deal_max: parseNumber(dealMax) ?? "",
+        customer: customerInput?.value || "",
+        contact: contactInput?.value || "",
+        industry: industrySel?.value || "",
+        region: regionSel?.value || "",
+        product: productSel?.value || "",
+        tags: tagsInput?.value || ""
+      };
+
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== "" && v !== null && v !== undefined) newUrl.searchParams.set(k, v);
+      });
+
+      if (me.saved_filters?.length)
+        newUrl.searchParams.set("filters", JSON.stringify(me.saved_filters));
+
+      window.history.replaceState({}, "", newUrl.toString());
+      try {
+        if (newUrl.search) localStorage.setItem(OPP_CFG.LS.last_filters, newUrl.search);
+        else localStorage.removeItem(OPP_CFG.LS.last_filters);
+      } catch { }
+      // Count all active basic params + advanced filters for accurate button label.
+      const basicCount = Object.values(params).filter(v => v !== "" && v !== null && v !== undefined).length;
+      const advCount = Array.isArray(me.saved_filters) ? me.saved_filters.length : 0;
+      me.updateAdvancedFilterButtonCount(basicCount + advCount);
+    }
+
+    // ========= LISTENERS =========
+
+    statusFilter?.addEventListener("change", () => {
+      me.active_status = statusFilter.value || "";
+      fetchWithFilters();
+      updateUrl();
+    });
+
+    // probabilityFilter?.addEventListener("change", () => {
+    //   me.active_probability = probabilityFilter.value || "";
+    //   fetchWithFilters();
+    //   updateUrl();
+    // });
+
+    const onDate = () => {
+      if (!validateRanges()) return;
+      fetchWithFilters();
+      updateUrl();
+    };
+
+    [createdFrom, createdTo, modifiedFrom, modifiedTo, closeFrom, closeTo]
+      .forEach(el => el?.addEventListener("change", onDate));
+
+    const onDeal = () => {
+      if (!validateRanges()) return;
+      fetchWithFilters();
+      updateUrl();
+    };
+    dealMin?.addEventListener("input", onDeal);
+    dealMax?.addEventListener("input", onDeal);
+
+    const bindText = (key, el) =>
+      el?.addEventListener("input", debounce(() => {
+        me[key] = el.value.trim();
+        fetchWithFilters();
+        updateUrl();
+      }, 300));
+
+    bindText("active_customer", customerInput);
+    bindText("active_contact", contactInput);
+    bindText("active_tags", tagsInput);
+
+    industrySel?.addEventListener("change", () => { me.active_industry = industrySel.value; fetchWithFilters(); updateUrl(); });
+    regionSel?.addEventListener("change", () => { me.active_region = regionSel.value; fetchWithFilters(); updateUrl(); });
+    productSel?.addEventListener("change", () => { me.active_product = productSel.value; fetchWithFilters(); updateUrl(); });
+
+    // ========= ADVANCED FILTER POPUP (unchanged) =========
+    const advancedFilterForm = $(wrapper).find('.advanced-filter-form, .filter-section, .filter-container').first().length
+      ? $(wrapper).find('.advanced-filter-form, .filter-section, .filter-container').first()
+      : $(wrapper);
+
+    advancedFilterForm.find(".filter-button").on("click", async function (evt) {
+      me._suspend_on_change = true;
+      evt.preventDefault(); evt.stopPropagation();
+
+      const $btn = $(this);
+      if ($btn.data("bs.popover")) {
+        me.closeListFilterUi();
+        return;
+      }
+
+      me.closeListFilterUi();
+
+      let popover_content = $('<div class="filter-area">');
+      await frappe.model.with_doctype(DOCTYPE);
+
+      let FG = new frappe.ui.FilterGroup({
+        parent: popover_content,
+        doctype: DOCTYPE,
+        on_change: function () {
+          if (me._suspend_on_change) return;
+          me.saved_filters = FG.get_filters();
+          const filterCount = me.saved_filters ? (Array.isArray(me.saved_filters) ? me.saved_filters.length : 0) : 0;
+          fetchWithFilters();
+          updateCount($btn, filterCount);
+          updateUrl();
+        }
+      });
+
+      FG.update_filter_button = function () { };
+
+      let lastDownInsidePopover = false;
+      let lastDownOnRemove = false;
+
+      function isDatepickerNode(node) {
+        if (!node) return false;
+        return !!node.closest && !!node.closest(
+          '.flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker'
+        );
+      }
+
+      function onDocMouseDownCapture(ev) {
+        const inside = !!ev.target.closest(".filter-popover");
+        const onRemove = !!ev.target.closest(".filter-popover .filter-remove, .filter-popover .remove-filter");
+        const clickedDatepicker =
+          isDatepickerNode(ev.target) ||
+          (ev.composedPath && ev.composedPath().some(n => n && n.classList && (
+            n.classList.contains('flatpickr-calendar') ||
+            n.classList.contains('ui-datepicker') ||
+            n.classList.contains('datepicker') ||
+            n.classList.contains('bootstrap-datetimepicker-widget') ||
+            n.classList.contains('pika-single') ||
+            n.classList.contains('daterangepicker')
+          )));
+        lastDownInsidePopover = inside || clickedDatepicker;
+        lastDownOnRemove = onRemove;
+      }
+
+      function onDatepickerPointerDown(ev) {
+        if (isDatepickerNode(ev.target)) lastDownInsidePopover = true;
+      }
+
+      document.addEventListener("mousedown", onDocMouseDownCapture, true);
+      document.addEventListener("pointerdown", onDatepickerPointerDown, true);
+
+      popover_content.on("pointerdown", ".filter-remove, .remove-filter", function (ev) {
+        ev.stopPropagation();
+        lastDownInsidePopover = true;
+        lastDownOnRemove = true;
+      });
+
+      setTimeout(() => {
+        if (me.saved_filters.length) FG.add_filters(me.saved_filters);
+        else FG.add_filter(DOCTYPE, "name", "=", "", false);
+      }, 0);
+
+      const footer = $(`
+				<div class="filter-action-buttons mt-1 d-flex justify-content-between align-items-center">
+					<button type="button" class="text-muted add-filter btn btn-xs">+ Add a Filter</button>
+					<div>
+						<button type="button" class="btn btn-secondary btn-xs clear-filters mr-2">Clear</button>
+						<button type="button" class="btn btn-primary btn-xs apply-filters">Apply</button>
+					</div>
+				</div>
+			`);
+
+      popover_content.find(".filter-action-buttons").remove();
+      popover_content.append(footer);
+
+      footer.find(".add-filter").on("click", () => FG.add_filter(DOCTYPE, "name", "=", "", false));
+
+      footer.find(".clear-filters").on("click", () => {
+        FG.clear_filters();
+        FG.toggle_empty_filters(true);
+        me.saved_filters = [];
+        me._suspend_on_change = false;
+        fetchWithFilters();
+        updateCount($btn, 0);
+        updateUrl();
+        me.scheduleFilterCountSync();
+        closePopover($btn);
+      });
+
+      footer.find(".apply-filters").on("click", () => {
+        me.saved_filters = FG.get_filters();
+        const filterCount = me.saved_filters ? (Array.isArray(me.saved_filters) ? me.saved_filters.length : 0) : 0;
+        me._suspend_on_change = false;
+        fetchWithFilters();
+        updateCount($btn, filterCount);
+        updateUrl();
+        me.scheduleFilterCountSync();
+        closePopover($btn);
+      });
+
+      $btn.popover({
+        html: true,
+        placement: "bottom",
+        content: popover_content,
+        trigger: "manual",
+        container: document.body,
+        template: `
+        <div class="popover filter-popover fade bs-popover-bottom" role="tooltip">
+          <div class="arrow"></div>
+          <div class="popover-body popover-content"></div>
+        </div>
+      `,
+        popperConfig: {
+          modifiers: [
+            { name: 'offset', options: { offset: [0, 4] } },
+            { name: 'preventOverflow', options: { padding: 10, altBoundary: true } }
+          ]
+        }
+      }).popover("show");
+
+      function isInsidePopoverOrBtn(event) {
+        if ($(event.target).closest(".filter-popover, .filter-button").length) return true;
+        const oe = event.originalEvent || event;
+        if (oe && typeof oe.composedPath === "function") {
+          const path = oe.composedPath();
+          if (path.some(node => node && node.classList && (
+            node.classList.contains('filter-popover') ||
+            node.classList.contains('filter-button') ||
+            node.classList.contains('flatpickr-calendar') ||
+            node.classList.contains('ui-datepicker') ||
+            node.classList.contains('datepicker') ||
+            node.classList.contains('bootstrap-datetimepicker-widget') ||
+            node.classList.contains('pika-single') ||
+            node.classList.contains('daterangepicker')
+          ))) return true;
+        }
+        if (isDatepickerNode(event.target)) return true;
+        return false;
+      }
+
+      const onDocClick = function (event) {
+        if (lastDownOnRemove || lastDownInsidePopover || isInsidePopoverOrBtn(event)) {
+          lastDownOnRemove = false;
+          return;
+        }
+        closePopover($btn);
+      };
+
+      $(document).on("click.filterPopover", onDocClick);
+      $btn.data("guardHandlers", { onDocClick, onDocMouseDownCapture, onDatepickerPointerDown });
+
+      function closePopover($b) {
+        teardownGuards($b);
+        try { $b.popover("dispose"); } catch (e) { /* noop */ }
+        $(".filter-popover").remove();
+      }
+
+      function teardownGuards($b) {
+        const g = $b.data("guardHandlers");
+        if (g) {
+          $(document).off("click.filterPopover", g.onDocClick);
+          document.removeEventListener("mousedown", g.onDocMouseDownCapture, true);
+          document.removeEventListener("pointerdown", g.onDatepickerPointerDown, true);
+          $b.removeData("guardHandlers");
+        }
+      }
+
+      function updateCount($b, c) {
+        const safe = Number(c) || 0;
+        const next = safe > 0 ? `Filters (${safe})` : "Filters";
+        const $label = $b?.find?.(".button-label");
+        if ($label?.length) {
+          $label.text(next);
+        }
+        $b?.attr?.("data-filter-count", String(safe));
+        $b?.attr?.("title", next);
+        me.updateAdvancedFilterButtonCount(c);
+      }
+    });
+
+    // ========= CLEAR BUTTON =========
+    clearFilterButton?.addEventListener("click", () => {
+      me.closeListFilterUi();
+      me.saved_filters = [];
+      me.selectedOwners = [];
+      me.active_status = "";
+      me.active_customer = "";
+      me.active_account = "";
+      me.active_contact = "";
+      me.active_industry = "";
+      me.active_region = "";
+      me.active_product = "";
+      me.active_tags = "";
+      // me.active_probability="";
+      [
+        statusFilter, industrySel, regionSel, productSel,
+        createdFrom, createdTo, modifiedFrom, modifiedTo, closeFrom, closeTo,
+        dealMin, dealMax, customerInput, contactInput, tagsInput
+      ].forEach(el => { if (el) el.value = ""; });
+      me.updateOwnerChip();
+      me.renderOwners("");
+      me.updateAdvancedFilterButtonCount(0);
+      updateUrl();
+      me.scheduleFilterCountSync();
+      fetchWithFilters();
+    });
+  }
+
+  closeListFilterUi() {
+    const wrapper = this.page?.wrapper?.[0] || this.page?.wrapper || document;
+    const $wrapper = $(wrapper);
+
+    $wrapper.find(".filter-button").each((_, button) => {
+      const $button = $(button);
+      // Teardown per-button guard listeners (mousedown/pointerdown capture)
+      const g = $button.data("guardHandlers");
+      if (g) {
+        $(document).off("click.filterPopover", g.onDocClick);
+        document.removeEventListener("mousedown", g.onDocMouseDownCapture, true);
+        document.removeEventListener("pointerdown", g.onDatepickerPointerDown, true);
+        $button.removeData("guardHandlers");
+      }
+      if ($button.data("bs.popover")) {
+        try {
+          $button.popover("dispose");
+        } catch (err) {
+          // noop
+        }
+      }
+    });
+
+    $(document).off("click.filterPopover");
+    $(".filter-popover").remove();
+
+    const ownerDropdown = document.getElementById("owner-dropdown");
+    if (ownerDropdown) {
+      ownerDropdown.style.display = "none";
+      ownerDropdown.classList.remove("owner-menu--above");
+    }
+
+    const ownerSearch = document.getElementById("owner-search-dropdown");
+    if (ownerSearch) ownerSearch.value = "";
+
+    const $customerDropdown = $("#customer-dropdown");
+    if ($customerDropdown.length) {
+      $customerDropdown.hide().removeClass("customer-menu--above");
+    }
+  }
+
+  updateAdvancedFilterButtonCount(count = undefined) {
+    const wrapper = this.page.wrapper[0] || this.page.wrapper;
+
+    // Update every filter button in scope to avoid stale hidden-node targeting.
+    const $targetButtons = $(wrapper).find('.filter-button');
+    if (!$targetButtons.length) return;
+
+    let safeCount = (count !== undefined && count !== null && Number.isFinite(Number(count)))
+      ? Number(count)
+      : 0;
+
+    if (count === undefined || count === null || !Number.isFinite(Number(count))) {
+      try {
+        const params = new URLSearchParams(window.location.search || "");
+        const basicKeys = [
+          "status",
+          "customer",
+          "account",
+          "owners",
+          "created_from",
+          "created_to",
+          "modified_from",
+          "modified_to",
+          "close_from",
+          "close_to",
+          "deal_min",
+          "deal_max",
+          "contact",
+          "industry",
+          "region",
+          "product",
+          "tags",
+        ];
+
+        basicKeys.forEach((key) => {
+          const value = String(params.get(key) || "").trim();
+          if (value) safeCount += 1;
+        });
+
+        const rawFilters = String(params.get("filters") || "").trim();
+        if (rawFilters) {
+          let parsedFilters = [];
+          try {
+            const direct = JSON.parse(rawFilters);
+            parsedFilters = Array.isArray(direct) ? direct : [];
+          } catch (e) {
+            try {
+              const decoded = decodeURIComponent(rawFilters);
+              const decodedParsed = JSON.parse(decoded);
+              parsedFilters = Array.isArray(decodedParsed) ? decodedParsed : [];
+            } catch (err) {
+              parsedFilters = [];
+            }
+          }
+          safeCount += parsedFilters.length || (this.saved_filters || []).length;
+        } else {
+          safeCount += (this.saved_filters || []).length;
+        }
+      } catch (e) {
+        safeCount = (this.saved_filters || []).length;
+      }
+    }
+
+    const nextText = safeCount > 0 ? `Filters (${safeCount})` : "Filters";
+    $targetButtons.each((_, btn) => {
+      const $btn = $(btn);
+      const $label = $btn.find('.button-label');
+      if ($label.length) {
+        $label.text(nextText);
+      }
+      $btn.attr('data-filter-count', String(safeCount));
+      $btn.attr('title', nextText);
+    });
+
+    // Keep id-based nodes in sync when present.
+    $('#opp-filter-button-label').text(nextText);
+    $('#opp-filter-button').attr('data-filter-count', String(safeCount));
+    $('#opp-filter-button').attr('title', nextText);
+  }
+
+  scheduleFilterCountSync() {
+    [0, 80, 240].forEach((delay) => {
+      setTimeout(() => {
+        this.updateAdvancedFilterButtonCount();
+      }, delay);
+    });
+  }
+
+
+  updateOwnerChip() {
+    const display = document.getElementById("owner-display");
+    if (!display) return;
+
+    const selected = this.selectedOwners || [];
+    const allOwners = this.allOwners || [];
+
+    if (selected.length === 0) {
+      display.textContent = "working agents";
+      const container = document.getElementById("filterworkingagent");
+      if (container) container.classList.add("placeholder");
+    } else if (selected.length === 1) {
+      const owner = allOwners.find(a => (a.value || a) === selected[0]);
+      const label = typeof owner === "string" ? owner : (owner?.label || owner?.value || selected[0]);
+      display.textContent = label;
+      const container = document.getElementById("filterowner");
+      if (container) container.classList.remove("placeholder");
+    } else {
+      display.textContent = `${selected.length} owners selected`;
+      const container = document.getElementById("filterowner");
+      if (container) container.classList.remove("placeholder");
+    }
+  }
+
+
+  initializeOwnerDropdown() {
+    this.updateOwnerChip(); // initial text
+    this.renderOwners("");  // initial list
+  }
+
+  renderOwners(filterText = "") {
+    const list = document.getElementById("owner-options-dropdown");
+    if (!list) return;
+    list.innerHTML = "";
+
+    const term = (filterText || "").toLowerCase();
+    const all = this.allOwners || [];
+    let has = false;
+
+    all.forEach(o => {
+      const val = typeof o === "string" ? o : (o.value ?? "");
+      const lbl = typeof o === "string" ? o : (o.label ?? val);
+      if (term && !String(lbl).toLowerCase().includes(term)) return;
+
+      has = true;
+      const isSelected = this.selectedOwners.includes(val);
+
+      const row = document.createElement("div");
+      row.className = "working-agent-option" + (isSelected ? " is-selected" : "");
+      row.setAttribute("data-owner", val);
+
+      // name label
+      const label = document.createElement("span");
+      label.className = "owner-name";
+      label.textContent = lbl;
+
+      // right-side check icon (only visible when selected by CSS)
+      const check = document.createElement("i");
+      check.className = "owner-check fa fa-check";
+
+      row.appendChild(label);
+      row.appendChild(check);
+
+      // hover color handled purely by CSS; click toggles selection
+      row.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const idx = this.selectedOwners.indexOf(val);
+        if (idx >= 0) this.selectedOwners.splice(idx, 1);
+        else this.selectedOwners.push(val);
+
+        // visual state
+        const sel = this.selectedOwners.includes(val);
+        row.classList.toggle("is-selected", sel);
+
+        // update chip + query
+        this.updateOwnerChip();
+        this.updateUrl();
+        if (typeof this._fetchWithFilters === "function") {
+          this._fetchWithFilters();
+        } else {
+          this.fetch_list_data({ reset: true, saved_filters: this.saved_filters });
+        }
+      });
+
+      list.appendChild(row);
+    });
+
+    if (!has) {
+      const empty = document.createElement("div");
+      empty.textContent = "No owners found";
+      empty.style.cssText = "padding: 20px 12px; text-align:center; color:#999; font-size:13px;";
+      list.appendChild(empty);
+    }
+  }
+
+  updateOwnerChip() {
+    const chip = document.getElementById("owner-display");
+    const container = document.getElementById("filterowner");
+    if (!chip || !container) return;
+    if (!this.selectedOwners.length) {
+      chip.textContent = "owners";
+      container.classList.add("placeholder");
+    } else if (this.selectedOwners.length === 1) {
+      const sel = this.allOwners.find(o => (o.value || o) === this.selectedOwners[0]);
+      chip.textContent = typeof sel === "string" ? sel : (sel?.label || sel?.value || this.selectedOwners[0]);
+      container.classList.remove("placeholder");
+    } else {
+      chip.textContent = `${this.selectedOwners.length} owners selected`;
+      container.classList.remove("placeholder");
+    }
+  }
+
+  // -------- URL sync + first fetch --------
+  applyUrlFilters() {
+    // restore from localStorage if URL empty
+    let qs = localStorage.getItem(OPP_CFG.LS.last_filters) || "";
+    if (!window.location.search && qs) {
+      window.history.replaceState({}, "", window.location.pathname + qs);
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("status") || "";
+    const customer = params.get("customer") || params.get("account") || "";
+    // const probability = params.get("probability") || "";
+    const owners_raw = params.get("owners") || "";
+    const owners = owners_raw ? owners_raw.split(",").map(v => v.trim()).filter(Boolean) : [];
+    const filters_encoded = params.get("filters") || "";
+
+    const wrapper = this.page.wrapper[0] || this.page.wrapper;
+    const statusSel = wrapper.querySelector('#filterStatus');
+    const customerInput = wrapper.querySelector('[data-table-filter="customer"]')
+      || wrapper.querySelector('[data-table-filter="account"]');
+    // const probSel = wrapper.querySelector('#filterProbability');
+    const owner = wrapper.querySelector('[data-table-range-filter="owner"]');
+
+    if (statusSel) { statusSel.value = status; if (!status) statusSel.classList.add("placeholder"); else statusSel.classList.remove("placeholder"); }
+    if (customerInput) { customerInput.value = customer; }
+    // if (probSel) { probSel.value = probability; if (!probability) probSel.classList.add("placeholder"); else probSel.classList.remove("placeholder"); }
+    if (owner) {
+      this.selectedOwners = owners;
+      this.updateOwnerChip();
+    }
+
+    this.active_status = status;
+    this.active_customer = customer;
+    // this.active_probability = probability;
+    this.selectedOwners = owners;
+    this.updateOwnerChip();
+
+    // advanced filters
+    this.saved_filters = [];
+    if (filters_encoded) {
+      try {
+        const parsed = JSON.parse(filters_encoded);
+        this.saved_filters = Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        try {
+          const decoded = decodeURIComponent(filters_encoded);
+          const parsed = JSON.parse(decoded);
+          this.saved_filters = Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+          console.warn("Failed to parse adv filters:", err);
+        }
+      }
+    }
+
+    this.updateAdvancedFilterButtonCount();
+    this.scheduleFilterCountSync();
+
+    if (typeof this._fetchWithFilters === "function") {
+      this._fetchWithFilters();
+    } else {
+      this.fetch_list_data({ reset: true, saved_filters: this.saved_filters });
+    }
+  }
+
+  updateUrl() {
+    try {
+      const newUrl = new URL(window.location.href);
+      // basic filters
+      if (this.active_status) newUrl.searchParams.set("status", this.active_status);
+      else newUrl.searchParams.delete("status");
+
+      if (this.active_customer) newUrl.searchParams.set("customer", this.active_customer);
+      else newUrl.searchParams.delete("customer");
+
+      // if (this.active_probability) newUrl.searchParams.set("probability", this.active_probability);
+      // else newUrl.searchParams.delete("probability");
+
+      if ((this.selectedOwners || []).length) {
+        newUrl.searchParams.set("owners", this.selectedOwners.join(","));
+      } else {
+        newUrl.searchParams.delete("owners");
+      }
+
+      // advanced filters (if you wire the popover, encode & set here)
+      if ((this.saved_filters || []).length) {
+        newUrl.searchParams.set("filters", JSON.stringify(this.saved_filters));
+      } else {
+        newUrl.searchParams.delete("filters");
+      }
+
+      window.history.replaceState({}, "", newUrl.toString());
+      this.updateAdvancedFilterButtonCount();
+      this.scheduleFilterCountSync();
+    } catch (err) {
+      console.error("URL update failed:", err);
+    }
+  }
+
+  // -------- HELPERS --------
+  initials(name) {
+    const p = (name || "User").trim().split(/\s+/);
+    return ((p[0]?.[0] || "U") + (p[p.length - 1]?.[0] || "")).toUpperCase();
+  }
+  formatModified(dateString) {
+    if (!dateString) return "";
+    const modifiedDate = new Date(dateString);
+    const now = new Date();
+    const diffMs = now - modifiedDate;
+    const seconds = Math.floor(diffMs / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    const months = Math.floor(days / 30);
+    const years = Math.floor(days / 365);
+    if (years > 0) return years + "y";
+    if (months > 0) return months + "m";
+    if (days > 0) return days + "d";
+    if (hours > 0) return hours + "h";
+    if (minutes > 0) return minutes + "m";
+    return seconds + "s";
+  }
+  formatDate(dateStr) {
+    if (!dateStr) return "";
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return "";
+    return `${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+      <small class="text-muted">${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>`;
+  }
+  getStageClass(stage) {
+    const normalized = String(stage || "").trim().toLowerCase();
+    if (!normalized) return "bg-light";
+    if (normalized === "open" || normalized.includes("proposal") || normalized.includes("prospecting")) return "open1";
+    if (normalized.includes("quotation")) return "pending";
+    if (normalized === "converted" || normalized.includes("closed won") || normalized === "won") return "resolved";
+    if (normalized === "lost" || normalized.includes("closed lost")) return "closed1";
+    if (normalized.includes("on hold") || normalized.includes("hold")) return "on_hold";
+    return "bg-light";
+  }
+
+  renderNotesList(notes) {
+    const $lists = $(".rightcol #notes-list, #mobile-sla-modal #notes-list, #main-notes-list");
+    if (!$lists.length) return;
+
+    if (!notes.length) {
+      $lists.html('<p class="mb-0 text-muted small">No notes added yet.</p>');
+      return;
+    }
+
+    const sortedNotes = [...notes].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+    const cardsHtml = sortedNotes.map((note) => {
+      const initials = (note.created_by || note.owner || '').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+      const timestamp = note.timestamp ? frappe.datetime.str_to_user(note.timestamp) : '';
+      const is_owner = frappe.session.user === note.owner;
+      const is_admin = frappe.session.user === 'Administrator';
+      const creatorName = frappe.utils.escape_html(note.created_by || note.owner || '');
+      const customRole = frappe.utils.escape_html(note.custom_role || '');
+      const noteBody = frappe.utils.escape_html(note.note || '').replace(/\n/g, '<br>');
+      const avatarInitials = frappe.utils.escape_html(initials || 'NA');
+      const action_buttons = `
+	            		${is_owner || is_admin ? `<button class="note-edit btn btn-sm btn-light border me-1" data-idx="${note.idx}" title="Edit note" aria-label="Edit note">✏️</button>` : ''}
+	            		${is_admin ? `<button class="note-delete btn btn-sm btn-light border text-danger" data-idx="${note.idx}" title="Delete note" aria-label="Delete note">🗑️</button>` : ''}
+        		`;
+      const user_avatar = `<div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold me-2 flex-shrink-0" style="width:32px;height:32px;">${avatarInitials}</div>`;
+
+      return `
+					<div class="note-card mb-2 p-2 border rounded bg-white">
+						<div class="d-flex justify-content-between align-items-start gap-2">
+							<div class="d-flex align-items-center flex-grow-1" style="min-width:0;">
+								${user_avatar}
+								<div class="flex-grow-1" style="min-width:0;">
+									<div class="text-muted text-truncate" title="${creatorName}">${creatorName}</div>
+									${customRole ? `<div class="small text-muted">${customRole}</div>` : ''}
+								</div>
+							</div>
+							<div class="d-flex align-items-center">${action_buttons}</div>
+						</div>
+						<div class="note-text p-2 mt-2 border rounded bg-light" style="max-height:180px;overflow:auto;">
+							${noteBody}
+						</div>
+						<div class="mt-2 d-flex justify-content-end">
+							<div class="small text-muted">${timestamp}</div>
+						</div>
+
+					</div>
+				`;
+    }).join("");
+
+    $lists.html(cardsHtml);
+  }
+
+
+  bindcallcardsEvents(opportunityName) {
+    const self = this;
+    const opportunity_name = opportunityName;
+
+    const callsCardBody = document.querySelector("#calls-card .card-body");
+    const loadMoreBtn = document.querySelector("#calls-card-load-more");
+    const MAX_VISIBLE_CALLS = 5;
+    let activeCallFilter = "all";
+
+    // ================= FETCH CALLS =================
+    frappe.call({
+      method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_permitted_call_list",
+      args: { opportunity_name },
+      callback: async function (r) {
+        const calls = r.message || [];
+        const normalizeStatus = (status) => (status || "").toLowerCase();
+        const getFilteredCalls = (filter) => {
+          if (filter === "all") return calls;
+          return calls.filter(c => normalizeStatus(c.status) === filter);
+        };
+
+        const updateCallTabCounts = () => {
+          const totalCount = calls.length;
+          const heldCount = calls.filter(c => normalizeStatus(c.status) === "held").length;
+          const scheduledCount = calls.filter(c => normalizeStatus(c.status) === "scheduled").length;
+          const cancelledCount = calls.filter(c => normalizeStatus(c.status) === "cancelled").length;
+
+          $("#calls-card-tabs .call-tab").each(function () {
+            const $btn = $(this);
+            switch ($btn.data("callFilter")) {
+              case "held":
+                $btn.text(`Held (${heldCount})`);
+                break;
+              case "scheduled":
+                $btn.text(`Scheduled (${scheduledCount})`);
+                break;
+              case "cancelled":
+                $btn.text(`Cancelled (${cancelledCount})`);
+                break;
+              default:
+                $btn.text(`All (${totalCount})`);
+                break;
+            }
+          });
+        };
+
+        const updateTitle = () => {
+          const count = calls.length;
+          $("#calls-card-title").text(
+            count ? `Calls (${count})` : "Calls"
+          );
+          // Update pipeline call count
+          $("#pipeline-calls-count").text(count);
+          if (self.updatePipelineAllCount) self.updatePipelineAllCount();
+        };
+
+        const updateTabStyles = (filter) => {
+          $("#calls-card-tabs .call-tab").each(function () {
+            const $btn = $(this);
+            const isActive = $btn.data("callFilter") === filter;
+            $btn.toggleClass("active", isActive);
+            $btn.css("border", isActive ? "1px solid #007bff" : "");
+            $btn.css("color", isActive ? "#007bff" : "");
+            $btn.toggleClass("btn-outline-secondary", !isActive);
+          });
+        };
+
+        const renderCalls = async (filter) => {
+          const filteredCalls = getFilteredCalls(filter);
+          const filteredCount = filteredCalls.length;
+
+          loadMoreBtn.style.display = filteredCount > MAX_VISIBLE_CALLS ? "block" : "none";
+
+          callsCardBody.innerHTML = "";
+          const $section = $("#activity-calls-section");
+          if (!filteredCalls.length) {
+            callsCardBody.innerHTML =
+              `<div class="empty-state-list text-center py-4"><i class="fa-solid fa-phone-slash text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No calls found.</p></div>`;
+            $section.addClass("is-empty");
+            return;
+          }
+          $section.removeClass("is-empty");
+
+          filteredCalls.forEach((c, index) => {
+            const html = buildCallCard(c, index >= MAX_VISIBLE_CALLS);
+            callsCardBody.insertAdjacentHTML("beforeend", html);
+          });
+
+          await loadCallAvatars(filteredCalls);
+        };
+        updateCallTabCounts();
+        updateTitle();
+        updateTabStyles(activeCallFilter);
+        await renderCalls(activeCallFilter);
+
+        $(document)
+          .off("click", "#calls-card-tabs .call-tab")
+          .on("click", "#calls-card-tabs .call-tab", async function () {
+            const filter = $(this).data("callFilter") || "all";
+            activeCallFilter = filter;
+            updateTabStyles(activeCallFilter);
+            await renderCalls(activeCallFilter);
+          });
+      }
+    });
+
+    // ================= HELPERS =================
+    const esc = frappe.utils.escape_html;
+
+    function safeId(v) {
+      return String(v).replace(/[^a-zA-Z0-9-_]/g, "_");
+    }
+
+    function formatDate(dt) {
+      if (!dt) return "";
+      const [y, m, d] = String(dt).split(" ")[0].split("-");
+      return `${d}-${m}-${y}`;
+    }
+
+    function pad2(value) {
+      return String(value).padStart(2, "0");
+    }
+
+    function parseDateTime(value) {
+      if (!value) return null;
+      if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value;
+      }
+      if (frappe?.datetime?.str_to_obj) {
+        const parsed = frappe.datetime.str_to_obj(value);
+        if (parsed instanceof Date && !Number.isNaN(parsed.getTime())) {
+          return parsed;
+        }
+      }
+      const fallback = new Date(value);
+      return Number.isNaN(fallback.getTime()) ? null : fallback;
+    }
+
+    function formatDateTimeDisplay(value) {
+      const dt = parseDateTime(value);
+      if (!dt) return "";
+      const dd = pad2(dt.getDate());
+      const mm = pad2(dt.getMonth() + 1);
+      const yy = String(dt.getFullYear()).slice(-2);
+      const hh = pad2(dt.getHours());
+      const min = pad2(dt.getMinutes());
+      return `${dd}-${mm}-${yy} ${hh}:${min}`;
+    }
+
+    function formatTime(t) {
+      if (!t) return "";
+      return String(t).split(".")[0].split(" ")[1] || t;
+    }
+
+    function statusBadgeClass(status) {
+      switch (status) {
+        case "Held":
+          return "bg-warning text-white";
+        case "Scheduled":
+          return "bg-primary text-white";
+        case "Cancelled":
+          return "bg-danger text-white";
+        default:
+          return "bg-secondary text-white";
+      }
+    }
+
+    function appointmentStatusBadgeClass(status) {
+      switch (status) {
+        case "Open":
+          return "bg-success text-white";
+        case "Closed":
+          return "bg-secondary text-white";
+        case "Unverified":
+          return "bg-warning text-white";
+        default:
+          return "bg-light text-dark";
+      }
+    }
+
+    // ================= CARD HTML =================
+    function buildCallCard(c, hidden = false) {
+      const id = safeId(c.name);
+
+      return `
+			<div class="call-card p-2 mb-2 rounded shadow-sm ${hidden ? "call-hidden" : ""}"
+				style="background:#f8f9fa;border:1px solid #e6e6e6;">
+
+				<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+					<div class="fw-bold text-primary text-truncate" title="${esc(c.subject || "")}">
+						${esc(c.subject || "")}
+					</div>
+					<div id="avatar-${id}" title="${esc(c.owner || "")}">
+						${simpleInitialAvatar(c.owner)}
+					</div>
+				</div>
+
+				<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+					<span class="text-dark text-truncate" title="${esc(c.name1 || "")}">${esc(c.name1 || "")}</span>
+					<span class=" text-truncate status-badge ${statusBadgeClass(c.status)} rounded" title="${esc(c.status || "")}">${esc(c.status || "")}</span>
+					<span class="call-open badge bg-light p-1"
+						data-name="${esc(c.name)}" title="${esc(c.name)}"
+						style="cursor:pointer;border:1px solid #ddd;">
+						${esc(c.name)}
+					</span>
+				</div>
+
+				<div class="row small">
+					<div class="col-6">
+						${c.start_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.start_date))}</div>` : ""}
+						${c.start_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.start_timing))}</div>` : ""}
+					</div>
+
+					<div class="col-6">
+						${c.end_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.end_date))}</div>` : ""}
+						${c.end_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.end_timing))}</div>` : ""}
+					</div>
+				</div>
+			</div>
+		`;
+    }
+
+    function buildAppointmentCard(a, hidden = false) {
+      const id = safeId(a.name);
+      const startDate = a.custom_start_date ? formatDate(a.custom_start_date) : "";
+      const startTime = a.custom_start_time || "";
+      const endDate = a.custom_end_date ? formatDate(a.custom_end_date) : "";
+      const endTime = a.custom_end_time || "";
+      const participantInfo = a.participant_info || [];
+      const avatarHtml = participantInfo.length
+        ? buildAppointmentAvatarGroup(participantInfo)
+        : simpleInitialAvatar(a.owner);
+      return `
+				<div class="call-card p-2 mb-2 rounded shadow-sm ${hidden ? "call-hidden" : ""}"
+					style="background:#f8f9fa;border:1px solid #e6e6e6;">
+
+					<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+						<div class="fw-bold text-primary text-truncate" title="${esc(a.customer_name || "")}">
+							${esc(a.customer_name || "")}
+						</div>
+						<div>
+							${avatarHtml}
+						</div>
+					</div>
+
+					<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+						<span class="text-dark text-truncate" title="${esc(a.customer_phone_number || "")}">
+							${esc(a.customer_phone_number || "")}
+						</span>
+						<span class="text-truncate status-badge ${appointmentStatusBadgeClass(a.status)} rounded" title="${esc(a.status || "")}">
+							${esc(a.status || "")}
+						</span>
+						<span class="appointment-open badge bg-light p-1"
+							data-name="${esc(a.name)}" title="${esc(a.name)}"
+							style="cursor:pointer;border:1px solid #ddd;">
+							${esc(a.name)}
+						</span>
+					</div>
+					<div class="row small">
+						<div class="col-12">
+							${a.customer_email ? `<div title="${esc(a.customer_email)}"><i class="fa fa-envelope text-primary mr-1"></i>${esc(a.customer_email)}</div>` : ""}
+						</div>
+					</div>
+
+					<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+						<div class="">
+							${startDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(startDate)}</div>` : ""}
+							${startTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(startTime)}</div>` : ""}
+						</div>
+						<div class="">
+							${endDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(endDate)}</div>` : ""}
+							${endTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(endTime)}</div>` : ""}
+						</div>
+					</div>
+				</div>
+			`;
+    }
+
+    function buildAppointmentAvatarGroup(users) {
+      const visible = users.slice(0, 3);
+      const extra = users.length - visible.length;
+      return `
+					<div style="display:flex;align-items:center;justify-content:end;">
+						${visible.map((u, i) => `
+							<div class="avatar-item"
+								title="${esc(u.full_name || "")}" 
+								style="margin-left:${i === 0 ? 0 : "-6px"};">
+								${buildAppointmentAvatar(u)}
+							</div>
+						`).join("")}
+						${extra > 0 ? `
+							<div class="extra-avatar"
+								title="${esc(users.slice(3).map(u => u.full_name).join(", "))}">
+								+${extra}
+							</div>
+						` : ""}
+					</div>
+				`;
+    }
+
+    function buildAppointmentAvatar(user) {
+      if (user.image) {
+        return `<img src="${user.image}">`;
+      }
+      return `
+					<span class="avatar-initials">
+						${getAppointmentInitials(user.full_name)}
+					</span>
+				`;
+    }
+
+    function getAppointmentInitials(name) {
+      const parts = (name || "User").trim().split(/\s+/);
+      return ((parts[0]?.[0] || "U") + (parts[1]?.[0] || "")).toUpperCase();
+    }
+
+    function simpleInitialAvatar(owner) {
+      const init = (owner || "U").substring(0, 2).toUpperCase();
+      return `
+			<span style="width:22px;height:22px;border-radius:50%;
+				background:#4A81D4;color:#fff;
+				display:flex;align-items:center;justify-content:center;font-size:11px;">
+				${init}
+			</span>`;
+    }
+
+    // ================= AVATARS =================
+    async function loadCallAvatars(list) {
+      if (!frappe.model.can_read("User")) return;
+
+      const owners = [...new Set(list.map(x => x.owner))];
+
+      const res = await frappe.call({
+        method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_users_basic_info",
+        args: {
+          users: owners   // array of emails
+        }
+      });
+
+      const map = {};
+      (res.message || []).forEach(u => map[u.name] = u);
+
+      list.forEach(c => {
+        const u = map[c.owner];
+        const holder = document.getElementById(`avatar-${safeId(c.name)}`);
+        if (!holder) return;
+
+        if (u?.user_image) {
+          holder.innerHTML = `<img src="${u.user_image}"
+					style="width:22px;height:22px;border-radius:50%;">`;
+        }
+      });
+    }
+
+    // ================= EVENTS =================
+    $(document)
+      .off("click", ".call-open")
+      .on("click", ".call-open", function () {
+        const name = $(this).data("name");
+        if (name) {
+          const url = "/app/call-lists/" + name;
+          window.open(url, "_blank");
+        }
+      });
+
+    $(document)
+      .off("click", ".appointment-open")
+      .on("click", ".appointment-open", function () {
+        const name = $(this).data("name");
+        if (name) {
+          const url = "/app/appointments/" + name;
+          window.open(url, "_blank");
+        }
+      });
+
+    $(document)
+      .off("click", "#calls-card-load-more, #calls-card-title")
+      .on("click", "#calls-card-load-more, #calls-card-title", function () {
+        const advancedFilters = [
+          ["Call List", "reference", "=", "Issue"],
+          ["Call List", "reference_to", "=", opportunity_name],
+        ];
+        const params = new URLSearchParams();
+        params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
+
+        if (activeCallFilter === "held") {
+          params.set("status", "Held");
+        } else if (activeCallFilter === "scheduled") {
+          params.set("status", "Scheduled");
+        } else if (activeCallFilter === "cancelled") {
+          params.set("status", "Cancelled");
+        }
+        const url = `/app/call-lists?${params.toString()}`;
+        window.open(url, "_blank");
+      });
+
+    $(document).off("click", "#add-calls-btn").on("click", "#add-calls-btn", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openNewCallDialog(opportunity_name);
+    });
+
+    $(document).off("click", "#add-appointments-btn").on("click", "#add-appointments-btn", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openNewAppointmentDialog(opportunity_name);
+      //frappe.new_doc("Appointment", { custom_opportunity_name: opportunity_name });
+    });
+
+    async function getCustomerSalesPerson(customer) {
+      if (!customer) return "";
+
+      const res = await frappe.call({
+        method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_customer_sales_person",
+        args: { customer },
+        silent: true
+      });
+
+      return res.message || "";
+    }
+
+    async function openNewCallDialog(opportunity_name) {
+      // Load default customer from the Issue
+      const issue = await frappe.call({
+        method: "frappe.client.get_value",
+        args: {
+          doctype: "Opportunity",
+          filters: { name: opportunity_name },
+          fieldname: ["party_name"]
+        },
+        silent: true
+      });
+      const default_customer = issue.message?.party_name || "";
+      let selected_customer = default_customer;
+      let callNameControl = null;
+
+      const d = new frappe.ui.Dialog({
+        title: "New Call List",
+        fields: [
+          { label: "Subject", fieldname: "subject", fieldtype: "Data", reqd: true },
+          { fieldtype: "Section Break" },
+          { label: "Related To", fieldname: "related_to", fieldtype: "Select", options: ["Customer", "Contact"], default: "Customer" },
+          { fieldtype: "Column Break" },
+          { label: "Full Name", fieldname: "name1_html", fieldtype: "HTML" },
+          { fieldtype: "Section Break" },
+          { label: "Start Date", fieldname: "start_date", fieldtype: "Date" },
+          { fieldtype: "Column Break" },
+          { label: "Start Time", fieldname: "start_timing", fieldtype: "Time" },
+          { fieldtype: "Section Break" },
+          { label: "End Date", fieldname: "end_date", fieldtype: "Date" },
+          { fieldtype: "Column Break" },
+          { label: "End Time", fieldname: "end_timing", fieldtype: "Time" },
+          { fieldtype: "Section Break" },
+          { label: "Status", fieldname: "status", fieldtype: "Select", options: ["Held", "Scheduled", "Cancelled"], default: "Held" },
+          { fieldtype: "Section Break" },
+          { label: "Description", fieldname: "description", fieldtype: "Small Text" }
+        ],
+        primary_action_label: "Create",
+        primary_action: async () => {
+          const v = d.get_values();
+          if (!v) return;
+
+          const related_to = v.related_to || "Customer";
+          const name1 = callNameControl?.get_value?.() || "";
+          const customer_name = related_to === "Customer" ? name1 : (selected_customer || default_customer || "");
+
+          if (!v.subject || !name1) {
+            frappe.msgprint(__((related_to === "Contact")
+              ? "Please select a contact."
+              : "Please select a customer."));
+            return;
+          }
+
+          const sales_person = (related_to === "Customer" && customer_name)
+            ? await getCustomerSalesPerson(customer_name)
+            : "";
+
+          const doc = {
+            doctype: "Call List",
+            subject: v.subject,
+            name1,
+            related_to,
+            status: v.status,
+            description: v.description,
+            reference: "Opportunity",
+            reference_to: opportunity_name,
+            custom_date: frappe.datetime.get_today(),
+            start_date: v.start_date,
+            end_date: v.end_date,
+            start_timing: v.start_timing,
+            end_timing: v.end_timing,
+            custom_sales_person: sales_person
+          };
+
+          const insert = await frappe.call({
+            method: "frappe.client.insert",
+            args: { doc }
+          });
+
+          const callName = insert.message.name;
+
+          const userInfo = await frappe.call({
+            method: "frappe.client.get_value",
+            args: {
+              doctype: "User",
+              filters: { name: frappe.session.user },
+              fieldname: ["full_name", "email", "mobile_no", "phone"]
+            }
+          });
+
+          const u = userInfo.message || {};
+
+          await frappe.call({
+            method: "frappe.client.insert",
+            args: {
+              doc: {
+                parent: callName,
+                parenttype: "Call List",
+                parentfield: "sales_team",
+                doctype: "Sales Team",
+                sales_person: u.full_name || frappe.session.user,
+                mobile_no: u.mobile_no || u.phone,
+                email_id: u.email
+              }
+            }
+          });
+
+          d.hide();
+          frappe.show_alert("Call created", "green");
+          self.bindcallcardsEvents(opportunity_name);
+        }
+      });
+
+      const renderDialogNameControl = () => {
+        const related_to = d.get_value("related_to") || "Customer";
+        const $wrapper = $(d.fields_dict.name1_html.wrapper);
+        $wrapper.empty();
+
+        callNameControl = frappe.ui.form.make_control({
+          parent: d.fields_dict.name1_html.wrapper,
+          df: {
+            fieldtype: "Link",
+            fieldname: "name1",
+            label: "",
+            options: related_to,
+            reqd: true,
+            onchange: () => {
+              if (related_to === "Customer") {
+                selected_customer = callNameControl?.get_value?.() || selected_customer;
+              }
+            }
+          },
+          render_input: true,
+        });
+
+        if (callNameControl?.refresh) {
+          callNameControl.refresh();
+        }
+
+        if (related_to === "Contact") {
+          callNameControl.get_query = function () {
+            return {
+              query: "frappe.contacts.doctype.contact.contact.contact_query",
+              filters: {
+                link_doctype: "Customer",
+                link_name: selected_customer || default_customer || ""
+              }
+            };
+          };
+          callNameControl.set_value("");
+        } else {
+          callNameControl.set_value(selected_customer || default_customer || "");
+        }
+      };
+
+      d.show();
+
+      const callDefaults = getActivityDateTimeDefaults("Calls");
+      d.set_value("start_date", callDefaults.start_date);
+      d.set_value("start_timing", callDefaults.start_time);
+      d.set_value("end_date", callDefaults.end_date);
+      d.set_value("end_timing", callDefaults.end_time);
+
+      d.fields_dict.related_to.$input.on("change", function () {
+        if ((d.get_value("related_to") || "Customer") === "Contact") {
+          const current_customer = callNameControl?.get_value?.();
+          if (current_customer) {
+            selected_customer = current_customer;
+          }
+        }
+        renderDialogNameControl();
+      });
+
+      renderDialogNameControl();
+
+    }
+
+    async function openNewAppointmentDialog(opportunity_name) {
+      const issue = await frappe.call({
+        method: "frappe.client.get_value",
+        args: {
+          doctype: "Opportunity",
+          filters: { name: opportunity_name },
+          fieldname: ["party_name"]
+        },
+        silent: true
+      });
+      let users = [];
+      try {
+        const res = await frappe.call({
+          method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_enabled_users",
+          silent: true
+        });
+        users = res.message || [];
+      } catch (err) {
+        console.error("Failed to load users for participants:", err);
+      }
+      const default_customer = issue.message?.party_name || "";
+      const default_scheduled_time = frappe.datetime?.now_datetime
+        ? frappe.datetime.now_datetime()
+        : "";
+      const d = frappe.prompt([
+        { label: "Appointment With", fieldname: "appointment_with", fieldtype: "Select", options: ["Customer", "Lead"], "default": "Customer" },
+        { fieldtype: "Column Break" },
+        { label: "Party", fieldname: "party", fieldtype: "Dynamic Link", options: "appointment_with", "default": default_customer },
+        { fieldtype: "Section Break" },
+        { label: "Name", fieldname: "customer_name", fieldtype: "Data", reqd: true },
+        { label: "Email", fieldname: "customer_email", fieldtype: "Data", reqd: true },
+        { fieldtype: "Column Break" },
+        { label: "Phone Number", fieldname: "customer_phone_number", fieldtype: "Data" },
+        { fieldtype: "Section Break" },
+        { label: "Start Date", fieldname: "custom_start_date", fieldtype: "Date", reqd: true },
+        { fieldtype: "Column Break" },
+        { label: "Start Time", fieldname: "custom_start_time", fieldtype: "Time", reqd: true },
+        { fieldtype: "Section Break" },
+        { label: "End Date", fieldname: "custom_end_date", fieldtype: "Date", reqd: true },
+        { fieldtype: "Column Break" },
+        { label: "End Time", fieldname: "custom_end_time", fieldtype: "Time", reqd: true },
+        { fieldtype: "Section Break" },
+        {
+          label: "Participants", fieldname: "custom_participants", fieldtype: "MultiSelect", options: users.map((u) => ({ label: u.full_name, value: u.email, description: u.name })), reqd: true
+        },
+        { fieldtype: "Section Break" },
+        { label: "Scheduled Time", fieldname: "scheduled_time", fieldtype: "Datetime", reqd: true, "default": default_scheduled_time, hidden: true },
+        { label: "Details", fieldname: "customer_details", fieldtype: "Long Text" }
+      ], function (values) {
+        const participants = (() => {
+          if (!values.custom_participants) return [];
+          const raw = Array.isArray(values.custom_participants)
+            ? values.custom_participants
+            : String(values.custom_participants)
+              .split(",")
+              .map((val) => val.trim())
+              .filter(Boolean);
+          return raw.map((user) => ({ user }));
+        })();
+
+        const doc = {
+          doctype: "Appointment",
+          appointment_with: values.appointment_with,
+          party: values.party,
+          customer_name: values.customer_name,
+          customer_phone_number: values.customer_phone_number,
+          customer_email: values.customer_email,
+          scheduled_time: values.scheduled_time,
+          custom_participants: participants,
+          customer_details: values.customer_details,
+          custom_start_date: values.custom_start_date,
+          custom_start_time: values.custom_start_time,
+          custom_end_date: values.custom_end_date,
+          custom_end_time: values.custom_end_time,
+          reference: "Opportunity",
+          reference_to: opportunity_name
+        };
+
+        frappe.call({
+          method: "frappe.client.insert",
+          args: { doc },
+          callback: function () {
+            frappe.show_alert("Appointment created", "green");
+            self.bindcallcardsEvents(opportunity_name);
+            self.bindAppointmentCardsEvents(opportunity_name);
+            self.bindAppointmentCardsEvents(opportunity_name);
+          }
+        });
+      });
+
+      setTimeout(() => {
+        const appointment_with_field = d.fields_dict.appointment_with?.$input;
+        const party_field = d.fields_dict.party;
+        const scheduled_time_field = d.fields_dict.scheduled_time;
+        const appointmentDefaults = getActivityDateTimeDefaults("Appointments");
+
+        d?.set_value?.("custom_start_date", appointmentDefaults.start_date);
+        d?.set_value?.("custom_start_time", appointmentDefaults.start_time);
+        d?.set_value?.("custom_end_date", appointmentDefaults.end_date);
+        d?.set_value?.("custom_end_time", appointmentDefaults.end_time);
+
+        if (default_customer && party_field && party_field.get_value && !party_field.get_value()) {
+          party_field.set_value(default_customer);
+        }
+        if (scheduled_time_field && scheduled_time_field.get_value && !scheduled_time_field.get_value()) {
+          scheduled_time_field.set_value(appointmentDefaults.scheduled_time || default_scheduled_time);
+        }
+
+        if (appointment_with_field) {
+          appointment_with_field.on("change", function () {
+            const val = appointment_with_field.val();
+            if (val === "Customer") {
+              party_field?.set_value(default_customer);
+            } else {
+              party_field?.set_value("");
+            }
+          });
+        }
+      }, 200);
+
+      setTimeout(() => {
+        try {
+          if (d && d.get_close_btn) {
+            d.get_close_btn().off("click").on("click", () => d.hide());
+          } else {
+            $(".modal:visible .btn-modal-close").off("click").on("click", () => {
+              $(".modal:visible").modal("hide");
+              $(".modal-backdrop").remove();
+            });
+          }
+        } catch (err) {
+          console.error("Failed to bind dialog close:", err);
+        }
+      }, 50);
+
+    }
+  }
+
+
+
+  bindAppointmentCardsEvents(opportunityName) {
+    const opportunity_name = opportunityName;
+    const appointmentsCardBody = document.querySelector("#appointments-card .card-body");
+    const loadMoreBtn = document.querySelector("#appointments-card-load-more");
+    if (!appointmentsCardBody || !loadMoreBtn) return;
+
+    const MAX_VISIBLE_APPOINTMENTS = 5;
+    let activeAppointmentFilter = "all";
+
+    frappe.call({
+      method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_permitted_appointments",
+      args: { opportunity_name },
+      callback: async function (r) {
+        let appointments = r.message || [];
+
+        const participantIds = [...new Set(
+          appointments.flatMap(a => a.custom_participants || []).filter(Boolean)
+        )];
+        let participantMap = {};
+
+        if (participantIds.length && frappe.model.can_read("User")) {
+          try {
+            const usersRes = await frappe.call({
+              method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_users_basic_info",
+              args: { users: participantIds },
+              silent: true
+            });
+            (usersRes.message || []).forEach((u) => {
+              participantMap[u.name] = {
+                full_name: u.full_name || u.name,
+                image: u.user_image ? frappe.utils.get_file_link(u.user_image) : null
+              };
+            });
+          } catch (err) {
+            console.error("Failed to load appointment participants:", err);
+          }
+        }
+
+        appointments = appointments.map((a) => ({
+          ...a,
+          participant_info: (a.custom_participants || [])
+            .map((id) => participantMap[id])
+            .filter(Boolean)
+        }));
+
+        const normalizeStatus = (status) => (status || "").toLowerCase();
+
+        const getFilteredAppointments = (filter) => {
+          const status = normalizeStatus(filter);
+          if (status === "all") return appointments;
+          return appointments.filter(a => normalizeStatus(a.status) === status);
+        };
+
+        const updateTitle = () => {
+          const count = appointments.length;
+          $("#appointments-card-title").text(count ? `Appointments (${count})` : "Appointments");
+
+          // Update pipeline appointment count
+          $("#pipeline-appointments-count").text(count);
+          if (self.updatePipelineAllCount) self.updatePipelineAllCount();
+        };
+
+        const updateAppointmentTabCounts = () => {
+          const totalCount = appointments.length;
+          const openCount = appointments.filter(a => normalizeStatus(a.status) === "open").length;
+          const unverifiedCount = appointments.filter(a => normalizeStatus(a.status) === "unverified").length;
+          const closedCount = appointments.filter(a => normalizeStatus(a.status) === "closed").length;
+          $("#appointments-card-tabs .appointment-tab").each(function () {
+            const $btn = $(this);
+            switch ($btn.data("appointmentFilter")) {
+              case "open":
+                $btn.text(`Open (${openCount})`);
+                break;
+              case "unverified":
+                $btn.text(`Unverified (${unverifiedCount})`);
+                break;
+              case "closed":
+                $btn.text(`Closed (${closedCount})`);
+                break;
+              default:
+                $btn.text(`All (${totalCount})`);
+                break;
+            }
+          });
+        };
+
+        const updateAppointmentTabStyles = (filter) => {
+          $("#appointments-card-tabs .appointment-tab").each(function () {
+            const $btn = $(this);
+            const isActive = $btn.data("appointmentFilter") === filter;
+            $btn.toggleClass("active", isActive);
+            $btn.css("border", isActive ? "1px solid #007bff" : "");
+            $btn.css("color", isActive ? "#007bff" : "");
+            $btn.toggleClass("btn-outline-secondary", !isActive);
+          });
+        };
+
+        const esc = frappe.utils.escape_html;
+        const safeId = (v) => String(v).replace(/[^a-zA-Z0-9-_]/g, "_");
+        const formatDate = (dt) => {
+          if (!dt) return "";
+          const [y, m, d] = String(dt).split(" ")[0].split("-");
+          return `${d}-${m}-${y}`;
+        };
+
+        const appointmentStatusBadgeClass = (status) => {
+          switch (status) {
+            case "Open":
+              return "bg-success text-white";
+            case "Closed":
+              return "bg-secondary text-white";
+            case "Unverified":
+              return "bg-warning text-white";
+            default:
+              return "bg-light text-dark";
+          }
+        };
+
+        const getAppointmentInitials = (name) => {
+          const parts = (name || "User").trim().split(/\s+/);
+          return ((parts[0]?.[0] || "U") + (parts[1]?.[0] || "")).toUpperCase();
+        };
+
+        const buildAppointmentAvatar = (user) => {
+          if (user.image) return `<img src="${user.image}">`;
+          return `<span class="avatar-initials">${getAppointmentInitials(user.full_name)}</span>`;
+        };
+
+        const buildAppointmentAvatarGroup = (users) => {
+          const visible = users.slice(0, 3);
+          const extra = users.length - visible.length;
+          return `
+						<div style="display:flex;align-items:center;justify-content:end;">
+							${visible.map((u, i) => `
+								<div class="avatar-item" title="${esc(u.full_name || "")}" style="margin-left:${i === 0 ? 0 : "-6px"};">
+									${buildAppointmentAvatar(u)}
+								</div>
+							`).join("")}
+							${extra > 0 ? `<div class="extra-avatar" title="${esc(users.slice(3).map(u => u.full_name).join(", "))}">+${extra}</div>` : ""}
+						</div>
+					`;
+        };
+
+        const simpleInitialAvatar = (owner) => {
+          const init = (owner || "U").substring(0, 2).toUpperCase();
+          return `<span style="width:22px;height:22px;border-radius:50%;background:#4A81D4;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;">${init}</span>`;
+        };
+
+        const buildAppointmentCard = (a, hidden = false) => {
+          const startDate = a.custom_start_date ? formatDate(a.custom_start_date) : "";
+          const startTime = a.custom_start_time || "";
+          const endDate = a.custom_end_date ? formatDate(a.custom_end_date) : "";
+          const endTime = a.custom_end_time || "";
+          const participantInfo = a.participant_info || [];
+          const avatarHtml = participantInfo.length
+            ? buildAppointmentAvatarGroup(participantInfo)
+            : simpleInitialAvatar(a.owner);
+
+          return `
+						<div class="call-card p-2 mb-2 rounded shadow-sm ${hidden ? "call-hidden" : ""}" style="background:#f8f9fa;border:1px solid #e6e6e6;">
+							<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+								<div class="fw-bold text-primary text-truncate" title="${esc(a.customer_name || "")}">${esc(a.customer_name || "")}</div>
+								<div>${avatarHtml}</div>
+							</div>
+							${a.custom_subject ? `<div class="text-truncate text-dark mb-1" title="${esc(a.custom_subject)}">${esc(a.custom_subject)}</div>` : ""}
+							<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+								<span class="text-dark text-truncate" title="${esc(a.customer_phone_number || "")}">${esc(a.customer_phone_number || "")}</span>
+								<span class="text-truncate status-badge ${appointmentStatusBadgeClass(a.status)} rounded" title="${esc(a.status || "")}">${esc(a.status || "")}</span>
+								<span class="appointment-open badge bg-light p-1" data-name="${esc(a.name)}" title="${esc(a.name)}" style="cursor:pointer;border:1px solid #ddd;">${esc(a.name)}</span>
+							</div>
+							<div class="row small">
+								<div class="col-12">
+									${a.customer_email ? `<div title="${esc(a.customer_email)}"><i class="fa fa-envelope text-primary mr-1"></i>${esc(a.customer_email)}</div>` : ""}
+								</div>
+							</div>
+							<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
+								<div>
+									${startDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(startDate)}</div>` : ""}
+									${startTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(startTime)}</div>` : ""}
+								</div>
+								<div>
+									${endDate ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(endDate)}</div>` : ""}
+									${endTime ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(endTime)}</div>` : ""}
+								</div>
+							</div>
+						</div>
+					`;
+        };
+
+        const renderAppointments = (filter) => {
+          const filteredAppointments = getFilteredAppointments(filter);
+          loadMoreBtn.style.display = filteredAppointments.length > MAX_VISIBLE_APPOINTMENTS ? "block" : "none";
+          appointmentsCardBody.innerHTML = "";
+          const $section = $("#activity-appointments-section");
+          if (!filteredAppointments.length) {
+            appointmentsCardBody.innerHTML = `<div class="empty-state-list text-center py-4"><i class="fa-regular fa-calendar-xmark text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No appointments found.</p></div>`;
+            $section.addClass("is-empty");
+            return;
+          }
+          $section.removeClass("is-empty");
+          filteredAppointments.forEach((a, index) => {
+            appointmentsCardBody.insertAdjacentHTML("beforeend", buildAppointmentCard(a, index >= MAX_VISIBLE_APPOINTMENTS));
+          });
+        };
+
+        updateTitle();
+        updateAppointmentTabCounts();
+        updateAppointmentTabStyles(activeAppointmentFilter);
+        renderAppointments(activeAppointmentFilter);
+
+        $(document)
+          .off("click", "#appointments-card-tabs .appointment-tab")
+          .on("click", "#appointments-card-tabs .appointment-tab", function () {
+            const filter = $(this).data("appointmentFilter") || "all";
+            activeAppointmentFilter = filter;
+            updateAppointmentTabStyles(activeAppointmentFilter);
+            renderAppointments(activeAppointmentFilter);
+          });
+
+        $(document)
+          .off("click", "#appointments-card-load-more, #appointments-card-title")
+          .on("click", "#appointments-card-load-more, #appointments-card-title", function () {
+            const advancedFilters = [
+              ["Appointment", "reference", "=", "Issue"],
+              ["Appointment", "reference_to", "=", opportunity_name],
+            ];
+            const params = new URLSearchParams();
+            params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
+
+            if (activeAppointmentFilter === "open") {
+              params.set("status", "Open");
+            } else if (activeAppointmentFilter === "unverified") {
+              params.set("status", "Unverified");
+            } else if (activeAppointmentFilter === "closed") {
+              params.set("status", "Closed");
+            }
+            const url = `/app/appointments?${params.toString()}`;
+            window.open(url, "_blank");
+          });
+      }
+    });
+  }
+
+
+
+  bindTaskCardsEvents(opportunityName) {
+    const self = this;
+    const opportunity_name = opportunityName;
+    const taskCardBody = document.querySelector("#tasks-card .card-body");
+    const loadMoreBtn = document.querySelector("#tasks-card-load-more");
+
+
+    const MAX_VISIBLE_TASKS = 5;
+    let activeTaskFilter = "all";
+    frappe.call({
+      method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_tasks_with_children",
+      args: { opportunity_name },
+      callback: async function (r) {
+        const tasks = r.message || [];
+        const normalizeStatus = (status) => (status || "").toLowerCase();
+        const isCompleted = (task) => normalizeStatus(task.status) === "completed";
+        const getFilteredTasks = (filter) => {
+          switch (filter) {
+            case "completed":
+              return tasks.filter(isCompleted);
+            case "pending":
+              return tasks.filter(t => !isCompleted(t));
+            default:
+              return tasks;
+          }
+        };
+
+        const updateTitleAndTabCounts = () => {
+          const totalCount = tasks.length;
+          const completedCount = tasks.filter(isCompleted).length;
+          const pendingCount = totalCount - completedCount;
+
+          $("#tasks-card-title").text(
+            totalCount ? `Tasks (${totalCount})` : "Tasks"
+          );
+
+          // Update pipeline task count
+          $("#pipeline-tasks-count").text(totalCount);
+          if (self.updatePipelineAllCount) self.updatePipelineAllCount();
+
+          $("#tasks-card-tabs .task-tab").each(function () {
+            const $btn = $(this);
+            switch ($btn.data("taskFilter")) {
+              case "completed":
+                $btn.text(`Completed (${completedCount})`);
+                break;
+              case "pending":
+                $btn.text(`Pending (${pendingCount})`);
+                break;
+              default:
+                $btn.text(`All (${totalCount})`);
+                break;
+            }
+          });
+        };
+
+        const updateTabStyles = (filter) => {
+          $("#tasks-card-tabs .task-tab").each(function () {
+            const $btn = $(this);
+            const isActive = $btn.data("taskFilter") === filter;
+            $btn.toggleClass("active", isActive);
+            $btn.css("border", isActive ? "1px solid #007bff" : "");
+            $btn.css("color", isActive ? "#007bff" : "");
+            $btn.toggleClass("btn-outline-secondary", !isActive);
+          });
+        };
+
+        const renderTasks = (filter) => {
+          const filteredTasks = getFilteredTasks(filter);
+          const filteredCount = filteredTasks.length;
+
+          if (filteredCount > MAX_VISIBLE_TASKS) {
+            loadMoreBtn.style.display = "block";
+          } else {
+            loadMoreBtn.style.display = "none";
+          }
+
+          taskCardBody.innerHTML = "";
+          const $section = $("#activity-tasks-section");
+          if (!filteredTasks.length) {
+            taskCardBody.innerHTML =
+              `<div class="empty-state-list text-center py-4"><i class="fa-regular fa-folder-open text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No tasks found.</p></div>`;
+            $section.addClass("is-empty");
+            return;
+          }
+          $section.removeClass("is-empty");
+
+          filteredTasks.forEach((t, index) => {
+            const html = buildTaskCardHTML(t, userMap, index >= MAX_VISIBLE_TASKS);
+            taskCardBody.insertAdjacentHTML("beforeend", html);
+          });
+          fillTaskAvatars(filteredTasks, userMap);
+        };
+
+        const allUsers = [
+          ...new Set(
+            tasks.flatMap(t => (t.custom_users || []).map(u => u.user))
+          )
+        ];
+        const userMap = await fetchUserMap(allUsers);
+
+        updateTitleAndTabCounts();
+        updateTabStyles(activeTaskFilter);
+        renderTasks(activeTaskFilter);
+
+        $(document)
+          .off("click", "#tasks-card-tabs .task-tab")
+          .on("click", "#tasks-card-tabs .task-tab", function () {
+            const filter = $(this).data("taskFilter") || "all";
+            activeTaskFilter = filter;
+            updateTabStyles(activeTaskFilter);
+            renderTasks(activeTaskFilter);
+          });
+      }
+    });
+
+    function pad2(value) {
+      return String(value).padStart(2, "0");
+    }
+
+    function parseDateTime(value) {
+      if (!value) return null;
+      if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value;
+      }
+      if (frappe?.datetime?.str_to_obj) {
+        const parsed = frappe.datetime.str_to_obj(value);
+        if (parsed instanceof Date && !Number.isNaN(parsed.getTime())) {
+          return parsed;
+        }
+      }
+      const fallback = new Date(value);
+      return Number.isNaN(fallback.getTime()) ? null : fallback;
+    }
+
+    function formatDateTimeDisplay(value) {
+      const dt = parseDateTime(value);
+      if (!dt) return "";
+
+      const dd = pad2(dt.getDate());
+      const mm = pad2(dt.getMonth() + 1);
+      const yy = String(dt.getFullYear()).slice(-2);
+      const hh = pad2(dt.getHours());
+      const min = pad2(dt.getMinutes());
+
+      return `${dd}-${mm}-${yy} ${hh}:${min}`;
+    }
+
+
+    function statusBadgeClass(status) {
+      switch (status) {
+        case "Open": return "bg-warning text-white";
+        case "Working": return "bg-primary text-white";
+        case "Pending Review": return "bg-success text-white";
+        case "Overdue": return "bg-secondary text-white";
+        case "Templated": return "bg-info text-white";
+        case "Cancelled": return "bg-danger text-white";
+        default: return "bg-light text-dark";
+      }
+    }
+
+    function buildTaskCardHTML(t, userMap, hidden = false) {
+      //const safeId = frappe.utils.escape_html(t.name.replace(/[^a-zA-Z0-9-_]/g, "_"));
+      const safeId = frappe.utils.escape_html(
+        t.name.replace(/[^a-zA-Z0-9-_]/g, "_")
+      );
+      return `
+					<div id="tasks-card-${safeId}" class="task-card p-2 mb-2 rounded shadow-sm ${hidden ? "task-hidden" : ""}"
+						style="background:#f8f9fa; border:1px solid #eee;">
+
+						<div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+							<div style="width:70%;">
+								<div class="fw-bold text-primary text-truncate mb-1" title="${frappe.utils.escape_html(t.subject || "")}">
+									${frappe.utils.escape_html(t.subject || "")}
+								</div>
+							</div>
+							<div style="width:30%; display:flex; justify-content:end;">
+								<div class="avatar-holder" id="avatars-${safeId}"
+									style="min-width:60px;text-align:right;"></div>
+							</div>
+						</div>
+
+						<div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+							<span class="task-open text-truncate" data-name="${frappe.utils.escape_html(t.name)}" style="cursor:pointer;" title="${frappe.utils.escape_html(t.name)}">
+								${frappe.utils.escape_html(t.name)}
+							</span>
+							<span class="status-badge ${statusBadgeClass(t.status)} text-truncate rounded" title="${frappe.utils.escape_html(t.status || "")}">${t.status || ""}</span>
+							<span class="priority-badge bg-info text-white text-truncate rounded" title="${frappe.utils.escape_html(t.priority || "")}">${t.priority || ""}</span>
+						</div>
+						<div class="mb-1">
+						${t.exp_end_date ? `<span class="text-danger" title="${formatDateTimeDisplay(t.exp_end_date)}">${formatDateTimeDisplay(t.exp_end_date)}</span>` : ""}
+						</div>
+
+					</div>
+				`;
+    }
+
+    // $(document).off("click", ".task-open").on("click", ".task-open", function () {
+    // 	frappe.set_route("Form", "Task", $(this).data("name"));
+    // });
+    $(document)
+      .off("click", ".task-open")
+      .on("click", ".task-open", function () {
+        const name = $(this).data("name");
+        if (name) {
+          const url = "/app/tasks/" + name;
+          window.open(url, "_blank");
+        }
+      });
+
+
+    $(document)
+      .off("click", "#tasks-card-load-more ,#tasks-card-title")
+      .on("click", "#tasks-card-load-more ,#tasks-card-title", function () {
+        const advancedFilters = [
+          ["Task", "reference", "=", "Issue"],
+          ["Task", "reference_to", "=", opportunity_name],
+        ];
+
+        if (activeTaskFilter === "completed") {
+          advancedFilters.push(["Task", "status", "=", "Completed"]);
+        } else if (activeTaskFilter === "pending") {
+          advancedFilters.push(["Task", "status", "!=", "Completed"]);
+        }
+
+        const params = new URLSearchParams();
+        params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
+        const url = `/app/tasks?${params.toString()}`;
+        window.open(url, "_blank");
+      });
+
+
+
+
+    function fillTaskAvatars(tasks, userMap) {
+      tasks.forEach(t => {
+        const safeId = t.name.replace(/[^a-zA-Z0-9-_]/g, "_");
+        const holder = document.getElementById(`avatars-${safeId}`);
+        if (!holder) return;
+
+        const assigned = (t.custom_users || [])
+          .map(u => userMap[u.user])
+          .filter(Boolean);
+
+        holder.innerHTML = buildAvatarGroup(assigned);
+      });
+    }
+
+
+    function buildAvatarGroup(users) {
+      if (!users?.length) return "";
+      const shown = users.slice(0, 2);
+      const extra = users.length - shown.length;
+      return `
+				<div style="display:flex;justify-content:end;align-items:center;">
+					${shown.map((u, i) => `
+						<div class="tasks-avatar-item"
+							title="${u.full_name}"
+							style="margin-left:${i === 0 ? "0" : "-8px"};">
+							${buildAvatar(u)}
+						</div>`)
+          .join("")}
+						${extra > 0 ? `
+							<div class="extra-tasks-avatar"
+								title="${users.slice(2).map(u => u.full_name).join(", ")}"
+								>
+								+${extra}
+							</div>
+						` : ""}
+				</div>
+			`;
+    }
+
+    function buildAvatar(user) {
+      if (user.image) {
+        return `<img src="${user.image}">`;
+      }
+
+      const initials = getInitials(user.full_name);
+      return `
+					<span class="tasks-avatar-initials" style="display:flex;align-items:center;justify-content:center;">
+						${initials}
+					</span>
+				`;
+    }
+
+    function getInitials(name) {
+      const p = (name || "User").trim().split(/\s+/);
+      return ((p[0]?.[0] || "U") + (p[1]?.[0] || "")).toUpperCase();
+    }
+
+    async function fetchUserMap(users) {
+      if (!users.length) return {};
+      const res = await frappe.call({
+        method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_users_basic_info",
+        args: {
+          users: users   // array of emails
+        }
+      });
+
+      const map = {};
+      (res.message || []).forEach(u => {
+        map[u.name] = {
+          full_name: u.full_name,
+          image: u.user_image
+        };
+      });
+      return map;
+    }
+
+    $(document).off("click", "#add-tasks-btn").on("click", "#add-tasks-btn", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleNewTaskClick();
+    });
+
+    function handleNewTaskClick() {
+      console.log("New Task Clicked");
+
+      frappe.call({
+        method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_enabled_users",
+        callback: function (res) {
+
+          const users = res.message || [];
+          const d = frappe.prompt([
+            { label: "Subject", fieldname: "subject", fieldtype: "Data", reqd: true },
+
+            {
+              label: "Assign To",
+              fieldname: "assign_to",
+              fieldtype: "MultiSelect",
+              options: users.map(u => ({
+                label: u.full_name,
+                value: u.email,
+                description: u.name
+              }))
+            },
+
+            { label: "Description", fieldname: "description", fieldtype: "Small Text" },
+            {
+              label: "Expected End Date",
+              fieldname: "exp_end_date",
+              fieldtype: "Date"
+            }
+
+          ], function (values) {
+            let selected = values.assign_to || [];
+
+            if (typeof selected === "string") {
+              selected = selected
+                .split(",")
+                .map(v => v.trim())
+                .filter(Boolean);
+            }
+
+            // Create child table rows
+            const childRows = selected.map(email => ({
+              user: email
+            }));
+
+
+            frappe.call({
+              method: "frappe.client.insert",
+              args: {
+                doc: {
+                  doctype: "Task",
+                  subject: values.subject,
+                  description: values.description || "",
+                  exp_end_date: values.exp_end_date || "",
+                  reference: "Opportunity",
+                  reference_to: opportunity_name,
+                  custom_users: childRows
+                }
+              },
+              callback: function () {
+                frappe.show_alert("Task created", "green");
+                self.bindTaskCardsEvents(opportunity_name);
+              }
+            });
+
+          }, "New Task");
+
+          setTimeout(() => {
+            try {
+              if (d && d.get_close_btn) {
+
+                d.get_close_btn().off("click").on("click", () => d.hide());
+              } else {
+                $(".modal:visible .btn-modal-close").off("click").on("click", () => {
+                  $(".modal:visible").modal("hide");
+                  $(".modal-backdrop").remove();
+                });
+              }
+            } catch (err) {
+              console.error("Failed to bind dialog close:", err);
+            }
+          }, 50);
+        }
+
+      });
+    }
+  }
+
+
+
+
+  bindIssuesActivitiesEvents(opportunityName) {
+    const self = this;
+    let activeType = "Notes";
+    let enabledUsers = [];
+    let defaultCustomer = "";
+    let panelTaskAssignControl = null;
+    let panelAppointmentParticipantsControl = null;
+    let panelCallNameControl = null;
+    let panelCallSelectedCustomer = "";
+
+    const callApi = (options) => new Promise((resolve, reject) => {
+      frappe.call({
+        ...options,
+        callback: (r) => resolve(r),
+        error: (err) => reject(err),
+      });
+    });
+
+    const esc = (val) => frappe.utils.escape_html(String(val || ""));
+
+    // Move rendered content from hidden cards to activity sections
+    const moveContent = (sourceSelector, targetSelector) => {
+      const $source = $(sourceSelector);
+      const $target = $(targetSelector);
+      if ($source.length && $target.length) {
+        $target.empty().append($source);
+      }
+    };
+
+    // Move cards into their respective display containers (right panel)
+    moveContent('#tasks-card', '#activity-tasks-container');
+    moveContent('#calls-card', '#activity-calls-container');
+    moveContent('#appointments-card', '#activity-appointments-container');
+    $("#activity-tasks-container #add-tasks-btn, #activity-calls-container #add-calls-btn, #activity-appointments-container #add-appointments-btn").addClass("d-none");
+
+    const ensurePanelContext = async () => {
+      if (!defaultCustomer) {
+        try {
+          const issueRes = await callApi({
+            method: "frappe.client.get_value",
+            args: {
+              doctype: "Opportunity",
+              filters: { name: opportunityName },
+              fieldname: ["customer"],
+            },
+            silent: true,
+          });
+          defaultCustomer = issueRes?.message?.party_name || "";
+        } catch (e) {
+          defaultCustomer = "";
+        }
+      }
+
+      if (!enabledUsers.length) {
+        try {
+          const usersRes = await callApi({
+            method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.get_enabled_users",
+            silent: true,
+          });
+          enabledUsers = Array.isArray(usersRes?.message) ? usersRes.message : [];
+        } catch (e) {
+          enabledUsers = [];
+        }
+      }
+    };
+
+    const usersOptionsHtml = () => enabledUsers.map((u) => {
+      const label = esc(u.full_name || u.name || u.email || "User");
+      const value = esc(u.email || u.name || "");
+      return `<option value="${value}">${label}</option>`;
+    }).join("");
+
+    const getActivityDateTimeDefaults = (activityType) => {
+      const now = new Date();
+      const durationMinutes = activityType === "Appointments" ? 60 : activityType === "Calls" ? 10 : 0;
+      const end = new Date(now.getTime() + (durationMinutes * 60 * 1000));
+
+      const pad2 = (value) => String(value).padStart(2, "0");
+      const toDateInput = (dateObj) => `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())}`;
+      const toTimeInput = (dateObj) => `${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
+
+      return {
+        start_date: toDateInput(now),
+        start_time: toTimeInput(now),
+        end_date: toDateInput(end),
+        end_time: toTimeInput(end),
+        scheduled_time: frappe.datetime?.now_datetime ? frappe.datetime.now_datetime() : "",
+      };
+    };
+
+    const getPanelUserOptions = () => (enabledUsers || []).map((u) => {
+      const value = String(u?.email || u?.name || "").trim();
+      const label = String(u?.full_name || u?.name || u?.email || value).trim();
+      if (!value) return null;
+      return { label, value, description: u?.email || value };
+    }).filter(Boolean);
+
+    const getMultiControlValues = (control) => {
+      if (!control || typeof control.get_value !== "function") return [];
+
+      const raw = control.get_value();
+      if (Array.isArray(raw)) {
+        return raw.map((v) => String(v || "").trim()).filter(Boolean);
+      }
+
+      return String(raw || "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
+    };
+
+    const renderUserMultiControl = (hostSelector, fieldname) => {
+      const $host = $(hostSelector);
+      if (!$host.length || !frappe?.ui?.form?.make_control) {
+        return null;
+      }
+
+      $host.empty();
+      const control = frappe.ui.form.make_control({
+        parent: $host,
+        df: {
+          fieldtype: "MultiSelect",
+          fieldname,
+          label: "",
+          options: getPanelUserOptions(),
+        },
+        render_input: true,
+      });
+
+      if (control?.refresh) {
+        control.refresh();
+      }
+
+      return control;
+    };
+
+    const renderLinkControl = (hostSelector, df) => {
+      const $host = $(hostSelector);
+      if (!$host.length || !frappe?.ui?.form?.make_control) {
+        return null;
+      }
+
+      $host.empty();
+      const control = frappe.ui.form.make_control({
+        parent: $host,
+        df,
+        render_input: true,
+      });
+
+      if (control?.refresh) {
+        control.refresh();
+      }
+
+      return control;
+    };
+
+    const hidePanelForm = () => {
+      $("#ticket-panel-form-section").addClass("d-none");
+      $("#ticket-panel-cards-section").removeClass("d-none");
+      $("#ticket-btn-panel-add").show();
+      $(".ticket-detail-panel .panel__header").show();
+      panelTaskAssignControl = null;
+      panelAppointmentParticipantsControl = null;
+      panelCallNameControl = null;
+      panelCallSelectedCustomer = "";
+    };
+
+    const showPanelForm = async (type) => {
+      await ensurePanelContext();
+      $("#ticket-panel-cards-section").addClass("d-none");
+      $("#ticket-panel-form-section").removeClass("d-none");
+      $("#ticket-btn-panel-add").hide();
+      $(".ticket-detail-panel .panel__header").hide();
+
+      const defaultNow = frappe.datetime?.now_datetime ? frappe.datetime.now_datetime() : "";
+      const usersOptions = usersOptionsHtml();
+
+      if (type === "Tasks") {
+        $("#ticket-panel-form-title").text("New Task");
+        $("#ticket-panel-save-btn").text("Save Task");
+        $("#ticket-panel-form-body").html(`
+					<div class="ticket-form-grid">
+						<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="ticket-task-subject" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Assign To</label><div id="ticket-task-assign-control" class="ticket-multi-control"></div><select id="ticket-task-assign-to" class="form-control d-none" multiple>${usersOptions}</select></div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">Expected End Date</label><input type="datetime-local" id="ticket-task-end-date" class="form-control" /></div>
+							<div class="col-6 mb-2"><label class="form-label">Priority</label><select id="ticket-task-priority" class="form-control"><option value="Low" selected>Low</option><option value="Medium">Medium</option><option value="High">High</option></select></div>
+						</div>
+						<div class="mb-2"><label class="form-label">Description</label><textarea id="ticket-task-description" class="form-control" rows="4"></textarea></div>
+					</div>
+				`);
+
+        panelTaskAssignControl = renderUserMultiControl("#ticket-task-assign-control", "ticket_task_assign_to");
+        if (!panelTaskAssignControl) {
+          $("#ticket-task-assign-to").removeClass("d-none");
+        }
+        return;
+      }
+
+      if (type === "Calls") {
+        $("#ticket-panel-form-title").text("New Call");
+        $("#ticket-panel-save-btn").text("Save Call");
+        panelCallSelectedCustomer = defaultCustomer || "";
+        $("#ticket-panel-form-body").html(`
+					<div class="ticket-form-grid">
+						<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="ticket-call-subject" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Related To</label><select id="ticket-call-related-to" class="form-control"><option value="Customer" selected>Customer</option><option value="Contact">Contact</option></select></div>
+						<div class="mb-2"><label class="form-label">Full Name *</label><div id="ticket-call-name1-control"></div></div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">Start Date</label><input type="date" id="ticket-call-start-date" class="form-control" /></div>
+							<div class="col-6 mb-2"><label class="form-label">Start Time</label><input type="time" id="ticket-call-start-time" class="form-control" /></div>
+						</div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">End Date</label><input type="date" id="ticket-call-end-date" class="form-control" /></div>
+							<div class="col-6 mb-2"><label class="form-label">End Time</label><input type="time" id="ticket-call-end-time" class="form-control" /></div>
+						</div>
+						<div class="mb-2"><label class="form-label">Status</label><select id="ticket-call-status" class="form-control"><option value="Held">Held</option><option value="Scheduled">Scheduled</option><option value="Cancelled">Cancelled</option></select></div>
+						<div class="mb-2"><label class="form-label">Description</label><textarea id="ticket-call-description" class="form-control" rows="4"></textarea></div>
+					</div>
+				`);
+
+        const callDefaults = getActivityDateTimeDefaults("Calls");
+        $("#ticket-call-start-date").val(callDefaults.start_date);
+        $("#ticket-call-start-time").val(callDefaults.start_time);
+        $("#ticket-call-end-date").val(callDefaults.end_date);
+        $("#ticket-call-end-time").val(callDefaults.end_time);
+
+        const renderPanelCallNameControl = () => {
+          const relatedTo = ($("#ticket-call-related-to").val() || "Customer").toString();
+          panelCallNameControl = renderLinkControl("#ticket-call-name1-control", {
+            fieldtype: "Link",
+            fieldname: "ticket_call_name1",
+            label: "",
+            options: relatedTo,
+            reqd: true,
+            onchange: () => {
+              if (relatedTo === "Customer") {
+                panelCallSelectedCustomer = panelCallNameControl?.get_value?.() || panelCallSelectedCustomer;
+              }
+            }
+          });
+
+          // Keep Link autocomplete, but hide and block open-document arrow for this panel field.
+          const $callNameHost = $("#ticket-call-name1-control");
+          $callNameHost.find(".link-btn")
+            .addClass("d-none")
+            .attr("tabindex", "-1")
+            .attr("aria-hidden", "true");
+          $callNameHost
+            .off("click.ticket_call_name_link", ".link-btn")
+            .on("click.ticket_call_name_link", ".link-btn", function (e) {
+              e.preventDefault();
+              e.stopPropagation();
+              return false;
+            });
+
+          if (relatedTo === "Contact") {
+            panelCallNameControl.get_query = function () {
+              return {
+                query: "frappe.contacts.doctype.contact.contact.contact_query",
+                filters: {
+                  link_doctype: "Customer",
+                  link_name: panelCallSelectedCustomer || defaultCustomer || "",
+                }
+              };
+            };
+            panelCallNameControl?.set_value?.("");
+          } else {
+            panelCallNameControl?.set_value?.(panelCallSelectedCustomer || defaultCustomer || "");
+          }
+        };
+
+        $("#ticket-call-related-to")
+          .off("change.ticketPanelCallRelated")
+          .on("change.ticketPanelCallRelated", function () {
+            if (($(this).val() || "Customer").toString() === "Contact") {
+              const currentCustomer = panelCallNameControl?.get_value?.();
+              if (currentCustomer) {
+                panelCallSelectedCustomer = currentCustomer;
+              }
+            }
+            renderPanelCallNameControl();
+          });
+
+        renderPanelCallNameControl();
+        return;
+      }
+
+      if (type === "Appointments") {
+        $("#ticket-panel-form-title").text("New Appointment");
+        $("#ticket-panel-save-btn").text("Schedule Appointment");
+        $("#ticket-panel-form-body").html(`
+					<div class="ticket-form-grid">
+						<div class="mb-2"><label class="form-label">Appointment With</label><select id="ticket-appointment-with" class="form-control"><option value="Customer" selected>Customer</option><option value="Lead">Lead</option></select></div>
+						<div class="mb-2"><label class="form-label">Party</label><input type="text" id="ticket-appointment-party" class="form-control" value="${esc(defaultCustomer)}" /></div>
+						<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="ticket-appointment-subject" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Name *</label><input type="text" id="ticket-appointment-name" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Email *</label><input type="email" id="ticket-appointment-email" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Phone Number</label><input type="text" id="ticket-appointment-phone" class="form-control" /></div>
+						<div class="mb-2"><label class="form-label">Participants *</label><div id="ticket-appointment-participants-control" class="ticket-multi-control"></div><select id="ticket-appointment-participants" class="form-control d-none" multiple>${usersOptions}</select></div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">Start Date *</label><input type="date" id="ticket-appointment-start-date" class="form-control" /></div>
+							<div class="col-6 mb-2"><label class="form-label">Start Time *</label><input type="time" id="ticket-appointment-start-time" class="form-control" /></div>
+						</div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">End Date *</label><input type="date" id="ticket-appointment-end-date" class="form-control" /></div>
+							<div class="col-6 mb-2"><label class="form-label">End Time *</label><input type="time" id="ticket-appointment-end-time" class="form-control" /></div>
+						</div>
+						<div class="row g-2">
+							<div class="col-6 mb-2"><label class="form-label">Scheduled Time</label><input type="datetime-local" id="ticket-appointment-scheduled-time" class="form-control" /></div>
+						</div>
+						<div class="mb-2"><label class="form-label">Details</label><textarea id="ticket-appointment-details" class="form-control" rows="3"></textarea></div>
+					</div>
+				`);
+
+        panelAppointmentParticipantsControl = renderUserMultiControl("#ticket-appointment-participants-control", "ticket_appointment_participants");
+        if (!panelAppointmentParticipantsControl) {
+          $("#ticket-appointment-participants").removeClass("d-none");
+        }
+
+        const appointmentDefaults = getActivityDateTimeDefaults("Appointments");
+        $("#ticket-appointment-start-date").val(appointmentDefaults.start_date);
+        $("#ticket-appointment-start-time").val(appointmentDefaults.start_time);
+        $("#ticket-appointment-end-date").val(appointmentDefaults.end_date);
+        $("#ticket-appointment-end-time").val(appointmentDefaults.end_time);
+
+
+        $("#ticket-appointment-with")
+          .off("change.ticketPanelAppointmentWith")
+          .on("change.ticketPanelAppointmentWith", function () {
+            const appointmentWith = ($(this).val() || "").toString();
+            if (appointmentWith === "Customer") {
+              $("#ticket-appointment-party").val(defaultCustomer || "");
+            } else {
+              $("#ticket-appointment-party").val("");
+            }
+          });
+      }
+    };
+
+    // Helper to update the "Add" button label based on active type
+    const updateAddBtnLabel = (type) => {
+      const labels = { Notes: "New Note", Tasks: "New Task", Calls: "Create", Appointments: "Create" };
+      $('#ticket-btn-panel-add').html(`<i class="fa fa-plus"></i> ${labels[type] || 'Add'}`);
+    };
+
+    // Wire up the "Add" button to trigger the appropriate create flow
+    $('#ticket-btn-panel-add').off('click').on('click', async function () {
+      if (activeType === 'Notes') {
+        $('#quick-note-text').trigger('focus');
+        return;
+      }
+      await showPanelForm(activeType);
+    });
+
+    $('#ticket-btn-panel-close').off('click').on('click', function () {
+      hidePanelForm();
+    });
+
+    $('#ticket-panel-save-btn').off('click').on('click', async function () {
+      const $saveBtn = $(this);
+      $saveBtn.prop('disabled', true).text('Saving...');
+
+      try {
+        if (activeType === 'Tasks') {
+          const subject = ($('#ticket-task-subject').val() || '').trim();
+          const description = ($('#ticket-task-description').val() || '').trim();
+          const exp_end_date = ($('#ticket-task-end-date').val() || '').trim();
+          const priority = ($('#ticket-task-priority').val() || 'Low').trim();
+          const selectedUsers = panelTaskAssignControl
+            ? getMultiControlValues(panelTaskAssignControl)
+            : ($('#ticket-task-assign-to').val() || []);
+
+          if (!subject) {
+            frappe.msgprint(__('Please enter subject'));
+            return;
+          }
+
+          await callApi({
+            method: 'frappe.client.insert',
+            args: {
+              doc: {
+                doctype: 'Task',
+                subject,
+                description,
+                exp_end_date,
+                priority,
+                reference: 'Opportunity',
+                reference_to: opportunityName,
+                custom_users: (Array.isArray(selectedUsers) ? selectedUsers : [selectedUsers]).filter(Boolean).map((email) => ({ user: email })),
+              }
+            }
+          });
+
+          frappe.show_alert({ message: __('Task created'), indicator: 'green' });
+          self.bindTaskCardsEvents(opportunityName);
+          hidePanelForm();
+          return;
+        }
+
+        if (activeType === 'Calls') {
+          const subject = ($('#ticket-call-subject').val() || '').trim();
+          const related_to = ($('#ticket-call-related-to').val() || 'Customer').trim();
+          const name1 = panelCallNameControl?.get_value?.() || '';
+          const customer_name = related_to === 'Customer' ? name1 : (panelCallSelectedCustomer || defaultCustomer || '');
+          const start_date = ($('#ticket-call-start-date').val() || '').trim();
+          const start_timing = ($('#ticket-call-start-time').val() || '').trim();
+          const end_date = ($('#ticket-call-end-date').val() || '').trim();
+          const end_timing = ($('#ticket-call-end-time').val() || '').trim();
+          const status = ($('#ticket-call-status').val() || 'Held').trim();
+          const description = ($('#ticket-call-description').val() || '').trim();
+
+          if (!subject || !name1) {
+            frappe.msgprint(__('Please fill required call fields'));
+            return;
+          }
+
+          let custom_sales_person = '';
+          if (related_to === 'Customer' && customer_name) {
+            try {
+              const salesRes = await callApi({
+                method: 'renewal_module.custom_module.page.opportunity_list.opportunity_list.get_customer_sales_person',
+                args: { customer: customer_name },
+                silent: true,
+              });
+              custom_sales_person = salesRes?.message || '';
+            } catch (e) {
+              custom_sales_person = '';
+            }
+          }
+
+          const insertRes = await callApi({
+            method: 'frappe.client.insert',
+            args: {
+              doc: {
+                doctype: 'Call List',
+                subject,
+                name1,
+                related_to,
+                status,
+                description,
+                reference: 'Opportunity',
+                reference_to: opportunityName,
+                custom_date: frappe.datetime.get_today(),
+                start_date,
+                end_date,
+                start_timing,
+                end_timing,
+                custom_sales_person,
+              }
+            }
+          });
+
+          const callName = insertRes?.message?.name;
+          if (callName) {
+            try {
+              const userInfo = await callApi({
+                method: 'frappe.client.get_value',
+                args: {
+                  doctype: 'User',
+                  filters: { name: frappe.session.user },
+                  fieldname: ['full_name', 'email', 'mobile_no', 'phone'],
+                }
+              });
+              const u = userInfo?.message || {};
+              await callApi({
+                method: 'frappe.client.insert',
+                args: {
+                  doc: {
+                    parent: callName,
+                    parenttype: 'Call List',
+                    parentfield: 'sales_team',
+                    doctype: 'Sales Team',
+                    sales_person: u.full_name || frappe.session.user,
+                    mobile_no: u.mobile_no || u.phone,
+                    email_id: u.email,
+                  }
+                }
+              });
+            } catch (e) {
+              // Optional enrichment failed, call is already created.
+            }
+          }
+
+          frappe.show_alert({ message: __('Call created'), indicator: 'green' });
+          self.bindcallcardsEvents(opportunityName);
+          hidePanelForm();
+          return;
+        }
+
+        if (activeType === 'Appointments') {
+          const appointment_with = ($('#ticket-appointment-with').val() || 'Customer').trim();
+          const party = ($('#ticket-appointment-party').val() || '').trim();
+          const custom_subject = ($('#ticket-appointment-subject').val() || '').trim();
+          const customer_name = ($('#ticket-appointment-name').val() || '').trim();
+          const customer_email = ($('#ticket-appointment-email').val() || '').trim();
+          const customer_phone_number = ($('#ticket-appointment-phone').val() || '').trim();
+          const custom_start_date = ($('#ticket-appointment-start-date').val() || '').trim();
+          const custom_start_time = ($('#ticket-appointment-start-time').val() || '').trim();
+          const custom_end_date = ($('#ticket-appointment-end-date').val() || '').trim();
+          const custom_end_time = ($('#ticket-appointment-end-time').val() || '').trim();
+          let scheduledTime = ($(self.wrapper).find('#ticket-appointment-scheduled-time').val() || '').trim();
+          if (scheduledTime) {
+            scheduledTime = scheduledTime.replace('T', ' ');
+            if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(scheduledTime)) scheduledTime += ":00";
+          }
+          const customer_details = ($('#ticket-appointment-details').val() || '').trim();
+          const participants = panelAppointmentParticipantsControl
+            ? getMultiControlValues(panelAppointmentParticipantsControl)
+            : ($('#ticket-appointment-participants').val() || []);
+
+          if (!customer_name || !customer_email || !custom_start_date || !custom_start_time || !custom_end_date || !custom_end_time || !participants.length) {
+            frappe.msgprint(__('Please fill all required appointment fields'));
+            return;
+          }
+
+          await callApi({
+            method: 'frappe.client.insert',
+            args: {
+              doc: {
+                doctype: 'Appointment',
+                appointment_with,
+                party,
+                custom_subject,
+                customer_name,
+                customer_phone_number,
+                customer_email,
+                scheduled_time: scheduledTime,
+                custom_participants: participants.map((user) => ({ user })),
+                customer_details,
+                custom_start_date,
+                custom_start_time,
+                custom_end_date,
+                custom_end_time,
+                reference: 'Opportunity',
+                reference_to: opportunityName
+              }
+            }
+          });
+
+          frappe.show_alert({ message: __('Appointment created'), indicator: 'green' });
+          self.bindcallcardsEvents(opportunityName);
+          self.bindAppointmentCardsEvents(opportunityName);
+          hidePanelForm();
+        }
+      } finally {
+        $saveBtn.prop('disabled', false).text(activeType === 'Appointments' ? 'Schedule Appointment' : activeType === 'Calls' ? 'Save Call' : activeType === 'Tasks' ? 'Save Task' : 'Save');
+      }
+    });
+
+    // Tab switching for the right-side panel
+    $('.detail-panel .ptab').off('click').on('click', function () {
+      $('.detail-panel .ptab').removeClass('is-active');
+      $(this).addClass('is-active');
+
+      const type = $(this).data('type');
+      activeType = type || 'Notes';
+      const subtitleMap = { Notes: 'Notes', Tasks: 'Tasks', Calls: 'Recent Calls', Appointments: 'Recent Appointments' };
+      $('#ticket-panel-subtitle').text(subtitleMap[activeType] || activeType);
+      updateAddBtnLabel(activeType);
+      hidePanelForm();
+
+      // Hide all panel sections
+      $('.ticket-panel-section').addClass('d-none');
+
+      if (activeType === 'Notes') {
+        $('#ticket-activity-notes-section').removeClass('d-none');
+      } else if (activeType === 'Tasks') {
+        $('#ticket-activity-tasks-section').removeClass('d-none');
+        moveContent('#tasks-card', '#activity-tasks-container');
+        $("#activity-tasks-container #add-tasks-btn").addClass("d-none");
+      } else if (activeType === 'Calls') {
+        $('#ticket-activity-calls-section').removeClass('d-none');
+        moveContent('#calls-card', '#activity-calls-container');
+        $("#activity-calls-container #add-calls-btn").addClass("d-none");
+      } else if (activeType === 'Appointments') {
+        $('#ticket-activity-appointments-section').removeClass('d-none');
+        moveContent('#appointments-card', '#activity-appointments-container');
+        $("#activity-appointments-container #add-appointments-btn").addClass("d-none");
+      }
+    });
+
+    // Initialize subtitle and add-button for the default (Notes) tab
+    updateAddBtnLabel('Notes');
+
+    // Load notes on initial render
+    self.loadAndRenderNotes(opportunityName);
+
+    // Quick Note Save
+    $('#save-quick-note-btn').off('click').on('click', function () {
+      const $btn = $(this);
+      const text = $('#quick-note-text').val().trim();
+
+      if (!text) {
+        frappe.msgprint('Please enter a note');
+        return;
+      }
+
+      $btn.prop('disabled', true).text('Saving...');
+
+      frappe.call({
+        method: "renewal_module.custom_module.page.opportunity_list.opportunity_list.add_issue_note",
+        args: {
+          opportunity_name: opportunityName,
+          note_text: text
+        },
+        callback: function (r) {
+          $btn.prop('disabled', false).text('Save Note');
+          if (!r.exc) {
+            $('#quick-note-text').val('');
+            frappe.show_alert({ message: "Note added", indicator: "green" });
+            self.loadAndRenderNotes(opportunityName);
+          }
+        },
+        error: function () {
+          $btn.prop('disabled', false).text('Save Note');
+        }
+      });
+    });
+  }
+
+}
+
+// ---- TEMPLATE ----
+frappe.opportunitydata_page_template = {
+  body: `
+    <div class="wrapper opportunity-list-wrapper">
+
+      <!-- LIST VIEW -->
+      <div class="opportunity-list-list">
+        <div class="row">
+          <div class="col-12">
+            <div class="page-title-head d-flex align-items-center">
+              <div class="flex-grow-1">
+                <h3 class="fs-xl fw-bold m-0">Opportunities</h3>
+              </div>
+              <div class="text-end">
+                <ol class="breadcrumb m-0 py-0" style="background-color: transparent;">
+                  <li class="breadcrumb-item"><a href="javascript:void(0);">CRM</a></li>
+                  <li class="breadcrumb-item active">Opportunities</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="row mt-3">
+          <div class="col-12">
+            <div class="controls-wrapper">
+              <div class="controls">
+                <div class="left-controls">
+                  <select id="filterStatus" class="control-select placeholder" aria-label="Status">
+                    <option value="">status</option>
+                    <option value="Open">Open</option>
+                    <option value="Quotation">Quotation</option>
+                    <option value="Converted">Converted</option>
+                    <option value="Lost">Lost</option>
+                    <option value="On Hold">On Hold</option>
+                  </select>
+
+                  <div class="customer-dropdown-wrapper">
+                    <input
+                      type="text"
+                      id="filterCustomer"
+                      class="control-select list-filter-customer"
+                      data-table-filter="customer"
+                      placeholder="customer"
+                      aria-label="Customer"
+                      autocomplete="off"
+                    />
+                    <div id="customer-dropdown" class="customer-dropdown">
+                      <div id="customer-options-dropdown"></div>
+                    </div>
+                  </div>
+
+                  
+
+                  <div class="working-agent-dropdown-wrapper">
+                    <div class="control-select placeholder" id="filterowner" data-placeholder="owners">
+                      <span id="owner-display">owners</span>
+                    </div>
+                    <div id="owner-dropdown" class="working-agent-dropdown">
+                      <div class="working-agent-search-box">
+                        <input type="text" id="owner-search-dropdown" placeholder="Search owners..." />
+                      </div>
+                      <div id="owner-options-dropdown"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="right-controls">
+                <div class="btn-group filter-actions">
+                    <button id="opp-filter-button" class="btn btn-default btn-sm filter-button" title="Filters">
+											<svg class="es-icon es-line icon-sm"><use href="#es-line-filter"></use></svg>
+                      <span id="opp-filter-button-label" class="button-label">Filters</span>
+										</button>
+										<button class="btn btn-default btn-sm filter-x-button" title="Clear filters">
+											<svg class="es-icon es-line icon-sm"><use href="#es-small-close"></use></svg>
+										</button>
+									</div>
+                  <!-- Optional: add advanced filter popover button, actions, or new -->
+                  <a id="new-opportunity-btn" href="/app/opportunity-list/new" class="btn btn-sm btn-primary1 mr-2">
+                    <i class="fa fa-plus me-1"></i> New Opportunity
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <!-- Table -->
+            <div class="table-container mt-2">
+              <table class="opportunities-table tickets-table">
+                <thead>
+                  <tr>
+                    <th><input id="selectAllOpps" type="checkbox" /></th>
+                    <th>ID</th>
+                    <th title="Subject">Subject</th>
+                    <th title="Customer/Lead">Party</th>
+                    <th title="Stage">Stage</th>
+                    
+                    <th title="Amount">Amount</th>
+                    <th title="Expected Close">Expected Close</th>
+                    <th title="Owner">Owner</th>
+                    <th title="Assigned To">Assigned To</th>
+                    <th class="text-center ellipsis" id="count-header" title="0 of 0">
+                      <span id="visible-count">0</span> of <span id="total-count">0</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <!-- Paging -->
+            <div class="d-flex justify-content-between align-items-center mt-2">
+              <div class="list-paging-area d-flex justify-content-between align-items-center w-100">
+                <div class="p-2">
+                  <div class="btn-group">
+                    <button type="button" class="btn btn-default1 btn-light btn-sm btn-paging" data-value="20">20</button>
+                    <button type="button" class="btn btn-default1 btn-light btn-sm btn-paging" data-value="100">100</button>
+                    <button type="button" class="btn btn-default1 btn-light btn-sm btn-paging" data-value="500">500</button>
+                    <button type="button" class="btn btn-default1 btn-light btn-sm btn-paging" data-value="2500">2500</button>
+                  </div>
+                </div>
+                <div class="p-2">
+                  <button class="btn btn-default1 btn-light btn-more btn-sm">Load More</button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- DETAILS VIEW -->
+      <!-- DETAILS VIEW -->
+      <div class="opportunity-list-details d-none">
+        
+
+        <div class="ticket-header detail-page-header">
+          <div class="detail-page-title-head">
+            <div class="title-left">
+              <h3 class="page-title m-0">Opportunities</h3>
+            </div>
+            <div class="title-right">
+              <ol class="breadcrumb">
+                <li class="breadcrumb-item"><a href="javascript:void(0)">CRM</a></li>
+                <li class="breadcrumb-item"><a href="/app/opportunity-list">Opportunities</a></li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="ticket-meta mt-3">
+            <div class="ticket-title">
+              <span id="detail-header-id" class="ticket-id">OPP-0001</span>
+              <span class="separator"> </span>
+              <span class="badge badge--success" id="detail-status-badge">New</span>
+            </div>
+
+            <div class="ticket-actions">
+              <button class="btn btn-default2 btn-sm btn-followup-check" id="followup-check-btn" type="button">Follow Up</button>
+              <button class="btn btn-default2 btn-primary btn-sm" id="add-attachment-btn" type="button"><i class="fas fa-paperclip"></i></button>
+              <button class="btn btn-default2 btn-sm btn-primary" id="connections-btn" type="button">Connections</button>
+              <div class="dropdown" id="doc-actions-dropdown">
+                <button class="btn btn-default2 btn-navblue btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                  Create
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                  <li><a class="dropdown-item" href="#" data-action="create_quotation">Quotation</a></li>
+                  <li><a class="dropdown-item" href="#" data-action="create_supplier_quotation">Supplier Quotation</a></li>
+                  <li><a class="dropdown-item" href="#" data-action="create_orc_list">ORC List</a></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-view-wrapper">
+          <!-- Main Content -->
+          <section class="detail-content">
+            <!-- Brand & Amount Card -->
+            <div class="detail-card">
+              <div class="brand-summary">
+                <div class="brand-left">
+                  <div class="brand">
+                    
+                    <span class="brand__name" id="detail-brand-name">Opportunity</span>
+                    <span class="separator">—</span>
+                    <span class="badge badge--success" id="detail-sales-stage">New</span>
+                  </div>
+                  
+                  <div class="deal-id" id="detail-closure-date">-</div>
+                </div>
+                <div class="deal-amount" id="detail-amount">₹ 0.00</div>
+              </div>
+            </div>
+
+            
+
+
+
+            <!-- Charts Row -->
+            <div class="detail-card analytics-card">
+              <div class="card__title">Opportunity Analytics</div>
+              <div class="analytics-grid">
+                <div class="analytics-item">
+                  <div class="analytics-item-title">Brand-wise Value</div>
+                  <div class="chart chart--pie">
+                    <div class="chart__pie" id="chart-brand-pie"></div>
+                    <div class="chart__legend">
+                      <div id="chart-brand-data" class="muted small">Loading analytics...</div>
+                      <div class="chart-scope-note">Open stages only</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="analytics-item">
+                  <div class="analytics-item-title">Stage-wise Value</div>
+                  <div id="chart-stage-bars" class="stage-bars"><div class="chart-empty">Loading analytics...</div></div>
+                  <div class="chart__legend muted small" id="chart-stage-data">Stage insights will appear here.</div>
+                </div>
+
+                <div class="analytics-item">
+                  <div class="analytics-item-title">Sales & Profit Amount</div>
+                  <div id="chart-sales-bars" class="stage-bars sales-bars"><div class="chart-empty">Loading analytics...</div></div>
+                  <div class="chart__legend muted small" id="chart-sales-profit-data">Sales and profit breakdown will appear here.</div>
+                </div>
+              </div>
+            </div>
+
+
+          <!-- Customer Details Card -->
+            <div class="detail-card info-grid-container">
+              <div class="card__title">Customer Details</div>
+              <div class="info-grid info-grid--2col">
+                <div class="info-col">
+                  <div class="info-row">
+                    <span class="label">CUSTOMER</span>
+                    <div class="value" id="detail-customer">-</div>
+                  </div>
+                </div>
+                <div class="info-col">
+                  <div class="info-row">
+                    <span class="label with-action">CONTACT PERSON <i id="add-contact-btn" class="fa fa-plus" title="Add Contact"></i></span>
+                    <div class="value" id="detail-contact-person">-</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          <!-- Company & Sales Person Card -->
+            <div class="detail-card info-grid-container">
+              <div class="card__title"></div>
+              <div class="info-grid info-grid--2col">
+                <div class="info-col">
+                  <div class="info-row">
+                    <span class="label">COMPANY</span>
+                    <div class="value" id="detail-company-details">-</div>
+                  </div>
+                </div>
+                <div class="info-col">
+                  <div class="info-row">
+                    <span class="label">SALES PERSON</span>
+                    <div class="value" id="detail-sales-team">-</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+
+
+
+
+
+
+            <!-- Line Items Card -->
+            <div class="detail-card detail-card--fullwidth detail-card--lineitems">
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="card__title m-0">Line Items</div>
+              </div>
+              <div class="table-wrap">
+                <table class="detail-table">
+                  <thead>
+                    <tr>
+                      <th><span class="th-ellipsis" title="Item Name">Item Name</span></th>
+                      <th><span class="th-ellipsis" title="Brand">Brand</span></th>
+                      <th><span class="th-ellipsis" title="Qty">Qty</span></th>
+                      <th><span class="th-ellipsis" title="Price">Price</span></th>
+                      <th><span class="th-ellipsis" title="Amount">Amount</span></th>
+                      <th><span class="th-ellipsis" title="SPQ Rate">SPQ Rate</span></th>
+                      <th><span class="th-ellipsis" title="SPQ Amount">SPQ Amount</span></th>
+                      <th><span class="th-ellipsis" title="Margin">Margin</span></th>
+                      <th><span class="th-ellipsis" title="Sales Stage">Sales Stage</span></th>
+                      <th><span class="th-ellipsis" title="Opportunity Type">Opportunity Type</span></th>
+                      <th><span class="th-ellipsis" title="Forecast">Forecast</span></th>
+                      <th><span class="th-ellipsis" title="Renewal ID">Renewal ID</span></th>
+                      <th><span class="th-ellipsis" title="Closure Date">Closure Date</span></th>
+                      <th><span class="th-ellipsis" title="ORC">ORC</span></th>
+                      <th><span class="th-ellipsis" title="Commission Type">Commission Type</span></th>
+                      <th><span class="th-ellipsis" title="Rate Value">Rate Value</span></th>
+                      <th class="actions-col line-items-center"><span class="th-ellipsis" title="Edit">Edit</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="detail-items-tbody">
+                    <tr>
+                      <td colspan="9" class="muted">No line items</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="detail-add-row-wrap">
+                <div class="dropdown" id="detail-add-item-actions">
+                  <button type="button" class="btn btn-dark btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">Actions</button>
+                  <ul class="dropdown-menu">
+                    <li><a class="dropdown-item" href="#" id="detail-add-item-row-action">Add New Item</a></li>
+                    <li><a class="dropdown-item" href="#" id="detail-add-item-row-renewal">Add Renewal Item</a></li>
+                    <li><a class="dropdown-item" href="#" id="detail-add-item-row-additional">Add Additional Item</a></li>
+                  </ul>
+                </div>
+              </div>
+              <div id="detail-item-wizard-inline-section" class="new-opp-item-wizard-inline-section d-none">
+                <div class="new-opp-item-wizard-inline-header">
+                  <div class="new-opp-item-wizard-inline-title">Item Wizard</div>
+                  <div class="new-opp-item-wizard-inline-subtitle">Fill details and save to add or update the row in the table.</div>
+                </div>
+                <div id="detail-item-wizard-inline-body" class="new-opp-item-wizard-inline-body"></div>
+              </div>
+              <datalist id="item-code-suggestions"></datalist>
+            </div>
+
+            <!-- Description Section -->
+            <div class="detail-card detail-card--fullwidth detail-card--lineitems description-card">
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="card__title m-0">Description</div>
+                <button type="button" class="btn btn-default btn-sm" id="detail-description-edit-btn">Edit</button>
+              </div>
+              <div id="detail-opportunity-description" class="description-body muted">No description</div>
+              <div id="detail-description-editor-wrap" class="description-editor-wrap d-none">
+                <textarea id="detail-description-editor" class="form-control" rows="6" placeholder="Enter description"></textarea>
+                <div class="description-editor-actions mt-2 d-flex justify-content-end gap-2">
+                  <button type="button" class="btn btn-default btn-sm" id="detail-description-cancel-btn">Cancel</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="detail-description-save-btn">Save</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Panel -->
+          <aside class="detail-panel flex-grow-1">
+							<div class="panel__tabs">
+								<button class="ptab is-active" data-type="Notes" title="Notes"><span class="ptab__icon">📝</span><span class="ptab__label">Notes</span></button>
+								<button class="ptab" data-type="Calls" title="Calls"><span class="ptab__icon">📞</span><span class="ptab__label">Calls</span></button>
+								<button class="ptab" data-type="Appointments" title="Appointments"><span class="ptab__icon">📅</span><span class="ptab__label">Appointments</span></button>
+								<button class="ptab" data-type="Tasks" title="Tasks"><span class="ptab__icon">✅</span><span class="ptab__label">Tasks</span></button>
+							</div>
+							<div class="panel__header">
+								<div class="panel__subtitle" id="ticket-panel-subtitle">Notes</div>
+								<button class="btn-panel-create" id="ticket-btn-panel-add"><i class="fa fa-plus"></i> Add</button>
+							</div>
+							<div id="ticket-panel-info-card" class="panel-person-card d-none">
+								<div class="panel-person-head">
+									<div class="panel-person-head-left">
+										<div class="panel-person-title-wrap">
+											<div class="panel-person-name" id="ticket-panel-info-title">Details</div>
+										</div>
+									</div>
+									<button type="button" class="panel-person-close" id="ticket-panel-info-close">Close</button>
+								</div>
+								<div id="ticket-panel-info-content"></div>
+							</div>
+							<div class="panel__cards" id="ticket-panel-cards-section">
+								<!-- Notes section (default visible) -->
+                <div id="ticket-activity-notes-section" class="ticket-panel-section d-none">
+									<textarea id="quick-note-text" class="panel__input form-control mb-2" rows="2" placeholder="Write a quick note..."></textarea>
+									<div class="d-flex justify-content-end mb-2">
+										<button id="save-quick-note-btn" class="btn btn-sm btn-primary">Save Note</button>
+									</div>
+									<div id="main-notes-list">
+										<div class="text-center p-3 text-muted small">Loading notes...</div>
+									</div>
+								</div>
+								<!-- Tasks section -->
+								<div id="ticket-activity-tasks-section" class="ticket-panel-section d-none">
+									<div id="activity-tasks-container"></div>
+								</div>
+								<!-- Calls section -->
+								<div id="ticket-activity-calls-section" class="ticket-panel-section d-none">
+									<div id="activity-calls-container"></div>
+								</div>
+								<!-- Appointments section -->
+								<div id="ticket-activity-appointments-section" class="ticket-panel-section d-none">
+									<div id="activity-appointments-container"></div>
+								</div>
+                <!-- Email section -->
+                <div id="ticket-activity-email-section" class="ticket-panel-section d-none">
+                  <div id="activity-email-container"></div>
+                </div>
+							</div>
+							<div id="ticket-panel-form-section" class="panel__form d-none">
+								<div class="panel__form-head d-flex justify-content-between align-items-center mb-2">
+									<div class="panel__form-title" id="ticket-panel-form-title">New Activity</div>
+									<button type="button" class="btn btn-sm btn-light" id="ticket-btn-panel-close"><i class="fa fa-times"></i></button>
+								</div>
+								<div id="ticket-panel-form-body"></div>
+								<div class="d-flex justify-content-end gap-2 mt-2">
+									<button type="button" class="btn btn-sm btn-primary" id="ticket-panel-save-btn">Save</button>
+								</div>
+							</div>
+							<!-- Hidden cards preserve event bindings for tasks/calls/appointments -->
+							<div id="hidden-activity-cards" class="d-none">
+								<div id="appointments-card" class="card mb-0 flex-fill d-flex flex-column border-0">
+									<div class="card-title card-header">
+										<div class="mt-2">
+											<div class="" role="group" id="appointments-card-tabs" aria-label="Appointment filters">
+												<button type="button" class="btn btn-outline-secondary appointment-tab active" data-appointment-filter="all">All</button>
+												<button type="button" class="btn btn-outline-secondary appointment-tab" data-appointment-filter="open">Open</button>
+												<button type="button" class="btn btn-outline-secondary appointment-tab" data-appointment-filter="unverified">Unverified</button>
+												<button type="button" class="btn btn-outline-secondary appointment-tab" data-appointment-filter="closed">Closed</button>
+											</div>
+										</div>
+									</div>
+									<div class="card-body flex-grow-1"></div>
+									<div class="card-footer" id="appointments-card-load-more" style="cursor:pointer;text-align:center;">Load More</div>
+								</div>
+								<div id="calls-card" class="card h-100 w-100 d-flex flex-column border-0">
+									<div class="card-title card-header">
+										<div class="mt-2">
+											<div class="" role="group" id="calls-card-tabs" aria-label="Call filters">
+												<button type="button" class="btn btn-outline-secondary call-tab active" data-call-filter="all">All</button>
+												<button type="button" class="btn btn-outline-secondary call-tab" data-call-filter="held">Held</button>
+												<button type="button" class="btn btn-outline-secondary call-tab" data-call-filter="scheduled">Scheduled</button>
+												<button type="button" class="btn btn-outline-secondary call-tab" data-call-filter="cancelled">Cancelled</button>
+											</div>
+										</div>
+									</div>
+									<div class="card-body flex-grow-1"></div>
+									<div class="card-footer" id="calls-card-load-more" style="cursor:pointer;text-align:center;">Load More</div>
+								</div>
+                <div id="ticket-activity-email-section" class="ticket-panel-section d-none">
+                  <div id="activity-email-container"></div>
+                </div>
+							</div>
+						</aside>
+
+        </div>
+
+      </div>
+
+      <!-- NEW VIEW -->
+      <div class="opportunity-list-new d-none">
+        <div class="new-opportunity-wrap">
+
+          <!-- Wizard Step Bar -->
+          <div class="new-opp-wizard-bar">
+            <div class="new-opp-wizard-step is-active" data-step="1">
+              <div class="new-opp-wizard-circle">1</div>
+              <div class="new-opp-wizard-label">Basic Info</div>
+            </div>
+            <div class="new-opp-wizard-connector"></div>
+            <div class="new-opp-wizard-step" data-step="2">
+              <div class="new-opp-wizard-circle">2</div>
+              <div class="new-opp-wizard-label">Contact &amp; Address</div>
+            </div>
+            <div class="new-opp-wizard-connector"></div>
+            <div class="new-opp-wizard-step" data-step="3">
+              <div class="new-opp-wizard-circle">3</div>
+              <div class="new-opp-wizard-label">Items</div>
+            </div>
+            <div class="new-opp-wizard-connector"></div>
+            <div class="new-opp-wizard-step" data-step="4">
+              <div class="new-opp-wizard-circle">4</div>
+              <div class="new-opp-wizard-label">Description</div>
+            </div>
+          </div>
+
+          <!-- Step 1: Basic Info -->
+          <div class="new-opp-wizard-panel" data-panel="1">
+            <div class="new-opportunity-card">
+              <div class="card__title">Basic Information</div>
+			  
+              <div class="new-opportunity-form">
+			  <div class="new-opp-field">
+				  <label>Subject</label>
+				  <input type="text" id="new-opp-subject" class="form-control" placeholder="Enter subject" />
+				</div>
+                <div class="new-opp-row two-col">
+                  <div class="new-opp-field">
+                    <label id="new-opp-party-label">Customer <span style="color:#eb9091">*</span></label>
+                    <div id="new-opp-party-name-control" class="new-opp-link-control"></div>
+                  </div>
+                  <div class="new-opp-field">
+                    <label>Company</label>
+                    <div id="new-opp-company-control" class="new-opp-link-control"></div>
+                  </div>
+                </div>
+                <div class="new-opp-field">
+                  <label>Sales Person</label>
+                  <div id="new-opp-sales-person-control" class="new-opp-link-control" style="display:none;"></div>
+                  <div id="new-opp-sales-person-display" style="margin-top:8px;"></div>
+                </div>
+				
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Contact & Address -->
+          <div class="new-opp-wizard-panel d-none" data-panel="2">
+            <div class="new-opportunity-card">
+              <div class="card__title">Contact &amp; Address</div>
+              <div class="new-opportunity-form">
+                <div class="new-opp-field">
+                  <label class="control-label reqd">Contact Person <span style="color:#eb9091">*</span> <i id="new-opp-contact-quick-add" class="fa fa-plus text-primary ms-1" title="Add Contact"></i></label>
+                  <div id="new-opp-contact-display" class="new-opp-contact-list"><span class="new-opp-contact-empty">No contacts added.</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 3: Items -->
+          <div class="new-opp-wizard-panel d-none" data-panel="3">
+            <div class="new-opportunity-card">
+              <div class="card__title">Items</div>
+              <div class="new-opportunity-form">
+                <div class="new-opp-row one-col">
+                  <div class="new-opp-field">
+					<div id="new-opp-items-empty-state" class="new-opp-items-empty-state">
+						<div class="new-opp-items-empty-icon"><i class="fa fa-list-alt"></i></div>
+						<div class="new-opp-items-empty-title">Add your first item</div>
+						
+						<button type="button" class="btn btn-primary1" id="new-opp-add-first-item">Add Item</button>
+					</div>
+										<div class="table-wrap new-opp-table-wrap d-none" id="new-opp-items-table-wrap">
+					  <table class="detail-table">
+                        <thead>
+                          <tr>
+                            <th><span class="th-ellipsis" title="Item Name">Item Name</span></th>
+													 
+													 <th><span class="th-ellipsis" title="Qty">Qty</span></th>
+														<th><span class="th-ellipsis" title="Price">Rate</span></th>
+														<th><span class="th-ellipsis" title="Amount">Amount</span></th>
+														<th><span class="th-ellipsis" title="SPQ Rate">SPQ Rate</span></th>
+														<th><span class="th-ellipsis" title="Margin">Margin</span></th>
+														<th><span class="th-ellipsis" title="Forecast">Forecast</span></th>
+														<th><span class="th-ellipsis" title="Sales Stage">Sales Stage</span></th>
+														<th class="actions-col line-items-center"><span class="th-ellipsis" title="Edit">Edit</span></th>
+                          </tr>
+                        </thead>
+                        <tbody id="new-opp-items-table-body"></tbody>
+                      </table>
+                    </div>
+					<div class="new-opp-add-row-wrap">
+											<div class="dropdown d-none" id="new-opp-add-item-actions">
+												<button class="btn btn-dark btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Actions</button>
+												<ul class="dropdown-menu">
+													<li><a class="dropdown-item" href="#" id="new-opp-add-item">Add New Item</a></li>
+													<li><a class="dropdown-item" href="#" id="new-opp-add-item-renewal">Add Renewal Item</a></li>
+													<li><a class="dropdown-item" href="#" id="new-opp-add-item-additional">Add Additional Item</a></li>
+												</ul>
+											</div>
+                    </div>
+									<div id="new-opp-item-wizard-inline-section" class="new-opp-item-wizard-inline-section d-none">
+										<div class="new-opp-item-wizard-inline-header">
+											<div class="new-opp-item-wizard-inline-title">Item Wizard</div>
+											<div class="new-opp-item-wizard-inline-subtitle">Fill details and save to add or update the row in the table.</div>
+										</div>
+										<div id="new-opp-item-wizard-inline-body" class="new-opp-item-wizard-inline-body"></div>
+									</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 4: Description -->
+          <div class="new-opp-wizard-panel d-none" data-panel="4">
+            <div class="new-opportunity-card">
+              <div class="card__title">Description</div>
+              <div class="new-opportunity-form">
+                <div class="new-opp-field">
+                  <label>Description / Notes</label>
+                  <textarea id="new-opp-description" class="form-control" rows="8" placeholder="Add details about this opportunity"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Wizard Footer Navigation -->
+          <div class="new-opp-wizard-footer">
+            <button class="btn btn-default" id="new-opp-cancel" type="button">Cancel</button>
+            <div class="new-opp-wizard-nav">
+              <button class="btn btn-default d-none" id="new-opp-back" type="button">&#8592; Back</button>
+              <button class="btn btn-primary1" id="new-opp-next" type="button">Next &#8594;</button>
+              <button class="btn btn-primary1 d-none" id="new-opp-save" type="button">Create Opportunity</button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  `
+};

@@ -3,6 +3,28 @@ from frappe.utils import now_datetime,get_datetime
 from renewal_module.custom_issue import get_elapsed_working_seconds
 
 
+def _set_log_duration_fields(log, elapsed):
+    if not isinstance(elapsed, dict):
+        seconds = elapsed or 0
+    else:
+        seconds = elapsed.get("seconds", 0)
+
+    log.time_duration = seconds
+    
+    log_meta = frappe.get_meta("Issue Time Log")
+    if log_meta.has_field("duration"):
+        log.duration = round(seconds / 3600.0, 4)
+
+    if log_meta.has_field("regular_seconds"):
+        log.set("regular_seconds", int(elapsed.get("regular_seconds", 0)))
+    if log_meta.has_field("overtime_seconds"):
+        log.set("overtime_seconds", int(elapsed.get("overtime_seconds", 0)))
+    if log_meta.has_field("regular_time_duration"):
+        log.set("regular_time_duration", int(elapsed.get("regular_seconds", 0)))
+    if log_meta.has_field("extra_time_duration"):
+        log.set("extra_time_duration", int(elapsed.get("overtime_seconds", 0)))
+
+
 def close_active_time_log(doc, agent):
     """Close the currently active time log for a given agent."""
     now = now_datetime()
@@ -10,21 +32,36 @@ def close_active_time_log(doc, agent):
     for log in doc.time_logs or []:
         if log.user == agent and not log.to_time:
             start = get_datetime(log.from_time)
-            duration_seconds = get_elapsed_working_seconds(
+            elapsed = get_elapsed_working_seconds(
                 log.user,
                 start.strftime("%Y-%m-%d %H:%M:%S")
             )
+            duration_seconds = elapsed.get("seconds", 0) if isinstance(elapsed, dict) else elapsed
 
             # Update in memory so it appears after save
             log.to_time = now
-            log.time_duration = duration_seconds
+            _set_log_duration_fields(log, elapsed)
 
             # If this log already exists in DB, persist changes immediately
             if log.name:
-                frappe.db.set_value("Issue Time Log", log.name, {
+                update_vals = {
                     "to_time": now,
                     "time_duration": duration_seconds
-                })
+                }
+                log_meta = frappe.get_meta("Issue Time Log")
+                if log_meta.has_field("duration"):
+                    update_vals["duration"] = round(duration_seconds / 3600.0, 4)
+
+                if isinstance(elapsed, dict):
+                    if log_meta.has_field("regular_seconds"):
+                        update_vals["regular_seconds"] = int(elapsed.get("regular_seconds", 0))
+                    if log_meta.has_field("overtime_seconds"):
+                        update_vals["overtime_seconds"] = int(elapsed.get("overtime_seconds", 0))
+                    if log_meta.has_field("regular_time_duration"):
+                        update_vals["regular_time_duration"] = int(elapsed.get("regular_seconds", 0))
+                    if log_meta.has_field("extra_time_duration"):
+                        update_vals["extra_time_duration"] = int(elapsed.get("overtime_seconds", 0))
+                frappe.db.set_value("Issue Time Log", log.name, update_vals)
 
             frappe.logger().info(
                 f"[close_active_time_log] Closed log for {agent} with duration {duration_seconds} seconds"
@@ -33,19 +70,102 @@ def close_active_time_log(doc, agent):
 
 
 
+def ensure_custom_previous_agent_field():
+    """
+    Ensures both custom fields exist on Issue:
+      • custom_previous_agent  – Link(User)  : the most recent previous agent (backward compat)
+      • custom_agent_history   – Text        : full JSON history of every agent change
+    """
+    try:
+        existing_cols = frappe.db.get_table_columns("Issue")
+        has_prev    = "custom_previous_agent" in existing_cols
+        has_history = "custom_agent_history"  in existing_cols
+        if has_prev and has_history:
+            return
+    except Exception:
+        has_prev    = False
+        has_history = False
+
+    original_user = frappe.session.user
+    try:
+        frappe.set_user("Administrator")
+        from frappe.custom.doctype.custom_field.custom_field import create_custom_field
+
+        if not has_prev and not frappe.db.exists("Custom Field", {"dt": "Issue", "fieldname": "custom_previous_agent"}):
+            create_custom_field("Issue", {
+                "fieldname": "custom_previous_agent",
+                "label": "Previous Agent",
+                "fieldtype": "Link",
+                "options": "User",
+                "insert_after": "working_agent"
+            })
+
+        if not has_history and not frappe.db.exists("Custom Field", {"dt": "Issue", "fieldname": "custom_agent_history"}):
+            create_custom_field("Issue", {
+                "fieldname": "custom_agent_history",
+                "label": "Agent History (JSON)",
+                "fieldtype": "Text",
+                "insert_after": "custom_previous_agent",
+                "hidden": 1,
+                "print_hide": 1,
+                "no_copy": 1,
+            })
+
+        frappe.db.commit()
+    except Exception as e:
+        frappe.logger().error(f"Error creating custom agent history fields: {str(e)}")
+    finally:
+        frappe.set_user(original_user)
+
+def _append_agent_history(doc, previous_agent, new_agent):
+    """
+    Appends a single entry to the custom_agent_history JSON field.
+    Each entry: {user, from_agent, to_agent, timestamp, changed_by}
+    """
+    import json as _json
+    raw = doc.get("custom_agent_history") or ""
+    try:
+        history = _json.loads(raw) if raw.strip() else []
+    except Exception:
+        history = []
+
+    history.append({
+        "from_agent": previous_agent or "",
+        "to_agent": new_agent or "",
+        "timestamp": str(now_datetime()),
+        "changed_by": frappe.session.user,
+    })
+
+    doc.custom_agent_history = _json.dumps(history)
+
+
 def before_save(doc, method):
-    # Close time log if working agent changed
-    frappe.msgprint("before_save function")
+    # Ensure custom fields exist in database
+    ensure_custom_previous_agent_field()
+
+    # Track agent change: store previous and append to full history
     if doc.has_value_changed("working_agent") and doc.get_doc_before_save():
-        frappe.msgprint("hello")
         previous_agent = doc.get_doc_before_save().working_agent
-        frappe.msgprint(f"previous {previous_agent}")
         if previous_agent:
             _close_time_log(doc, previous_agent)
+            # Keep the single-field pointer for backward compat
+            doc.custom_previous_agent = previous_agent
+            # Append to the full history list
+            _append_agent_history(doc, previous_agent, doc.working_agent)
 
-    # Close time log if status changed to Closed
-    if doc.status == "Closed":
+    # Close time log if status changed to Closed, Resolved, OEM Escalated, or Client Input Pending
+    if doc.status in ["Closed", "Resolved", "OEM Escalated", "Client Input Pending"]:
         _close_time_log(doc, doc.working_agent)
+
+    # Manage resolution dates based on status
+    if doc.status == "Resolved":
+        if not doc.sla_resolution_date:
+            doc.sla_resolution_date = now_datetime()
+        if not doc.custom_resolved_date:
+            doc.custom_resolved_date = now_datetime().date()
+    elif doc.status not in ["Closed", "Resolved"]:
+        doc.sla_resolution_date = None
+        doc.custom_resolved_date = None
 
 
 def _close_time_log(doc, agent):
@@ -54,14 +174,15 @@ def _close_time_log(doc, agent):
     for log in doc.time_logs or []:
         if log.user == agent and not log.to_time:
             start = get_datetime(log.from_time)
-            duration_seconds = get_elapsed_working_seconds(
+            elapsed = get_elapsed_working_seconds(
                 log.user,
                 start.strftime("%Y-%m-%d %H:%M:%S")
             )
+            duration_seconds = elapsed.get("seconds", 0) if isinstance(elapsed, dict) else elapsed
 
             # ✅ Set directly on the in-memory child table
             log.to_time = now
-            log.time_duration = duration_seconds
+            _set_log_duration_fields(log, elapsed)
 
             frappe.logger().info(
                 f"[before_save] Closing time log for {agent} | to_time={now} | duration={duration_seconds}"
@@ -91,7 +212,8 @@ def track_user_time_log(doc, method):
                             start = get_datetime(log.from_time)
                             end = get_datetime(log.to_time)
                             # log.time_duration = int((end - start).total_seconds())
-                            log.time_duration = get_elapsed_working_seconds(log.user, start, end)
+                            elapsed = get_elapsed_working_seconds(log.user, start, end)
+                            _set_log_duration_fields(log, elapsed)
                             # log.db_set("to_time", log.to_time)
                             # log.db_set("time_duration", log.time_duration)
 
@@ -114,8 +236,8 @@ def track_user_time_log(doc, method):
                 doc.refresh()
   
 
-        # Close any open logs when status is closed
-        if doc.status == "Closed":
+        # Close any open logs when status is Closed, Resolved, OEM Escalated, or Client Input Pending
+        if doc.status in ["Closed", "Resolved", "OEM Escalated", "Client Input Pending"]:
             for log in doc.time_logs or []:
                 if not log.to_time:
                     log.to_time = now
@@ -127,16 +249,14 @@ def track_user_time_log(doc, method):
 
                     # Store float hours in duration field
                     # log.time_duration = delta.total_seconds()
-                    log.time_duration = get_elapsed_working_seconds(log.user, start, end)
+                    elapsed = get_elapsed_working_seconds(log.user, start, end)
+                    _set_log_duration_fields(log, elapsed)
 
                     # log.time_duration = get_datetime(log.to_time) - get_datetime(log.from_time)
             doc.set("time_logs", doc.time_logs)  # ✅ Mark as modified        
 
     except Exception as e:
         frappe.log_error(frappe.get_traceback(), "Issue Time Log Error")
-
-
-
 
 
 @frappe.whitelist()

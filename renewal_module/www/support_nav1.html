@@ -9,7 +9,7 @@
         <div class="top-left">
             <div class="brand">
                 <div class="log">
-                    <a href="{{ support_home_href or '/app' }}">
+                    <a href="{{ support_home_href or '/app' }}" class="navbar-home">
                         <img src="/assets/renewal_module/images/logo (3).png" alt="" srcset="">
                     </a>
                 </div>
@@ -109,41 +109,49 @@
                         </a>
                         <ul class="sub-menu">
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="customers"
+                                <a href="/app/customers" class="side-nav-link" data-page="customers"
                                     data-href="/app/customers">
                                     <span class="text-truncate" title="Customers">Customers</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="contactss"
+                                <a href="/app/customer-list" class="side-nav-link" data-page="customer-list"
+                                    data-href="/app/customer-list">
+                                    <span class="text-truncate" title="Customer List">Customer List</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/contactss" class="side-nav-link" data-page="contactss"
                                     data-href="/app/contactss">
                                     <span class="text-truncate" title="Contacts">Contacts</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="addresses"
+                                <a href="/app/contact-list" class="side-nav-link" data-page="contact-list"
+                                    data-href="/app/contact-list">
+                                    <span class="text-truncate" title="Contact List">Contact List</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/addresses" class="side-nav-link" data-page="addresses"
                                     data-href="/app/addresses">
                                     <span class="text-truncate" title="Address">Address</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="opportunity-list"
+                                <a href="/app/opportunity-list" class="side-nav-link" data-page="opportunity-list"
                                     data-href="/app/opportunity-list">
-                                    <span class="text-truncate" title="Opportunity">Opportunity</span>
+                                    <span class="text-truncate" title="Opportunity List">Opportunity</span>
                                 </a>
                             </li>
+
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="opportunity-data"
-                                    data-href="/app/opportunity-data">
-                                    <span class="text-truncate" title="Opportunity Data">Opportunity Data</span>
+                                <a href="/desk/opp-list" class="side-nav-link" data-page="opp-list"
+                                    data-href="/desk/opp-list">
+                                    <span class="text-truncate" title="Opportunity List">Opp List</span>
                                 </a>
                             </li>
-                            <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="quotation-list"
-                                    data-href="/app/quotation-list">
-                                    <span class="text-truncate" title="Quotation">Quotation</span>
-                                </a>
-                            </li>
+
 
                             <!-- Nested Reports Menu -->
                             <li class="side-nav-item menu-parent menu-nested" data-menu-id="reports-menu"
@@ -154,24 +162,23 @@
                                 </a>
                                 <ul class="sub-menu">
                                     <li class="side-nav-item">
-                                        <a href="javascript:void(0)" class="side-nav-link" data-page="custom-reports"
-                                            data-report="non_billing"
+                                        <a href="/app/custom-reports?report=non_billing" class="side-nav-link" data-page="custom-reports"
                                             data-href="/app/custom-reports?report=non_billing">
                                             <span class="text-truncate" title="Non Billing Customer">Non Billing
                                                 Customer</span>
                                         </a>
                                     </li>
                                     <li class="side-nav-item">
-                                        <a href="javascript:void(0)" class="side-nav-link customer-analysis-link"
-                                            data-page="custom-reports" data-report="customer_analysis"
+                                        <a href="/app/custom-reports?report=customer_analysis" class="side-nav-link customer-analysis-link"
+                                            data-report="Customer Analysis"
                                             data-href="/app/custom-reports?report=customer_analysis">
                                             <span class="text-truncate" title="Customer Analysis">Customer
                                                 Analysis</span>
                                         </a>
                                     </li>
                                     <li class="side-nav-item">
-                                        <a href="javascript:void(0)" class="side-nav-link renewal-analysis-link"
-                                            data-page="renewal-analysis"
+                                        <a href="/app/query-report/Renewal%20Report?company=64+Network+Security+Pvt+Ltd+-+TG&timespan=this+month&based_on=End+Date&group_by=Renewals" class="side-nav-link renewal-analysis-link"
+                                            data-page="Renewal Analysis"
                                             data-href="/app/query-report/Renewal%20Report?company=64+Network+Security+Pvt+Ltd+-+TG&timespan=this+month&based_on=End+Date&group_by=Renewals">
                                             <span class="text-truncate" title="Renewal Analysis">Renewal Analysis</span>
                                         </a>
@@ -179,6 +186,56 @@
                                 </ul>
                             </li>
 
+                        </ul>
+                    </li>
+
+                    <li class="side-nav-item menu-parent" data-menu-id="selling-menu">
+                        <a href="#" class="side-nav-link menu-toggle">
+                            <i class="fa fa-chart-line"></i>
+                            <span class="text-truncate" title="Selling">Selling</span>
+                            <i class="fa fa-chevron-down menu-arrow"></i>
+                        </a>
+                        <ul class="sub-menu">
+                            <li class="side-nav-item">
+                                <a href="/app/quotation-list" class="side-nav-link" data-page="quotation-list"
+                                    data-href="/app/quotation-list">
+                                    <span class="text-truncate" title="Quotation">Quotation</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/quote-list" class="side-nav-link" data-page="quote-list"
+                                    data-href="/app/quote-list">
+                                    <span class="text-truncate" title="Quote List">Quote List</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/customer-order-forms" class="side-nav-link" data-page="customer-order-forms"
+                                    data-href="/app/customer-order-forms">
+                                    <span class="text-truncate" title="Customer Order Forms">Customer Order Forms</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/cof-list" class="side-nav-link" data-page="cof-list"
+                                    data-href="/app/cof-list">
+                                    <span class="text-truncate" title="Customer Order Forms">COF</span>
+                                </a>
+                            </li>
+                        </ul>
+                    </li>
+
+                    <li class="side-nav-item menu-parent" data-menu-id="buying-menu">
+                        <a href="#" class="side-nav-link menu-toggle">
+                            <i class="fa fa-cart-shopping"></i>
+                            <span class="text-truncate" title="Buying">Buying</span>
+                            <i class="fa fa-chevron-down menu-arrow"></i>
+                        </a>
+                        <ul class="sub-menu">
+                            <li class="side-nav-item">
+                                <a href="/app/supplier-quotations" class="side-nav-link" data-page="supplier-quotations"
+                                    data-href="/app/supplier-quotations">
+                                    <span class="text-truncate" title="Supplier Quotations">Supplier Quotations</span>
+                                </a>
+                            </li>
                         </ul>
                     </li>
                     <!-- Support Menu -->
@@ -190,15 +247,27 @@
                         </a>
                         <ul class="sub-menu">
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="support-dashboard-te-1"
+                                <a href="/app/support-dashboard-te-1" class="side-nav-link" data-page="support-dashboard-te-1"
                                     data-href="/app/support-dashboard-te-1">
                                     <span class="text-truncate" title="Support Dashboard">Support Dashboard</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="ticketss"
+                                <a href="/app/support-dashboard" class="side-nav-link" data-page="support-dashboard"
+                                    data-href="/app/support-dashboard">
+                                    <span class="text-truncate" title="Support Dashboard">Support Dashboard</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/ticketss" class="side-nav-link" data-page="ticketss"
                                     data-href="/app/ticketss">
                                     <span class="text-truncate" title="Tickets">Tickets</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/ticket-list" class="side-nav-link" data-page="ticket-list"
+                                    data-href="/app/ticket-list">
+                                    <span class="text-truncate" title="Ticket List">Ticket List</span>
                                 </a>
                             </li>
                         </ul>
@@ -213,25 +282,31 @@
                         </a>
                         <ul class="sub-menu">
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="job-request"
+                                <a href="/app/job-request" class="side-nav-link" data-page="job-request"
                                     data-href="/app/job-request">
                                     <span class="text-truncate" title="Job Request">Job Request</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="job-posting"
+                                <a href="/app/job-posting" class="side-nav-link" data-page="job-posting"
                                     data-href="/app/job-posting">
                                     <span class="text-truncate" title="Job Posting">Job Posting</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="candidates"
+                                <a href="/app/interview-schedulers" class="side-nav-link" data-page="interview-schedulers"
+                                    data-href="/app/interview-schedulers">
+                                    <span class="text-truncate" title="Interview Schedulers">Interview Schedulers</span>
+                                </a>
+                            </li>
+                            <li class="side-nav-item">
+                                <a href="/app/candidates" class="side-nav-link" data-page="candidates"
                                     data-href="/app/candidates">
                                     <span class="text-truncate" title="candidates">Candidates</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="job-recruitment"
+                                <a href="/app/job-recruitment" class="side-nav-link" data-page="job-recruitment"
                                     data-href="/app/job-recruitment">
                                     <span class="text-truncate" title="Job Recruitment">Job Recruitment</span>
                                 </a>
@@ -250,41 +325,44 @@
                         </a>
                         <ul class="sub-menu">
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link appointment-link"
-                                    data-page="appointment" data-href="/app/appointment">
-                                    <span class="text-truncate" title="Appointment">Appointment</span>
-                                </a>
-                            </li>
-                            <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="appointments"
+                                <a href="/app/appointments" class="side-nav-link" data-page="appointments"
                                     data-href="/app/appointments">
                                     <span class="text-truncate" title="Appointments">Appointments</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="call-lists"
+                                <a href="/app/call-lists" class="side-nav-link" data-page="call-lists"
                                     data-href="/app/call-lists">
                                     <span class="text-truncate" title="Call Lists">Call Lists</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="tasks"
+                                <a href="/app/tasks" class="side-nav-link" data-page="tasks"
                                     data-href="/app/tasks">
                                     <span class="text-truncate" title="Tasks">Tasks</span>
                                 </a>
                             </li>
                             <li class="side-nav-item">
-                                <a href="javascript:void(0)" class="side-nav-link" data-page="customcalendar"
+                                <a href="/app/customcalendar" class="side-nav-link" data-page="customcalendar"
                                     data-href="/app/customcalendar">
                                     <span class="text-truncate" title="Calendar">Calendar</span>
                                 </a>
                             </li>
                         </ul>
                     </li>
-
-
                 </ul>
             </nav>
+            <!-- User Avatar & Details Card -->
+            <div class="sb-footer">
+                <div class="sb-agent-row">
+                    <span id="sidebar-user-avatar" class="sb-av"></span>
+                    <div>
+                        <div id="sidebar-user-name" class="sb-agent-name">Loading...</div>
+                        <div id="sidebar-user-role" class="sb-agent-role">User</div>
+                    </div>
+                    <div class="online-dot"></div>
+                </div>
+            </div>
         </aside>
         <!-- PAGE CONTENT -->
         <div class="content1" id="support-page-content"></div>

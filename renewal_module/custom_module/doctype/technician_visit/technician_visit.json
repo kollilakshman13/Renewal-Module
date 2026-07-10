@@ -1,0 +1,198 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "TV-.YYYY.-.#####",
+ "creation": "2026-06-16 15:42:24.631581",
+ "default_view": "List",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "issue",
+  "status",
+  "section_break_hlfw",
+  "visit_type",
+  "visit_date",
+  "assigned_technician",
+  "column_break_tcue",
+  "visit_priority",
+  "time_slot",
+  "estimated_duration",
+  "section_break_sxzh",
+  "customer_contact",
+  "location",
+  "column_break_umil",
+  "on_site_contact",
+  "availability_notes",
+  "section_break_1",
+  "why_remote_failed",
+  "number_of_attempts",
+  "last_attempt_date",
+  "diagnostic_findings"
+ ],
+ "fields": [
+  {
+   "fieldname": "issue",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Issue",
+   "options": "Issue",
+   "reqd": 1
+  },
+  {
+   "default": "Scheduled",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Scheduled\nIn Progress\nCompleted\nCancelled",
+   "reqd": 1
+  },
+  {
+   "fieldname": "visit_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Visit Type",
+   "options": "Diagnosis & Repair\nInstallation & Setup\nPreventive Maintenance\nHardware Replacement\nInspection Only\nData Backup\nPreventive Maintenance\nOEM Vendor Visit\nPost-Repair Verify",
+   "reqd": 1
+  },
+  {
+   "fieldname": "visit_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Visit Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "visit_priority",
+   "fieldtype": "Select",
+   "label": "Visit Priority",
+   "options": "Low\nNormal\nHigh\nUrgent",
+   "reqd": 1
+  },
+  {
+   "fieldname": "time_slot",
+   "fieldtype": "Data",
+   "label": "Time Slot",
+   "reqd": 1
+  },
+  {
+   "fieldname": "estimated_duration",
+   "fieldtype": "Data",
+   "label": "Estimated Duration"
+  },
+  {
+   "fieldname": "assigned_technician",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Assigned Technician",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer_contact",
+   "fieldtype": "Link",
+   "label": "Customer Contact",
+   "options": "Contact",
+   "reqd": 1
+  },
+  {
+   "fieldname": "location",
+   "fieldtype": "Link",
+   "label": "Location",
+   "options": "Address",
+   "reqd": 1
+  },
+  {
+   "fieldname": "on_site_contact",
+   "fieldtype": "Data",
+   "label": "On-site Contact"
+  },
+  {
+   "fieldname": "section_break_1",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "why_remote_failed",
+   "fieldtype": "Select",
+   "label": "Why Remote Resolution Failed",
+   "options": "\nProduct Configuration Issue Requires Onsite Access\nNetwork Connectivity Issue\nDevice Not Reachable Remotely\nHardware Failure or Physical Component Issue\nOperating System or System-Level Corruption\nRequired Physical Access to Device\nCustomer Environment Restriction (Firewall, VPN, Security Policy)\nSoftware Installation or Upgrade Failed\nIssue Requires Vendor or Higher-Level Technical Support\nCustomer Requested Onsite Technician Visit",
+   "reqd": 1
+  },
+  {
+   "fieldname": "number_of_attempts",
+   "fieldtype": "Select",
+   "label": "Number of Attempts",
+   "options": "1 attempt\n2 attempts\n3 attempts"
+  },
+  {
+   "fieldname": "last_attempt_date",
+   "fieldtype": "Date",
+   "label": "Last Attempt Date"
+  },
+  {
+   "fieldname": "diagnostic_findings",
+   "fieldtype": "Long Text",
+   "label": "Diagnostic Findings"
+  },
+  {
+   "fieldname": "availability_notes",
+   "fieldtype": "Small Text",
+   "label": "Availability Notes"
+  },
+  {
+   "fieldname": "section_break_hlfw",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "column_break_tcue",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_break_sxzh",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "column_break_umil",
+   "fieldtype": "Column Break"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-08 11:18:36.419199",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "Technician Visit",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Tech Support",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

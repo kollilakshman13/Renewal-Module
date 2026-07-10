@@ -1,0 +1,19 @@
+
+[data-route^="opp-dashboard"] .sticky-top,
+[data-route^="opp-dashboard"] .page-head,
+[data-route^="opp-dashboard"] .body-sidebar-container {
+    display: none !important;
+}
+
+[data-route^="opp-dashboard"] .layout-main,
+[data-route^="opp-dashboard"] .layout-main-section-wrapper,
+[data-route^="opp-dashboard"] .container,
+[data-route^="opp-dashboard"] .container-fluid,
+[data-route^="opp-dashboard"] .container-lg,
+[data-route^="opp-dashboard"] .container-md,
+[data-route^="opp-dashboard"] .container-sm,
+[data-route^="opp-dashboard"] .container-xl,
+[data-route^="opp-dashboard"] .container-xxl {
+    max-width: 100% !important;
+    padding: 0 !important;
+}

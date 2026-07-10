@@ -1,0 +1,229 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "naming_series:naming_series",
+ "creation": "2026-07-09 12:25:54.906620",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "subject",
+  "naming_series",
+  "section_break_moql",
+  "select_vendor_oem",
+  "column_break_vagd",
+  "vendor_partner",
+  "section_break_lrso",
+  "url",
+  "user_name",
+  "password",
+  "column_break_jyeo",
+  "contacts",
+  "section_break_h887",
+  "contract__support_id",
+  "escalation_type",
+  "column_break_rtoy",
+  "existing_vendor_case_no",
+  "section_break_bcdu",
+  "description",
+  "section_break_tajf",
+  "escalation_status",
+  "visit_date",
+  "visit_slot",
+  "column_break_cdji",
+  "rma_number",
+  "replacement_part",
+  "reference_section",
+  "issue",
+  "note_tab",
+  "internal_oem_notes",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "label": "Subject"
+  },
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Naming Series",
+   "options": "VE-.YYYY.-.#####"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "reference_section",
+   "fieldtype": "Section Break",
+   "label": "Reference"
+  },
+  {
+   "fieldname": "issue",
+   "fieldtype": "Link",
+   "label": "Issue",
+   "options": "Issue"
+  },
+  {
+   "fieldname": "section_break_h887",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "select_vendor_oem",
+   "fieldtype": "Link",
+   "label": "Select Vendor / OEM",
+   "options": "Brand"
+  },
+  {
+   "fieldname": "contract__support_id",
+   "fieldtype": "Data",
+   "label": "Contract / Support ID"
+  },
+  {
+   "fieldname": "existing_vendor_case_no",
+   "fieldtype": "Data",
+   "label": "Existing Vendor Case No. "
+  },
+  {
+   "fieldname": "visit_date",
+   "fieldtype": "Date",
+   "label": "Visit Date"
+  },
+  {
+   "fieldname": "visit_slot",
+   "fieldtype": "Select",
+   "label": "Visit Slot",
+   "options": "\nMorning (9 AM \u2013 12 PM)\nAfternoon (12 \u2013 2 PM)\nAfternoon (2 \u2013 5 PM)\nEvening (5 \u2013 7 PM)\nFull Day"
+  },
+  {
+   "fieldname": "rma_number",
+   "fieldtype": "Data",
+   "label": "RMA Number "
+  },
+  {
+   "fieldname": "replacement_part",
+   "fieldtype": "Data",
+   "label": "Replacement Part"
+  },
+  {
+   "fieldname": "column_break_rtoy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_break_tajf",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "column_break_cdji",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "internal_oem_notes",
+   "fieldtype": "HTML",
+   "label": "Internal OEM Notes "
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Notes",
+   "options": "CRM Note"
+  },
+  {
+   "fieldname": "escalation_type",
+   "fieldtype": "Select",
+   "label": "Escalation Type",
+   "options": "\nHardware Replacement\nOn-site Technician Visit\nPart  or Component Dispatch\nLicense or Key Issue\nCloud or SaaS Issue\nConfiguration\nFirmware or Agent Issue or Software Issue"
+  },
+  {
+   "default": "Not Yet Raised",
+   "fieldname": "escalation_status",
+   "fieldtype": "Select",
+   "label": "Escalation Status",
+   "options": "\nNot Yet Raised\nInitiated\nCreated\nCase Raised \u2014 Awaiting Vendor Response\nVendor Acknowledged \u2014 SLA Running\nOn-site Visit Scheduled\nParts Ordered / In Transit\nPart Replaced \u2014 Pending Verification\nVendor Resolved \u2014 Verifying with Customer\nClosed by Vendor"
+  },
+  {
+   "fieldname": "section_break_moql",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "column_break_vagd",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "vendor_partner",
+   "fieldtype": "Link",
+   "label": "Vendor Partner",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "section_break_lrso",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "url",
+   "fieldtype": "Data",
+   "label": "URl"
+  },
+  {
+   "fieldname": "user_name",
+   "fieldtype": "Data",
+   "label": "User Name"
+  },
+  {
+   "fieldname": "password",
+   "fieldtype": "Data",
+   "label": "Password"
+  },
+  {
+   "fieldname": "column_break_jyeo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "contacts",
+   "fieldtype": "Table",
+   "label": "Contacts",
+   "options": "Vendor Escalation Contact"
+  },
+  {
+   "fieldname": "note_tab",
+   "fieldtype": "Tab Break",
+   "label": "Note"
+  },
+  {
+   "fieldname": "section_break_bcdu",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 12:29:58.151136",
+ "modified_by": "Administrator",
+ "module": "Renewal Module",
+ "name": "Vendor Escalation",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "geetha.p@64network.com",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

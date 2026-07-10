@@ -326,6 +326,14 @@ class opportunitydatapage {
     this.bindNewOpportunityForm();
     this.bindLineItemsFullWidth();
     this.initNewOpportunityDefaults();
+
+    // Prefill customer when opened from Customers -> Connections (+)
+    const urlParams = new URLSearchParams(window.location.search || "");
+    const prefilledCustomer = (urlParams.get("customer") || "").trim();
+    if (prefilledCustomer) {
+      this.setNewOpportunityPartyName(prefilledCustomer);
+    }
+
     this.gotoNewWizardStep(1);
   }
 
@@ -2481,7 +2489,7 @@ class opportunitydatapage {
         if (salesStage) doc[OPP_CFG.STATUS_FIELD] = salesStage;
         if (description && hasField("description")) doc.description = description;
         if (description && !hasField("description") && hasField("remarks")) doc.remarks = description;
-        if (transactionDate && hasField("transaction_date")) doc.transaction_date = transactionDate;
+        if (typeof transactionDate !== "undefined" && transactionDate && hasField("transaction_date")) doc.transaction_date = transactionDate;
         if (opportunityOwner && hasField("opportunity_owner")) doc.opportunity_owner = opportunityOwner;
         if (company && hasField("company")) doc.company = company;
 
@@ -4660,15 +4668,7 @@ class opportunitydatapage {
         order_by: "modified desc",
       });
 
-      const recommendedParentSet = new Set(
-        (sqItemRows || []).map((row) => String(row?.parent || "").trim()).filter(Boolean)
-      );
-      const selectedParent = sqNames.find((sqName) => recommendedParentSet.has(sqName)) || "";
-      if (!selectedParent) return empty;
-
-      const scopedRows = (sqItemRows || []).filter(
-        (row) => String(row?.parent || "").trim() === selectedParent
-      );
+      const scopedRows = sqItemRows || [];
 
       const exactRate = {};
       const byItemRate = {};
@@ -7370,10 +7370,10 @@ class opportunitydatapage {
       || ($tab?.text() || "").trim().replace(/^[^\w\s]+\s*/, "").trim());
 
     const $initialActiveTab = $(".panel__tabs .ptab.is-active").first();
-    let activePanelType = getTypeFromTab($initialActiveTab) || "Call";
+    let activePanelType = getTypeFromTab($initialActiveTab) || "Notes";
     const subtitleByType = {
-      Call: "Recent Calls",
-      Appointment: "Recent Appointments",
+      Calls: "Recent Calls",
+      Appointments: "Recent Appointments",
       Notes: "Notes",
       Email: "Recent Emails",
     };
@@ -7388,7 +7388,7 @@ class opportunitydatapage {
       } else if (type === "Notes") {
         $("#btn-panel-create").html('<i class="fa fa-plus"></i> New Note');
       } else {
-        $("#btn-panel-create").html('<i class="fa fa-plus"></i> Create');
+        $("#btn-panel-create").html('<i class="fa fa-plus"></i> Add');
       }
     };
 
@@ -7397,6 +7397,12 @@ class opportunitydatapage {
       if (activePanelType === "Email") {
         // For Email, trigger the email dialog
         $("#email-send").click();
+      } else if (activePanelType === "Notes") {
+        me.showPanelForm(activePanelType);
+      } else if (activePanelType === "Calls") {
+        me.showPanelForm("Calls");
+      } else if (activePanelType === "Appointments") {
+        me.showPanelForm("Appointments");
       } else {
         me.showPanelForm(activePanelType);
       }
@@ -7415,7 +7421,7 @@ class opportunitydatapage {
       $(".panel__tabs .ptab").removeClass("is-active");
       $(this).addClass("is-active");
 
-      activePanelType = getTypeFromTab($(this)) || "Call";
+      activePanelType = getTypeFromTab($(this)) || "Notes";
       applyPanelTypeUI(activePanelType);
 
       // Hide form, show cards
@@ -7446,7 +7452,7 @@ class opportunitydatapage {
       const assignee = $("#panel-assignee").val();
       let notes = "";
 
-      if (activePanelType === "Call") {
+      if (activePanelType === "Calls") {
         const subject = ($("#panel-call-subject").val() || "").trim();
         const status = ($("#panel-call-status").val() || "").trim();
         const startDate = ($("#panel-call-start-date").val() || "").trim();
@@ -7479,7 +7485,7 @@ class opportunitydatapage {
         return;
       }
 
-      if (activePanelType === "Appointment") {
+      if (activePanelType === "Appointments") {
         const appointment_with = ($("#panel-appointment-with").val() || "").trim();
         const party = ($("#panel-party").val() || "").trim();
         const customer_name = ($("#panel-customer-name").val() || "").trim();
@@ -7792,8 +7798,8 @@ class opportunitydatapage {
   }
 
   configurePanelFormByType(type) {
-    const isCall = type === "Call";
-    const isAppointment = type === "Appointment";
+    const isCall = type === "Calls";
+    const isAppointment = type === "Appointments";
     const isNotes = type === "Notes";
     const $formSection = $("#panel-form-section");
     const $callFields = $("#panel-call-fields");
@@ -7857,7 +7863,7 @@ class opportunitydatapage {
     $(".panel__header").hide();
     this.configurePanelFormByType(type);
     this.initPanelDefaults();
-    if (type === "Appointment") {
+    if (type === "Appointments") {
       this.ensurePanelParticipantUsers();
     }
     this.updateLineItemsFullWidth();
@@ -7902,7 +7908,7 @@ class opportunitydatapage {
     let filters = {};
     let fields = ["name", "creation", "modified"];
 
-    if (type === "Call") {
+    if (type === "Calls") {
       me.renderPanelLoadingState($container, "Loading calls...");
 
       const requestedFields = [
@@ -7920,49 +7926,111 @@ class opportunitydatapage {
         "related_to",
         "name1",
         "description",
+        "reference",
+        "reference_to",
       ];
 
-      frappe.db.get_list("Call List", {
-        fields: requestedFields,
-        filters: {
-          custom_opportunity: me._currentOpportunityName,
-        },
-        limit: 20,
-        order_by: "modified desc",
-      }).then((rows) => {
-        const groups = [Array.isArray(rows) ? rows : []];
-        const map = new Map();
-        (groups || []).flat().forEach((row) => {
-          if (row?.name && !map.has(row.name)) {
-            map.set(row.name, row);
-          }
-        });
+      const resolveCallFieldInfo = async () => {
+        try {
+          await frappe.model.with_doctype("Call List");
+          const callMeta = frappe.get_meta("Call List");
+          const hasField = (fieldname) => Boolean(
+            callMeta?.fields?.some((df) => df.fieldname === fieldname)
+          );
+          const safeFields = requestedFields.filter((fieldname) => {
+            if (["name", "creation", "modified"].includes(fieldname)) {
+              return true;
+            }
+            return hasField(fieldname);
+          });
+          return { hasField, safeFields };
+        } catch (e) {
+          return {
+            hasField: () => false,
+            safeFields: ["name", "creation", "modified"],
+          };
+        }
+      };
 
-        const calls = Array.from(map.values()).sort((a, b) => {
-          const at = new Date(a.modified || a.creation || 0).getTime();
-          const bt = new Date(b.modified || b.creation || 0).getTime();
-          return bt - at;
-        });
+      resolveCallFieldInfo().then(({ hasField, safeFields }) => {
+        const queries = [];
+        const opportunityName = String(me._currentOpportunityName || "").trim();
 
-        if (!calls.length) {
+        if (opportunityName && hasField("custom_opportunity")) {
+          queries.push(
+            frappe.db.get_list("Call List", {
+              fields: safeFields,
+              filters: {
+                custom_opportunity: opportunityName,
+              },
+              limit: 20,
+              order_by: "modified desc",
+            }).catch(() => [])
+          );
+        }
+
+        if (opportunityName && hasField("reference") && hasField("reference_to")) {
+          queries.push(
+            frappe.db.get_list("Call List", {
+              fields: safeFields,
+              filters: {
+                reference: OPP_CFG.DOCTYPE,
+                reference_to: opportunityName,
+              },
+              limit: 20,
+              order_by: "modified desc",
+            }).catch(() => [])
+          );
+        }
+
+        if (!queries.length) {
           me.renderPanelEmptyState($container, "No calls", "Recent call activities will appear here.");
           return;
         }
 
-        me.renderPanelCards(calls.slice(0, 20), "Call", "Call List");
-        setTimeout(() => me.updateLineItemsFullWidth(), 0);
-        setTimeout(() => me.updateLineItemsFullWidth(), 120);
+        Promise.all(queries).then((allRows) => {
+          const rows = (allRows || []).flat();
+          const groups = [Array.isArray(rows) ? rows : []];
+          const map = new Map();
+          (groups || []).flat().forEach((row) => {
+            if (row?.name && !map.has(row.name)) {
+              map.set(row.name, row);
+            }
+          });
+
+          const calls = Array.from(map.values()).sort((a, b) => {
+            const at = new Date(a.modified || a.creation || 0).getTime();
+            const bt = new Date(b.modified || b.creation || 0).getTime();
+            return bt - at;
+          });
+
+          if (!calls.length) {
+            me.renderPanelEmptyState($container, "No calls", "Recent call activities will appear here.");
+            return;
+          }
+
+          me.renderPanelCards(calls.slice(0, 20), "Calls", "Call List");
+          setTimeout(() => me.updateLineItemsFullWidth(), 0);
+          setTimeout(() => me.updateLineItemsFullWidth(), 120);
+        }).catch(() => {
+          me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
+        });
+
       }).catch(() => {
         me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
       });
       return;
-    } else if (type === "Appointment") {
+    } else if (type === "Appointments") {
       me.renderPanelLoadingState($container, "Loading appointments...");
 
       const requestedFields = [
         "name",
         "creation",
         "modified",
+        "subject",
+        "custom_subject",
+        "description",
+        "customer_details",
         "appointment_with",
         "party",
         "customer_name",
@@ -7971,47 +8039,62 @@ class opportunitydatapage {
         "custom_start_time",
         "custom_end_date",
         "custom_end_time",
+        "custom_participants",
+        "reference",
+        "reference_to",
       ];
 
       const opportunityName = String(me._currentOpportunityName || "").trim();
-      const customerName = String(me._currentPartyName || "").trim();
 
-      const resolveOpportunityLinkField = async () => {
+      const resolveAppointmentFieldInfo = async () => {
         try {
           await frappe.model.with_doctype("Appointment");
           const appointmentMeta = frappe.get_meta("Appointment");
           const hasField = (fieldname) => Boolean(
             appointmentMeta?.fields?.some((df) => df.fieldname === fieldname)
           );
-          return ["custom_opportunity", "opportunity"].find(hasField) || "";
+          const safeFields = requestedFields.filter((fieldname) => {
+            if (["name", "creation", "modified"].includes(fieldname)) {
+              return true;
+            }
+            return hasField(fieldname);
+          });
+          return {
+            hasField,
+            safeFields,
+          };
         } catch (e) {
-          return "";
+          return {
+            hasField: () => false,
+            safeFields: ["name", "creation", "modified"],
+          };
         }
       };
 
-      resolveOpportunityLinkField().then((opportunityFieldname) => {
-        if (!opportunityFieldname) {
-          me.renderPanelEmptyState(
-            $container,
-            "No appointments",
-            "Appointment doctype has no Opportunity link field. Add custom_opportunity/opportunity to isolate records per opportunity."
+      resolveAppointmentFieldInfo().then(({ hasField, safeFields }) => {
+        const queries = [];
+
+        if (opportunityName && hasField("reference") && hasField("reference_to")) {
+          queries.push(
+            frappe.db.get_list("Appointment", {
+              fields: safeFields,
+              filters: {
+                reference: OPP_CFG.DOCTYPE,
+                reference_to: opportunityName,
+              },
+              limit: 20,
+              order_by: "modified desc",
+            }).catch(() => [])
           );
+        }
+
+        if (!queries.length) {
+          me.renderPanelEmptyState($container, "No appointments", "Appointment records must have reference/reference_to set to this Opportunity.");
           return;
         }
 
-        if (!opportunityName) {
-          me.renderPanelEmptyState($container, "No appointments", "Opportunity context is missing.");
-          return;
-        }
-
-        frappe.db.get_list("Appointment", {
-          fields: requestedFields,
-          filters: {
-            [opportunityFieldname]: opportunityName,
-          },
-          limit: 20,
-          order_by: "modified desc",
-        }).then((rows) => {
+        Promise.all(queries).then((allRows) => {
+          const rows = (allRows || []).flat();
           const groups = [Array.isArray(rows) ? rows : []];
           const map = new Map();
           (groups || []).flat().forEach((row) => {
@@ -8031,19 +8114,11 @@ class opportunitydatapage {
             return;
           }
 
-          me.renderPanelCards(appointments.slice(0, 20), "Appointment", "Appointment");
+          me.renderPanelCards(appointments.slice(0, 20), "Appointments", "Appointment");
           setTimeout(() => me.updateLineItemsFullWidth(), 0);
           setTimeout(() => me.updateLineItemsFullWidth(), 120);
         }).catch(() => {
-          if (customerName) {
-            me.renderPanelEmptyState(
-              $container,
-              "No appointments",
-              "Could not load opportunity-linked appointments."
-            );
-            return;
-          }
-          me.renderPanelEmptyState($container, "No appointments", "No customer is set on this opportunity.");
+          me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
         });
       }).catch(() => {
         me.renderPanelEmptyState($container, "Failed to load", "Try refreshing this page.");
@@ -8233,19 +8308,21 @@ class opportunitydatapage {
         const noteParent = frappe.utils.escape_html(item._note_parent || this._currentOpportunityName || "");
 
         return `
-        <div class="note-row" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}">
-          <div class="note-avatar">${initial}</div>
-          <div class="note-main">
-            <div class="note-meta">
-              <span class="note-owner">${owner}</span>
-              <span class="note-date">${frappe.utils.escape_html(date)}</span>
+        <div class="note-card mb-2 p-2 border rounded bg-white" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}">
+          <div class="d-flex justify-content-between align-items-start gap-2">
+            <div class="d-flex align-items-center flex-grow-1" style="min-width:0;">
+              <div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold me-2 flex-shrink-0 note-avatar">${initial}</div>
+              <div class="flex-grow-1" style="min-width:0;">
+                <div class="text-muted text-truncate note-owner" title="${owner}">${owner}</div>
+              </div>
             </div>
-            <div class="note-content">${content}</div>
+            <div class="d-flex align-items-center note-actions">
+              <button class="note-action-btn note-edit" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Edit Note"><i class="fa fa-pencil"></i></button>
+              <button class="note-action-btn note-delete" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Delete Note"><i class="fa fa-trash"></i></button>
+            </div>
           </div>
-          <div class="note-actions">
-            <button class="note-action-btn note-edit" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Edit Note"><i class="fa fa-pencil"></i></button>
-            <button class="note-action-btn note-delete" data-note-name="${frappe.utils.escape_html(item.name)}" data-note-doctype="${noteDoctype}" data-note-parent="${noteParent}" title="Delete Note"><i class="fa fa-trash"></i></button>
-          </div>
+          <div class="note-text p-2 mt-2 border rounded bg-light note-content">${content}</div>
+          <div class="mt-2 d-flex justify-content-end"><div class="small text-muted note-date">${frappe.utils.escape_html(date)}</div></div>
         </div>
       `;
       }).join("");
@@ -8256,22 +8333,19 @@ class opportunitydatapage {
     }
 
     const html = items.map(item => {
-      let title = "";
-      let body = "";
-      let date = "";
-      let meta = "";
+      let cardHtml = "";
       let link = "";
 
-      if (type === "Call") {
-        title = item.subject || item.name || "Call";
-        body = item.description || "No description";
+      if (type === "Calls") {
+        const title = item.subject || item.name || "Call";
+        const description = item.description || "No description";
         const startText = [item.start_date, item.start_timing].filter(Boolean).join(" ");
         const endText = [item.end_date, item.end_timing].filter(Boolean).join(" ");
-        date = startText ? frappe.datetime.str_to_user(startText) : "";
-        const endDateText = endText ? frappe.datetime.str_to_user(endText) : "";
+        const startDate = startText ? frappe.datetime.str_to_user(startText) : "";
+        const endDate = endText ? frappe.datetime.str_to_user(endText) : "";
         const salesPerson = (item.custom_sales_person || "").trim();
-
         const statusLabel = String(item.status || "").trim();
+
         const statusClassMap = {
           scheduled: "is-scheduled",
           held: "is-held",
@@ -8280,66 +8354,125 @@ class opportunitydatapage {
         };
         const statusClass = statusClassMap[statusLabel.toLowerCase()] || "is-default";
 
-        const callRows = [];
-        callRows.push(`
-        <div class="call-card-row call-card-row--title">
-          <div class="panel-card-title">${frappe.utils.escape_html(title)}</div>
-          ${statusLabel ? `<span class="call-status-pill ${statusClass}">${frappe.utils.escape_html(statusLabel)}</span>` : ""}
+        cardHtml = `
+        <div class="border rounded bg-white p-2 call-card">
+          <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+            <span class="text-truncate" title="${frappe.utils.escape_html(title)}" style="max-width:70%;">${frappe.utils.escape_html(title)}</span>
+            ${statusLabel ? `<span class="badge bg-light text-dark border call-status-pill ${statusClass}">${frappe.utils.escape_html(statusLabel)}</span>` : ""}
+          </div>
+          ${(startDate || endDate) ? `
+            <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+              <span class="text-muted small"><i class="fa fa-clock-o me-1"></i>${frappe.utils.escape_html(startDate || "-")}${endDate ? ` ${frappe.utils.escape_html(endDate)}` : ""}</span>
+              ${salesPerson ? `<span class="badge bg-light text-dark border"><i class="fa fa-user me-1"></i>${frappe.utils.escape_html(salesPerson)}</span>` : ""}
+            </div>
+          ` : ""}
+          <div class="small text-muted call-description">${frappe.utils.escape_html(description)}</div>
         </div>
-      `);
-
-        if (date || endDateText) {
-          callRows.push(`
-          <div class="call-card-row call-card-row--time">
-            <span class="call-meta-item"><i class="fa fa-clock-o"></i> ${frappe.utils.escape_html(date || "-")}${endDateText ? ` - ${frappe.utils.escape_html(endDateText)}` : ""}</span>
-          </div>
-        `);
-        }
-
-        if (salesPerson) {
-          callRows.push(`
-          <div class="call-card-row call-card-row--sales">
-            <span class="call-meta-item"><i class="fa fa-user"></i> ${frappe.utils.escape_html(salesPerson)}</span>
-          </div>
-        `);
-        }
-
-        callRows.push(`
-        <div class="call-card-row call-card-row--desc panel-card-body">${frappe.utils.escape_html(body)}</div>
-      `);
-
-        meta = callRows.join("");
+        `;
         link = `/app/call-list/${item.name}`;
-      } else if (type === "Appointment") {
-        title = item.subject || item.customer_name || item.party || "Appointment";
-        body = item.description || item.appointment_with || "No description";
-        const appointmentDate = item.scheduled_time || item.custom_start_date || item.creation || "";
-        date = appointmentDate ? frappe.datetime.str_to_user(appointmentDate) : "";
-        meta = "";
+
+      } else if (type === "Appointments") {
+        const title = item.subject || item.custom_subject || item.customer_name || item.party || "Appointment";
+        const customerName = item.customer_name || item.party || "";
+        const description = item.description || item.customer_details || item.appointment_with || "No details";
+        const appointmentDate = item.scheduled_time || item.custom_start_date || "";
+        const formattedDate = appointmentDate ? frappe.datetime.str_to_user(appointmentDate) : "";
+        const participants = (item.custom_participants || []).length || 0;
+
+        cardHtml = `
+        <div class="border rounded bg-white p-2 appointment-card">
+          <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+            <span class="text-truncate" title="${frappe.utils.escape_html(customerName || title)}" style="max-width:70%;">${frappe.utils.escape_html(customerName || title)}</span>
+            <span class="badge bg-light text-dark border" title="${frappe.utils.escape_html(item.name || "")}">${frappe.utils.escape_html(item.name || "")}</span>
+          </div>
+          <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+            <span class="text-truncate" title="${frappe.utils.escape_html(title)}" style="max-width:70%;">${frappe.utils.escape_html(title)}</span>
+            <span class="badge bg-light text-dark border">${frappe.utils.escape_html(formattedDate || "-")}</span>
+          </div>
+          ${participants > 0 ? `<div class="small text-muted"><i class="fa fa-users me-1"></i>${participants} participant${participants !== 1 ? "s" : ""}</div>` : ""}
+          <div class="small text-muted mt-1 appointment-description">${frappe.utils.escape_html(description)}</div>
+        </div>
+        `;
         link = `/app/appointment/${item.name}`;
+
       } else if (type === "Email") {
-        title = item.subject || "Email";
-        body = (item.content || "").replace(/<[^>]*>/g, "").substring(0, 100);
-        date = item.communication_date ? frappe.datetime.str_to_user(item.communication_date) : "";
-        meta = item.sender ? `<i class="fa fa-envelope"></i> ${frappe.utils.escape_html(item.sender)}` : "";
+        const title = item.subject || "Email";
+        const body = (item.content || "").replace(/<[^>]*>/g, "").substring(0, 100);
+        const date = item.communication_date ? frappe.datetime.str_to_user(item.communication_date) : "";
+        const sender = item.sender ? frappe.utils.escape_html(item.sender) : "";
+
+        cardHtml = `
+        <div class="panel-card email-card">
+          <div class="panel-card-header email-card-header">
+            <div class="panel-card-title">${frappe.utils.escape_html(title)}</div>
+            <div class="panel-card-date">${frappe.utils.escape_html(date)}</div>
+          </div>
+          <div class="panel-card-body email-card-body">
+            ${sender ? `
+              <div class="email-meta-row">
+                <i class="fa fa-envelope"></i>
+                <span>${sender}</span>
+              </div>
+            ` : ""}
+            <div class="email-content">${frappe.utils.escape_html(body)}</div>
+          </div>
+        </div>
+        `;
         link = "#";
+      } else if (type === "Tasks") {
+        const title = item.subject || item.title || "Task";
+        const status = item.status || "Open";
+        const priority = item.priority || "Medium";
+        const dueDate = item.due_date ? frappe.datetime.str_to_user(item.due_date) : "";
+        const assignedUsers = (item.task_users || []).length || 0;
+
+        const statusClassMap = {
+          open: "is-open",
+          completed: "is-completed",
+          closed: "is-closed",
+        };
+        const statusClass = statusClassMap[status.toLowerCase()] || "is-default";
+
+        const priorityClassMap = {
+          high: "is-high",
+          medium: "is-medium",
+          low: "is-low",
+        };
+        const priorityClass = priorityClassMap[priority.toLowerCase()] || "is-default";
+
+        cardHtml = `
+        <div class="panel-card task-card">
+          <div class="panel-card-header task-card-header">
+            <div class="task-title-badges">
+              <div class="panel-card-title">${frappe.utils.escape_html(title)}</div>
+              <span class="task-status-badge ${statusClass}">${frappe.utils.escape_html(status)}</span>
+              <span class="task-priority-badge ${priorityClass}">${frappe.utils.escape_html(priority)}</span>
+            </div>
+          </div>
+          <div class="panel-card-body task-card-body">
+            ${dueDate ? `
+              <div class="task-meta-row task-due">
+                <i class="fa fa-calendar"></i>
+                <span>${frappe.utils.escape_html(dueDate)}</span>
+              </div>
+            ` : ""}
+            ${assignedUsers > 0 ? `
+              <div class="task-meta-row task-assigned">
+                <i class="fa fa-user-check"></i>
+                <span>${assignedUsers} assigned</span>
+              </div>
+            ` : ""}
+          </div>
+        </div>
+        `;
+        link = `/app/task/${item.name}`;
       }
 
       return `
-      <div class="panel-card" onclick="window.open('${link}', '_blank')">
-        ${type === "Call"
-          ? `<div class="panel-card-meta panel-card-meta--call">${meta}</div>`
-          : `
-            <div class="panel-card-header">
-              <div class="panel-card-title">${frappe.utils.escape_html(title)}</div>
-              <div class="panel-card-date">${frappe.utils.escape_html(date)}</div>
-            </div>
-            <div class="panel-card-body">${frappe.utils.escape_html(body)}</div>
-            ${meta ? `<div class="panel-card-meta">${meta}</div>` : ""}
-          `
-        }
-      </div>
-    `;
+        <div class="panel-card-wrapper" onclick="window.open('${link}', '_blank')">
+          ${cardHtml}
+        </div>
+      `;
     }).join("");
 
     $container.html(html);
@@ -8492,7 +8625,7 @@ class opportunitydatapage {
       return;
     }
 
-    if (type === "Call") {
+    if (type === "Calls") {
       const primaryDate = (data.start_date || frappe.datetime.nowdate() || "").trim();
       const opportunityName = (data.opportunity || me._currentOpportunityName || "").trim();
       const salesPerson = (data.sales_team || "").trim();
@@ -8524,24 +8657,51 @@ class opportunitydatapage {
         ];
       }
 
-      frappe.call({
-        method: "frappe.client.insert",
-        args: {
-          doc: callDoc,
-        },
-        callback: (r) => {
-          if (r.message) {
-            frappe.show_alert({ message: __("Call scheduled successfully"), indicator: "green" });
-            me.hidePanelForm();
-            me.loadPanelCards(type);
-            me.load_activity(data.opportunity);
+      const insertCall = () => {
+        frappe.call({
+          method: "frappe.client.insert",
+          args: {
+            doc: callDoc,
+          },
+          callback: (r) => {
+            if (r.message) {
+              frappe.show_alert({ message: __("Call scheduled successfully"), indicator: "green" });
+              me.hidePanelForm();
+              me.loadPanelCards(type);
+              me.load_activity(data.opportunity);
+            }
+          },
+          error: () => {
+            frappe.msgprint(__("Failed to create call. Please try again."));
           }
-        },
-        error: () => {
-          frappe.msgprint(__("Failed to create call. Please try again."));
+        });
+      };
+
+      frappe.model.with_doctype("Call List").then(() => {
+        const callMeta = frappe.get_meta("Call List");
+        const hasField = (fieldname) => Boolean(
+          callMeta?.fields?.some((df) => df.fieldname === fieldname)
+        );
+
+        if (hasField("reference")) {
+          callDoc.reference = OPP_CFG.DOCTYPE;
         }
+        if (hasField("reference_to") && opportunityName) {
+          callDoc.reference_to = opportunityName;
+        }
+        if (!hasField("custom_opportunity")) {
+          delete callDoc.custom_opportunity;
+        }
+
+        insertCall();
+      }).catch(() => {
+        if (opportunityName) {
+          callDoc.reference = OPP_CFG.DOCTYPE;
+          callDoc.reference_to = opportunityName;
+        }
+        insertCall();
       });
-    } else if (type === "Appointment") {
+    } else if (type === "Appointments") {
       const participants = (() => {
         const raw = Array.isArray(data.custom_participants)
           ? data.custom_participants
@@ -8603,10 +8763,21 @@ class opportunitydatapage {
           } else if (hasField("opportunity")) {
             appointmentDoc.opportunity = opportunityName;
           }
+
+          if (hasField("reference")) {
+            appointmentDoc.reference = OPP_CFG.DOCTYPE;
+          }
+          if (hasField("reference_to")) {
+            appointmentDoc.reference_to = opportunityName;
+          }
         }
 
         insertAppointment(appointmentDoc);
       }).catch(() => {
+        if (opportunityName) {
+          appointmentDoc.reference = OPP_CFG.DOCTYPE;
+          appointmentDoc.reference_to = opportunityName;
+        }
         insertAppointment(appointmentDoc);
       });
     } else if (type === "Notes") {
@@ -12718,20 +12889,20 @@ frappe.opportunitydata_page_template = {
     }
 
     .panel-card{
-      background: #f8fafc;
-      border: 1px solid var(--line);
+      background: #fff;
+      border: 1px solid #e5e7eb;
       border-radius: 10px;
-      padding: 12px;
+      padding: 10px;
       cursor: pointer;
       transition: all 0.2s;
-      height: 120px;
       display: flex;
       flex-direction: column;
     }
 
     .panel-card:hover{
-      background: #eef2f7;
-      border-color: var(--primary);
+      background: #fff;
+      border-color: #cbd5e1;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
     }
 
     .panel-card-header{
@@ -12766,11 +12937,6 @@ frappe.opportunitydata_page_template = {
       font-size: 12px;
       color: #6b7280;
       line-height: 1.4;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      text-overflow: ellipsis;
       flex: 1;
       min-height: 0;
     }
@@ -12801,6 +12967,36 @@ frappe.opportunitydata_page_template = {
       flex: 1;
       min-height: 0;
       color: var(--muted);
+    }
+
+    .note-card .note-avatar{
+      width: 32px;
+      height: 32px;
+      min-width: 32px;
+      border-radius: 50%;
+      font-size: 12px;
+    }
+
+    .note-card .note-text{
+      max-height: 180px;
+      overflow: auto;
+      color: #334155;
+      line-height: 1.45;
+    }
+
+    .note-card .note-actions{
+      gap: 6px;
+    }
+
+    .note-card .note-action-btn{
+      background: #fff;
+      border: 1px solid #d1d5db;
+      border-radius: 4px;
+      width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .call-card-row{
@@ -13687,8 +13883,8 @@ frappe.opportunitydata_page_template = {
     <aside class="detail-panel">
       <div class="panel__tabs">
       <button class="ptab is-active" data-type="Notes" title="Notes"><span class="ptab__icon">📝</span><span class="ptab__label">Notes</span></button>
-        <button class="ptab " data-type="Call" title="Call"><span class="ptab__icon">📞</span><span class="ptab__label">Call</span></button>
-        <button class="ptab" data-type="Appointment" title="Appointment"><span class="ptab__icon">📅</span><span class="ptab__label">Appointment</span></button>
+        <button class="ptab " data-type="Calls" title="Calls"><span class="ptab__icon">📞</span><span class="ptab__label">Calls</span></button>
+        <button class="ptab" data-type="Appointments" title="Appointments"><span class="ptab__icon">📅</span><span class="ptab__label">Appointments</span></button>
         
         <button class="ptab" data-type="Email" title="Email"><span class="ptab__icon">📧</span><span class="ptab__label">Email</span></button>
       </div>

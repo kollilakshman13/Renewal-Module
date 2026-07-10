@@ -54,6 +54,8 @@ class customcalendarpage {
 		this.calendar = null;
 		this.draggable = null;
 		this.source_keys = ["holidays", "appointments", "call_lists", "tasks"];
+		this.selectedUsers = [frappe.session.user];
+		this.userControl = null;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
 			title: "Calendar",
@@ -70,6 +72,8 @@ class customcalendarpage {
 				return;
 			}
 			$content.empty().append(frappe.customcalendar_page_template.body);
+			this.userControl = null;
+			this.initUserFilter();
 			this.handleRoute();
 
 		};
@@ -116,6 +120,411 @@ class customcalendarpage {
 	handleRoute() {
 		this.setActiveSidebar();
 		this.calendarview();
+	}
+
+	getSelectedUsers() {
+		const users = Array.from(
+			new Set(
+				(this.selectedUsers || [])
+					.map((user) => String(user || "").trim())
+					.filter(Boolean)
+			)
+		);
+		return users.length ? users : [frappe.session.user];
+	}
+
+	getUserDisplayName(user) {
+		const info = frappe.boot?.user_info?.[user] || frappe.user_info?.[user] || {};
+		return info.full_name || info.fullname || user;
+	}
+
+	renderSelectedUsers() {
+		const wrap = document.getElementById("calendar-selected-users");
+		if (!wrap) return;
+
+		const esc = frappe.utils.escape_html;
+		const users = this.getSelectedUsers();
+		wrap.innerHTML = users.map((user) => `
+			<span class="badge bg-light text-dark border d-inline-flex align-items-center gap-1 me-1 mb-1 px-2 py-1">
+				<span>${esc(this.getUserDisplayName(user))}</span>
+				<button type="button" class="btn btn-link p-0 text-muted text-decoration-none remove-calendar-user" data-user="${esc(user)}" aria-label="Remove user">&times;</button>
+			</span>
+		`).join("");
+
+		wrap.querySelectorAll(".remove-calendar-user").forEach((btn) => {
+			btn.onclick = () => {
+				const user = btn.getAttribute("data-user");
+				this.selectedUsers = this.getSelectedUsers().filter((item) => item !== user);
+				if (!this.selectedUsers.length) {
+					this.selectedUsers = [frappe.session.user];
+				}
+				this.renderSelectedUsers();
+				if (this.calendar) this.calendar.refetchEvents();
+			};
+		});
+	}
+
+	initUserFilter() {
+		const fieldWrapper = document.getElementById("calendar-user-link-field");
+		const addBtn = document.getElementById("calendar-add-user-btn");
+		const resetBtn = document.getElementById("calendar-reset-users-btn");
+		if (!fieldWrapper || !addBtn || !resetBtn) return;
+
+		fieldWrapper.innerHTML = "";
+		this.userControl = frappe.ui.form.make_control({
+			parent: fieldWrapper,
+			df: {
+				fieldname: "calendar_user",
+				fieldtype: "Link",
+				options: "User",
+				placeholder: "Select user"
+			},
+			render_input: true
+		});
+		this.userControl.refresh();
+		if (this.userControl.$input) {
+			this.userControl.$input.attr("placeholder", "Select user to add");
+		}
+
+		addBtn.onclick = () => {
+			const user = String(this.userControl?.get_value() || "").trim();
+			if (!user) {
+				frappe.show_alert({ message: __("Select a user first"), indicator: "orange" }, 4);
+				return;
+			}
+
+			if (!this.getSelectedUsers().includes(user)) {
+				this.selectedUsers = [...this.getSelectedUsers(), user];
+				if (this.calendar) this.calendar.refetchEvents();
+			}
+			this.userControl.set_value("");
+			this.renderSelectedUsers();
+		};
+
+		resetBtn.onclick = () => {
+			this.selectedUsers = [frappe.session.user];
+			if (this.userControl) this.userControl.set_value("");
+			this.renderSelectedUsers();
+			if (this.calendar) this.calendar.refetchEvents();
+		};
+
+		this.renderSelectedUsers();
+	}
+
+	getActivityDateTimeDefaults(type = "General") {
+		const base = new Date();
+		base.setSeconds(0, 0);
+		const end = new Date(base.getTime() + ((type === "Calls" ? 30 : 60) * 60000));
+		const pad = (value) => String(value).padStart(2, "0");
+		const fmtDate = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+		const fmtTime = (dt) => `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+		return {
+			start_date: fmtDate(base),
+			start_time: fmtTime(base),
+			end_date: fmtDate(end),
+			end_time: fmtTime(end),
+			scheduled_time: `${fmtDate(base)} ${fmtTime(base)}:00`
+		};
+	}
+
+	async getEnabledUsers() {
+		if (Array.isArray(this._enabledUsersCache) && this._enabledUsersCache.length) {
+			return this._enabledUsersCache;
+		}
+
+		try {
+			const res = await frappe.call({
+				method: "renewal_module.custom_module.page.ticketss.ticketss.get_enabled_users",
+				silent: true
+			});
+			this._enabledUsersCache = Array.isArray(res?.message) ? res.message : [];
+		} catch (err) {
+			console.error("Failed to load enabled users:", err);
+			this._enabledUsersCache = [];
+		}
+
+		return this._enabledUsersCache;
+	}
+
+	async getCustomerSalesPerson(customer) {
+		if (!customer) return "";
+		try {
+			const res = await frappe.call({
+				method: "renewal_module.custom_module.page.ticketss.ticketss.get_customer_sales_person",
+				args: { customer },
+				silent: true
+			});
+			return res?.message || "";
+		} catch (err) {
+			console.error("Failed to load sales person:", err);
+			return "";
+		}
+	}
+
+	async openNewTaskDialog() {
+		const me = this;
+		const users = await this.getEnabledUsers();
+		const defaults = this.getActivityDateTimeDefaults("Tasks");
+
+		const d = frappe.prompt([
+			{ label: "Subject", fieldname: "subject", fieldtype: "Data", reqd: true },
+			{
+				label: "Assign To",
+				fieldname: "assign_to",
+				fieldtype: "MultiSelect",
+				options: users.map((u) => ({
+					label: u.full_name || u.name || u.email,
+					value: u.email,
+					description: u.name
+				}))
+			},
+			{ label: "Description", fieldname: "description", fieldtype: "Small Text" },
+			{ label: "Expected End Date", fieldname: "exp_end_date", fieldtype: "Date", default: defaults.end_date }
+		], async function (values) {
+			let selected = values.assign_to || [];
+			if (typeof selected === "string") {
+				selected = selected.split(",").map((v) => v.trim()).filter(Boolean);
+			}
+
+			const childRows = selected.map((email) => ({ user: email }));
+			await frappe.call({
+				method: "frappe.client.insert",
+				args: {
+					doc: {
+						doctype: "Task",
+						subject: values.subject,
+						description: values.description || "",
+						exp_start_date: defaults.start_date,
+						exp_end_date: values.exp_end_date || defaults.end_date,
+						custom_users: childRows
+					}
+				}
+			});
+
+			frappe.show_alert({ message: __("Task created"), indicator: "green" }, 4);
+			if (me.calendar) me.calendar.refetchEvents();
+		}, "New Task");
+
+		return d;
+	}
+
+	async openNewCallDialog() {
+		const me = this;
+		const defaults = this.getActivityDateTimeDefaults("Calls");
+		let selectedCustomer = "";
+		let callNameControl = null;
+
+		const d = new frappe.ui.Dialog({
+			title: "New Call List",
+			fields: [
+				{ label: "Subject", fieldname: "subject", fieldtype: "Data", reqd: true },
+				{ fieldtype: "Section Break" },
+				{ label: "Related To", fieldname: "related_to", fieldtype: "Select", options: ["Customer", "Contact"], default: "Customer" },
+				{ fieldtype: "Column Break" },
+				{ label: "Full Name", fieldname: "name1_html", fieldtype: "HTML" },
+				{ fieldtype: "Section Break" },
+				{ label: "Start Date", fieldname: "start_date", fieldtype: "Date", default: defaults.start_date },
+				{ fieldtype: "Column Break" },
+				{ label: "Start Time", fieldname: "start_timing", fieldtype: "Time", default: defaults.start_time },
+				{ fieldtype: "Section Break" },
+				{ label: "End Date", fieldname: "end_date", fieldtype: "Date", default: defaults.end_date },
+				{ fieldtype: "Column Break" },
+				{ label: "End Time", fieldname: "end_timing", fieldtype: "Time", default: defaults.end_time },
+				{ fieldtype: "Section Break" },
+				{ label: "Status", fieldname: "status", fieldtype: "Select", options: ["Held", "Scheduled", "Cancelled"], default: "Held" },
+				{ fieldtype: "Section Break" },
+				{ label: "Description", fieldname: "description", fieldtype: "Small Text" }
+			],
+			primary_action_label: "Create",
+			primary_action: async () => {
+				const v = d.get_values();
+				if (!v) return;
+
+				const relatedTo = v.related_to || "Customer";
+				const name1 = callNameControl?.get_value?.() || "";
+				if (!v.subject || !name1) {
+					frappe.msgprint(__((relatedTo === "Contact") ? "Please select a contact." : "Please select a customer."));
+					return;
+				}
+
+				if (relatedTo === "Customer") {
+					selectedCustomer = name1;
+				}
+				const salesPerson = relatedTo === "Customer"
+					? await me.getCustomerSalesPerson(name1)
+					: (selectedCustomer ? await me.getCustomerSalesPerson(selectedCustomer) : "");
+
+				const insert = await frappe.call({
+					method: "frappe.client.insert",
+					args: {
+						doc: {
+							doctype: "Call List",
+							subject: v.subject,
+							name1,
+							related_to: relatedTo,
+							status: v.status || "Held",
+							description: v.description || "",
+							custom_date: frappe.datetime.get_today(),
+							start_date: v.start_date || defaults.start_date,
+							end_date: v.end_date || defaults.end_date,
+							start_timing: v.start_timing || defaults.start_time,
+							end_timing: v.end_timing || defaults.end_time,
+							custom_sales_person: salesPerson
+						}
+					}
+				});
+
+				const callName = insert?.message?.name;
+				if (callName) {
+					try {
+						const userInfo = await frappe.call({
+							method: "frappe.client.get_value",
+							args: {
+								doctype: "User",
+								filters: { name: frappe.session.user },
+								fieldname: ["full_name", "email", "mobile_no", "phone"]
+							},
+							silent: true
+						});
+						const u = userInfo?.message || {};
+						await frappe.call({
+							method: "frappe.client.insert",
+							args: {
+								doc: {
+									parent: callName,
+									parenttype: "Call List",
+									parentfield: "sales_team",
+									doctype: "Sales Team",
+									sales_person: u.full_name || frappe.session.user,
+									mobile_no: u.mobile_no || u.phone,
+									email_id: u.email
+								}
+							},
+							silent: true
+						});
+					} catch (err) {
+						console.warn("Sales team row was not added:", err);
+					}
+				}
+
+				d.hide();
+				frappe.show_alert({ message: __("Call created"), indicator: "green" }, 4);
+				if (me.calendar) me.calendar.refetchEvents();
+			}
+		});
+
+		const renderDialogNameControl = () => {
+			const relatedTo = d.get_value("related_to") || "Customer";
+			const wrapper = d.fields_dict.name1_html.wrapper;
+			wrapper.innerHTML = "";
+
+			callNameControl = frappe.ui.form.make_control({
+				parent: wrapper,
+				df: {
+					fieldtype: "Link",
+					fieldname: "name1",
+					label: "",
+					options: relatedTo,
+					reqd: true,
+					onchange: () => {
+						if (relatedTo === "Customer") {
+							selectedCustomer = callNameControl?.get_value?.() || selectedCustomer;
+						}
+					}
+				},
+				render_input: true,
+			});
+			callNameControl.refresh();
+
+			if (relatedTo === "Contact") {
+				callNameControl.get_query = function () {
+					const filters = {};
+					if (selectedCustomer) {
+						filters.link_doctype = "Customer";
+						filters.link_name = selectedCustomer;
+					}
+					return {
+						query: "frappe.contacts.doctype.contact.contact.contact_query",
+						filters,
+					};
+				};
+				callNameControl.set_value("");
+			} else {
+				callNameControl.set_value(selectedCustomer || "");
+			}
+		};
+
+		d.show();
+		renderDialogNameControl();
+		d.fields_dict.related_to.$input.off("change.customcalendarCall").on("change.customcalendarCall", () => {
+			renderDialogNameControl();
+		});
+	}
+
+	async openNewAppointmentDialog() {
+		const me = this;
+		const users = await this.getEnabledUsers();
+		const defaults = this.getActivityDateTimeDefaults("Appointments");
+
+		const d = frappe.prompt([
+			{ label: "Appointment With", fieldname: "appointment_with", fieldtype: "Select", options: ["Customer", "Lead"], default: "Customer" },
+			{ fieldtype: "Column Break" },
+			{ label: "Party", fieldname: "party", fieldtype: "Dynamic Link", options: "appointment_with" },
+			{ fieldtype: "Section Break" },
+			{ label: "Name", fieldname: "customer_name", fieldtype: "Data", reqd: true },
+			{ label: "Email", fieldname: "customer_email", fieldtype: "Data", reqd: true },
+			{ fieldtype: "Column Break" },
+			{ label: "Phone Number", fieldname: "customer_phone_number", fieldtype: "Data" },
+			{ fieldtype: "Section Break" },
+			{ label: "Start Date", fieldname: "custom_start_date", fieldtype: "Date", reqd: true, default: defaults.start_date },
+			{ fieldtype: "Column Break" },
+			{ label: "Start Time", fieldname: "custom_start_time", fieldtype: "Time", reqd: true, default: defaults.start_time },
+			{ fieldtype: "Section Break" },
+			{ label: "End Date", fieldname: "custom_end_date", fieldtype: "Date", reqd: true, default: defaults.end_date },
+			{ fieldtype: "Column Break" },
+			{ label: "End Time", fieldname: "custom_end_time", fieldtype: "Time", reqd: true, default: defaults.end_time },
+			{ fieldtype: "Section Break" },
+			{
+				label: "Participants",
+				fieldname: "custom_participants",
+				fieldtype: "MultiSelect",
+				options: users.map((u) => ({ label: u.full_name || u.name || u.email, value: u.email, description: u.name })),
+				reqd: true,
+			},
+			{ fieldtype: "Section Break" },
+			{ label: "Details", fieldname: "customer_details", fieldtype: "Long Text" }
+		], async function (values) {
+			const rawParticipants = Array.isArray(values.custom_participants)
+				? values.custom_participants
+				: String(values.custom_participants || "").split(",").map((value) => value.trim()).filter(Boolean);
+			const participants = rawParticipants.map((user) => ({ user }));
+
+			await frappe.call({
+				method: "frappe.client.insert",
+				args: {
+					doc: {
+						doctype: "Appointment",
+						appointment_with: values.appointment_with,
+						party: values.party,
+						customer_name: values.customer_name,
+						customer_phone_number: values.customer_phone_number,
+						customer_email: values.customer_email,
+						scheduled_time: `${values.custom_start_date || defaults.start_date} ${values.custom_start_time || defaults.start_time}:00`,
+						custom_participants: participants,
+						customer_details: values.customer_details,
+						custom_start_date: values.custom_start_date || defaults.start_date,
+						custom_start_time: values.custom_start_time || defaults.start_time,
+						custom_end_date: values.custom_end_date || defaults.end_date,
+						custom_end_time: values.custom_end_time || defaults.end_time,
+					}
+				}
+			});
+
+			frappe.show_alert({ message: __("Appointment created"), indicator: "green" }, 4);
+			if (me.calendar) me.calendar.refetchEvents();
+		}, "New Appointment");
+
+		return d;
 	}
 
 	getSelectedSources() {
@@ -198,7 +607,8 @@ class customcalendarpage {
 				args: {
 					start: fetchInfo.startStr,
 					end: fetchInfo.endStr,
-					sources: JSON.stringify(selectedSources)
+					sources: JSON.stringify(selectedSources),
+					users: JSON.stringify(this.getSelectedUsers())
 				}
 			});
 
@@ -222,10 +632,34 @@ class customcalendarpage {
 			};
 		}
 
+		const createAppointmentBtn = document.getElementById("customcalendar-create-appointment");
+		if (createAppointmentBtn) {
+			createAppointmentBtn.onclick = async (e) => {
+				e.preventDefault();
+				await this.openNewAppointmentDialog();
+			};
+		}
+
+		const createCallBtn = document.getElementById("customcalendar-create-call");
+		if (createCallBtn) {
+			createCallBtn.onclick = async (e) => {
+				e.preventDefault();
+				await this.openNewCallDialog();
+			};
+		}
+
+		const createTaskBtn = document.getElementById("customcalendar-create-task");
+		if (createTaskBtn) {
+			createTaskBtn.onclick = async (e) => {
+				e.preventDefault();
+				await this.openNewTaskDialog();
+			};
+		}
+
 		const createBtn = document.getElementById("customcalendar-create-event");
-		if (createBtn) {
-			createBtn.onclick = () => {
-				frappe.new_doc("Appointment");
+		if (createBtn && !createAppointmentBtn && !createCallBtn && !createTaskBtn) {
+			createBtn.onclick = async () => {
+				await this.openNewAppointmentDialog();
 			};
 		}
 
@@ -343,17 +777,31 @@ frappe.customcalendar_page_template = {
 				<div class="card rounded-end-0 customcalendar-left-panel">
 					<div class="card-body">
 
-						<button id="customcalendar-create-event" class="btn btn-primary w-100 mb-3" type="button">
-							+ Create New Event
-						</button>
+						<div class="dropdown mb-3">
+							<button id="customcalendar-create-event" class="btn btn-primary w-100 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+								+ Create New Event
+							</button>
+							<div class="dropdown-menu w-100">
+								<button id="customcalendar-create-appointment" class="dropdown-item" type="button">New Appointment</button>
+								<button id="customcalendar-create-call" class="dropdown-item" type="button">New Call List</button>
+								<button id="customcalendar-create-task" class="dropdown-item" type="button">New Task</button>
+							</div>
+						</div>
 
 						<button id="customcalendar-refresh-btn" class="btn btn-light w-100 mb-3" type="button">
 							Refresh Data
 						</button>
 
-						<p class="text-muted fst-italic small">
-							Select sources and load dynamic events from ERP data.
-						</p>
+						<div class="mb-3">
+							<label class="form-label fw-semibold mb-1">Users</label>
+							<div id="calendar-user-link-field"></div>
+							<div class="d-flex gap-2 mt-2">
+								<button id="calendar-add-user-btn" class="btn btn-sm btn-outline-primary" type="button">Add User</button>
+								<button id="calendar-reset-users-btn" class="btn btn-sm btn-outline-secondary" type="button">Reset</button>
+							</div>
+							<div id="calendar-selected-users" class="mt-2"></div>
+							<div class="text-muted small mt-1">Show holidays, appointments, calls and tasks for selected users.</div>
+						</div>
 
 						<div class="mb-3">
 							<label class="d-flex align-items-center gap-2 mb-1"><input id="cal-source-holidays" type="checkbox" checked> Holidays <span id="calendar-count-holidays" class="badge bg-light text-dark">0</span></label>
