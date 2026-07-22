@@ -1,0 +1,1236 @@
+[data-route^="issue-report"] .sticky-top,
+[data-route^="issue-report"] .page-head,
+[data-route^="issue-report"] .body-sidebar-container {
+    display: none !important;
+}
+
+[data-route^="issue-report"] .layout-main,
+[data-route^="issue-report"] .layout-main-section-wrapper,
+[data-route^="issue-report"] .container,
+[data-route^="issue-report"] .container-fluid,
+[data-route^="issue-report"] .container-lg,
+[data-route^="issue-report"] .container-md,
+[data-route^="issue-report"] .container-sm,
+[data-route^="issue-report"] .container-xl,
+[data-route^="issue-report"] .container-xxl {
+    max-width: 100% !important;
+    padding: 0 !important;
+}
+
+/* Variables & Design Tokens */
+body[data-route^="issue-report"] {
+    --bg: #f0f3fb;
+    --sf: #fff;
+    --s2: #f5f7fd;
+    --s3: #eaedfa;
+    --br: #e0e5f2;
+    --b2: #cdd4ee;
+    --ac: #2f4de0;
+    --ac2: #2240cc;
+    --as: rgba(47, 77, 224, .08);
+    --ag: rgba(47, 77, 224, .15);
+    --ok: #1a8f5c;
+    --ok-b: rgba(26, 143, 92, .09);
+    --ok-r: rgba(26, 143, 92, .22);
+    --wn: #b87800;
+    --wn-b: rgba(184, 120, 0, .09);
+    --wn-r: rgba(184, 120, 0, .22);
+    --dg: #c42b2b;
+    --dg-b: rgba(196, 43, 43, .08);
+    --dg-r: rgba(196, 43, 43, .22);
+    --pu: #7c3aed;
+    --pu-b: rgba(124, 58, 237, .08);
+    --tl: #0b8c78;
+    --tl-b: rgba(11, 140, 120, .09);
+    --mu: #97a2bf;
+    --m2: #68748f;
+    --tx: #141928;
+    --ts: #3c4464;
+    --fh: 'DM Sans', sans-serif;
+    --fb: 'DM Sans', sans-serif;
+    --r: 10px;
+    --rs: 6px;
+    --sh: 0 1px 3px rgba(20, 25, 46, .07), 0 4px 16px rgba(20, 25, 46, .04);
+    --shm: 0 4px 24px rgba(20, 25, 46, .11);
+}
+
+@keyframes fadeUp {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* TOPBAR */
+[data-route^="issue-report"] .topbar1 {
+    height: 54px;
+    background: var(--sf);
+    /* border-bottom: 1px solid var(--br); */
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    gap: 10px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    box-shadow: 0 1px 4px rgba(20, 25, 46, .04);
+    margin-bottom: 5px;
+}
+
+[data-route^="issue-report"] .tb-title {
+    font-family: var(--fh);
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--tx);
+}
+
+[data-route^="issue-report"] .tb-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--br);
+}
+
+[data-route^="issue-report"] .tb-cur {
+    font-size: 13px;
+    color: var(--m2);
+}
+
+[data-route^="issue-report"] .tb-right {
+    margin-left: auto;
+    display: flex;
+    gap: 7px;
+}
+
+/* REPORT NAVIGATION */
+[data-route^="issue-report"] .report-nav {
+    background: var(--sf);
+    border: 1px solid var(--br);
+    border-radius: 12px;
+    display: flex;
+    padding: 6px;
+    gap: 6px;
+    overflow-x: auto;
+    margin-bottom: 15px;
+    box-shadow: var(--sh);
+    scrollbar-width: none; /* Hide scrollbar for Firefox */
+}
+
+[data-route^="issue-report"] .report-nav::-webkit-scrollbar {
+    display: none; /* Hide scrollbar for Chrome/Safari */
+}
+
+[data-route^="issue-report"] .rnav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--m2);
+    cursor: pointer;
+    border-radius: 8px;
+    white-space: nowrap;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    flex-shrink: 0;
+    border: none !important;
+}
+
+[data-route^="issue-report"] .rnav-item svg {
+    width: 15px;
+    height: 15px;
+}
+
+[data-route^="issue-report"] .rnav-item:hover {
+    color: var(--tx);
+    background: var(--s2);
+}
+
+[data-route^="issue-report"] .rnav-item.active {
+    color: #fff;
+    background: linear-gradient(135deg, #2f4de0, #4868f8);
+    box-shadow: 0 4px 12px rgba(47, 77, 224, 0.25);
+}
+
+/* BUTTONS */
+[data-route^="issue-report"] .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 15px;
+    border-radius: var(--rs);
+    font-family: var(--fb);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    transition: all .14s;
+    white-space: nowrap;
+}
+
+[data-route^="issue-report"] .btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+[data-route^="issue-report"] .btn-primary {
+    background: var(--ac);
+    color: #fff;
+}
+
+[data-route^="issue-report"] .btn-primary:hover {
+    background: var(--ac2);
+}
+
+[data-route^="issue-report"] .btn-ghost {
+    background: var(--sf);
+    color: var(--m2);
+    border: 1.5px solid var(--br);
+}
+
+[data-route^="issue-report"] .btn-ghost:hover {
+    background: var(--s2);
+    color: var(--tx);
+}
+
+[data-route^="issue-report"] .btn-sm {
+    padding: 6px 12px;
+    font-size: 12.5px;
+}
+
+/* REPORT PANEL */
+[data-route^="issue-report"] .report-content-container {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    background: var(--bg);
+    min-height: calc(100vh - 108px);
+}
+
+[data-route^="issue-report"] .report-panel {
+    display: none;
+    flex-direction: column;
+    gap: 16px;
+    animation: fadeUp .25s ease both;
+}
+
+[data-route^="issue-report"] .report-panel.on {
+    display: flex;
+}
+
+/* REPORT HEADER */
+[data-route^="issue-report"] .rpt-header {
+    border-radius: var(--r);
+    padding: 20px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shm);
+}
+
+[data-route^="issue-report"] .rpt-header::after {
+    content: '';
+    position: absolute;
+    top: -40px;
+    right: -40px;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .06);
+}
+
+[data-route^="issue-report"] .rh-ico {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .18);
+    border: 1px solid rgba(255, 255, 255, .22);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 1;
+}
+
+[data-route^="issue-report"] .rh-ico svg {
+    width: 22px;
+    height: 22px;
+    stroke: #fff;
+}
+
+[data-route^="issue-report"] .rh-text {
+    position: relative;
+    z-index: 1;
+}
+
+[data-route^="issue-report"] .rh-title {
+    font-family: var(--fh);
+    font-size: 19px;
+    font-weight: 800;
+    color: #fff;
+    letter-spacing: -.3px;
+    margin-bottom: 3px;
+}
+
+[data-route^="issue-report"] .rh-sub {
+    font-size: 13px;
+    color: rgba(255, 255, 255, .65);
+}
+
+[data-route^="issue-report"] .rh-badge {
+    margin-left: auto;
+    position: relative;
+    z-index: 1;
+    font-size: 12px;
+    color: rgba(255, 255, 255, .75);
+    background: rgba(255, 255, 255, .12);
+    border: 1px solid rgba(255, 255, 255, .2);
+    padding: 5px 13px;
+    border-radius: 20px;
+}
+
+/* ─────────────────────────────────────────
+   FILTER CARD  –  Premium Responsive Design
+   ───────────────────────────────────────── */
+[data-route^="issue-report"] .filter-card {
+    background: var(--sf);
+    border: 1px solid var(--br);
+    border-radius: 12px;
+    box-shadow: 0 2px 16px rgba(20,25,46,.07), 0 1px 3px rgba(20,25,46,.04);
+    overflow: hidden;
+    position: relative;
+}
+
+/* Gradient accent stripe across the top */
+[data-route^="issue-report"] .filter-card::before {
+    content: '';
+    display: block;
+    height: 3px;
+    background: linear-gradient(90deg, #2f4de0 0%, #6366f1 50%, #8b5cf6 100%);
+}
+
+/* ── Two-panel flex layout ─────────────── */
+[data-route^="issue-report"] .fc-row {
+    display: flex;
+    /* align-items: flex-end; */
+    gap: 0;
+    flex-wrap: nowrap;
+    padding: 14px 18px 16px;
+}
+
+/* Left: filter fields area */
+[data-route^="issue-report"] .fc-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+}
+
+/* Vertical separator */
+[data-route^="issue-report"] .fc-sep {
+    width: 1px;
+    height: 52px;
+    /* background: var(--br); */
+    align-self: flex-end;
+    margin: 0 18px;
+    flex-shrink: 0;
+}
+
+/* Right: action panel */
+[data-route^="issue-report"] .fc-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+/* ── Individual field group ─────────────── */
+[data-route^="issue-report"] .fg {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+/* Field label */
+[data-route^="issue-report"] .fl {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--mu);
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    white-space: nowrap;
+}
+
+/* Date / text input */
+[data-route^="issue-report"] .fi {
+    border: 1.5px solid var(--br);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-family: var(--fb);
+    font-size: 13px;
+    color: var(--tx);
+    background: var(--s2);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+    width: 140px;
+    min-width: 0;
+}
+
+[data-route^="issue-report"] .fi:hover {
+    border-color: var(--b2);
+    background: var(--sf);
+}
+
+[data-route^="issue-report"] .fi:focus {
+    border-color: var(--ac);
+    background: var(--sf);
+    box-shadow: 0 0 0 3px var(--as);
+}
+
+/* Select wrapper */
+[data-route^="issue-report"] .sw {
+    position: relative;
+}
+
+[data-route^="issue-report"] .sw::after {
+    content: '';
+    position: absolute;
+    right: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-left: 4.5px solid transparent;
+    border-right: 4.5px solid transparent;
+    border-top: 5px solid var(--mu);
+    pointer-events: none;
+    transition: border-top-color .13s;
+}
+
+[data-route^="issue-report"] .sw:focus-within::after {
+    border-top-color: var(--ac);
+}
+
+/* Select input */
+[data-route^="issue-report"] .si {
+    border: 1.5px solid var(--br);
+    border-radius: 8px;
+    padding: 8px 30px 8px 11px;
+    font-family: var(--fb);
+    font-size: 13px;
+    color: var(--tx);
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    outline: none;
+    background: var(--s2);
+    transition: border-color .15s, box-shadow .15s, background .15s;
+    width: 100%;
+    min-width: 130px;
+}
+
+[data-route^="issue-report"] .si:hover {
+    border-color: var(--b2);
+    background: var(--sf);
+}
+
+[data-route^="issue-report"] .si:focus {
+    border-color: var(--ac);
+    background: var(--sf);
+    box-shadow: 0 0 0 3px var(--as);
+}
+
+/* ── Period label above chips ───────────── */
+[data-route^="issue-report"] .fc-period-label {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--mu);
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    text-align: right;
+}
+
+/* ── Quick-period chip strip ────────────── */
+[data-route^="issue-report"] .qchips {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--s2);
+    border: 1.5px solid var(--br);
+    border-radius: 24px;
+    padding: 3px;
+}
+
+[data-route^="issue-report"] .qc {
+    padding: 5px 13px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+    border: none;
+    color: var(--m2);
+    cursor: pointer;
+    transition: all .15s;
+    white-space: nowrap;
+    line-height: 1;
+}
+
+[data-route^="issue-report"] .qc:hover {
+    background: var(--sf);
+    color: var(--tx);
+    box-shadow: 0 1px 4px rgba(20,25,46,.08);
+}
+
+[data-route^="issue-report"] .qc.sel {
+    background: var(--ac);
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(47,77,224,.28);
+}
+
+/* ── Run Report button ──────────────────── */
+[data-route^="issue-report"] .btn-run-report {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 18px;
+    background: linear-gradient(135deg, #2f4de0 0%, #4f6ef5 100%);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-family: var(--fb);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    letter-spacing: .01em;
+    box-shadow: 0 2px 10px rgba(47,77,224,.30);
+    transition: all .16s;
+}
+
+[data-route^="issue-report"] .btn-run-report svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+[data-route^="issue-report"] .btn-run-report:hover {
+    background: linear-gradient(135deg, #2240cc 0%, #3b58d6 100%);
+    box-shadow: 0 5px 18px rgba(47,77,224,.40);
+    transform: translateY(-1px);
+}
+
+[data-route^="issue-report"] .btn-run-report:active {
+    transform: translateY(0);
+    box-shadow: 0 1px 5px rgba(47,77,224,.20);
+}
+
+/* SUMMARY STRIP */
+[data-route^="issue-report"] .ss-grid {
+    display: grid;
+    gap: 12px;
+}
+
+[data-route^="issue-report"] .ss-4 {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+[data-route^="issue-report"] .ss-5 {
+    grid-template-columns: repeat(5, 1fr);
+}
+
+[data-route^="issue-report"] .ss-card {
+    background: var(--sf);
+    border: 1px solid var(--br);
+    border-radius: var(--r);
+    padding: 14px 16px;
+    box-shadow: var(--sh);
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+[data-route^="issue-report"] .ss-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 8px 24px rgba(20, 25, 46, 0.12);
+}
+
+[data-route^="issue-report"] .ss-card.selected {
+    border-color: var(--ac);
+    /* background: var(--as); */
+    box-shadow: 0 4px 16px rgba(47, 77, 224, 0.12);
+}
+
+[data-route^="issue-report"] .ss-card.selected .ss-val {
+    color: var(--ac);
+}
+
+[data-route^="issue-report"] .ss-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: var(--r) var(--r) 0 0;
+}
+
+[data-route^="issue-report"] .c-blue::before {
+    background: var(--ac);
+}
+
+[data-route^="issue-report"] .c-green::before {
+    background: var(--ok);
+}
+
+[data-route^="issue-report"] .c-amber::before {
+    background: #d4a000;
+}
+
+[data-route^="issue-report"] .c-red::before {
+    background: var(--dg);
+}
+
+[data-route^="issue-report"] .c-purple::before {
+    background: var(--pu);
+}
+
+[data-route^="issue-report"] .c-teal::before {
+    background: var(--tl);
+}
+
+[data-route^="issue-report"] .ss-val {
+    font-family: var(--fh);
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--tx);
+    letter-spacing: -.4px;
+}
+
+[data-route^="issue-report"] .ss-label {
+    font-size: 12px;
+    color: var(--mu);
+    margin-top: 2px;
+}
+
+[data-route^="issue-report"] .ss-trend {
+    font-size: 11.5px;
+    font-weight: 600;
+    margin-top: 5px;
+}
+
+[data-route^="issue-report"] .t-ok {
+    color: var(--ok);
+}
+
+[data-route^="issue-report"] .t-wn {
+    color: var(--wn);
+}
+
+[data-route^="issue-report"] .t-dg {
+    color: var(--dg);
+}
+
+[data-route^="issue-report"] .t-mu {
+    color: var(--mu);
+}
+
+/* TABLE CARD */
+[data-route^="issue-report"] .table-card {
+    background: var(--sf);
+    border: 1px solid var(--br);
+    border-radius: var(--r);
+    box-shadow: var(--sh);
+    overflow: hidden;
+}
+
+[data-route^="issue-report"] .tc-head {
+    padding: 11px 18px;
+    border-bottom: 1px solid var(--br);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--s2);
+}
+
+[data-route^="issue-report"] .tc-title {
+    font-family: var(--fh);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--tx);
+}
+
+[data-route^="issue-report"] .tc-meta {
+    font-size: 12px;
+    color: var(--mu);
+}
+
+[data-route^="issue-report"] .tc-right {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+}
+
+[data-route^="issue-report"] .tbl {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+[data-route^="issue-report"] .tbl thead th {
+    padding: 9px 13px;
+    text-align: left;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--mu);
+    border-bottom: 1px solid var(--br);
+    background: var(--s2);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: color .13s;
+    position: relative;
+}
+
+[data-route^="issue-report"] .tbl thead th:hover {
+    color: var(--ac);
+}
+
+[data-route^="issue-report"] .tbl thead th.sorted {
+    color: var(--ac);
+}
+
+[data-route^="issue-report"] .sort-ico {
+    margin-left: 4px;
+    opacity: .45;
+    font-size: 10px;
+    display: inline-block;
+}
+
+[data-route^="issue-report"] .tbl thead th.sorted .sort-ico {
+    opacity: 1;
+}
+
+[data-route^="issue-report"] .tbl tbody tr {
+    border-bottom: 1px solid var(--br);
+    transition: background .12s;
+    cursor: default;
+}
+
+[data-route^="issue-report"] .tbl tbody tr:last-child {
+    border-bottom: none;
+}
+
+[data-route^="issue-report"] .tbl tbody tr:hover {
+    background: var(--s2);
+}
+
+[data-route^="issue-report"] .tbl tbody td {
+    padding: 10px 13px;
+    font-size: 13px;
+    color: var(--ts);
+    vertical-align: middle;
+}
+
+[data-route^="issue-report"] .tbl tfoot tr {
+    border-top: 2px solid var(--b2);
+    background: var(--s3);
+}
+
+[data-route^="issue-report"] .tbl tfoot td {
+    padding: 11px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--tx);
+}
+
+[data-route^="issue-report"] .tbl tfoot td.tot {
+    font-family: var(--fh);
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--tx);
+}
+
+/* PAGINATION */
+[data-route^="issue-report"] .pg {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 18px;
+    border-top: 1px solid var(--br);
+    background: var(--s2);
+}
+
+[data-route^="issue-report"] .pg-info {
+    font-size: 12.5px;
+    color: var(--m2);
+}
+
+[data-route^="issue-report"] .pg-btns {
+    display: flex;
+    gap: 3px;
+}
+
+[data-route^="issue-report"] .pgb {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--rs);
+    border: 1.5px solid var(--br);
+    background: var(--sf);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--m2);
+    transition: all .13s;
+}
+
+[data-route^="issue-report"] .pgb:hover {
+    border-color: var(--ac);
+    color: var(--ac);
+}
+
+[data-route^="issue-report"] .pgb.act {
+    background: var(--ac);
+    border-color: var(--ac);
+    color: #fff;
+}
+
+[data-route^="issue-report"] .pgb svg {
+    width: 11px;
+    height: 11px;
+}
+
+/* BADGES */
+[data-route^="issue-report"] .bdg {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 20px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+[data-route^="issue-report"] .b-ok {
+    background: var(--ok-b);
+    color: var(--ok);
+}
+
+[data-route^="issue-report"] .b-wn {
+    background: var(--wn-b);
+    color: var(--wn);
+}
+
+[data-route^="issue-report"] .b-dg {
+    background: var(--dg-b);
+    color: var(--dg);
+}
+
+[data-route^="issue-report"] .b-ac {
+    background: var(--as);
+    color: var(--ac);
+}
+
+[data-route^="issue-report"] .b-pu {
+    background: var(--pu-b);
+    color: var(--pu);
+}
+
+[data-route^="issue-report"] .b-mu {
+    background: var(--s3);
+    color: var(--m2);
+}
+
+[data-route^="issue-report"] .tkt-id {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ac);
+}
+
+/* INLINE BARS */
+[data-route^="issue-report"] .bar-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+[data-route^="issue-report"] .bar-track {
+    height: 5px;
+    background: var(--s3);
+    border-radius: 10px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+[data-route^="issue-report"] .bar-fill {
+    height: 100%;
+    border-radius: 10px;
+}
+
+[data-route^="issue-report"] .bar-val {
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+/* AVATAR */
+[data-route^="issue-report"] .av-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+[data-route^="issue-report"] .av {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #fff;
+    flex-shrink: 0;
+}
+
+[data-route^="issue-report"] .av-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tx);
+}
+
+[data-route^="issue-report"] .av-sub {
+    font-size: 11px;
+    color: var(--mu);
+}
+
+/* SEARCH */
+[data-route^="issue-report"] .search-fi {
+    border: 1.5px solid var(--br);
+    border-radius: var(--rs);
+    padding: 6px 10px;
+    font-family: var(--fb);
+    font-size: 12.5px;
+    color: var(--tx);
+    outline: none;
+    background: var(--sf);
+    width: 190px;
+    transition: border-color .13s;
+}
+
+[data-route^="issue-report"] .search-fi:focus {
+    border-color: var(--ac);
+}
+
+/* PRINT */
+@media print {
+    [data-route^="issue-report"] body {
+        display: block;
+        background: #fff;
+    }
+
+    [data-route^="issue-report"] .sidebar,
+    [data-route^="issue-report"] .topbar1,
+    [data-route^="issue-report"] .report-nav,
+    [data-route^="issue-report"] .rh-badge,
+    [data-route^="issue-report"] .fc-right,
+    [data-route^="issue-report"] .tc-right,
+    [data-route^="issue-report"] .pg,
+    [data-route^="issue-report"] .btn {
+        display: none !important;
+    }
+
+    [data-route^="issue-report"] .report-content-container {
+        padding: 0;
+    }
+
+    [data-route^="issue-report"] .report-panel {
+        display: flex !important;
+    }
+
+    [data-route^="issue-report"] .rpt-header {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    [data-route^="issue-report"] .tbl tbody tr:hover {
+        background: transparent;
+    }
+}
+
+/* TOAST */
+[data-route^="issue-report"] .toast-box {
+    position: fixed;
+    bottom: 22px;
+    right: 22px;
+    background: var(--tx);
+    color: #fff;
+    padding: 11px 16px;
+    border-radius: var(--r);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: var(--shm);
+    z-index: 200;
+    animation: fadeUp .25s ease both;
+}
+
+[data-route^="issue-report"] .toast-box.h {
+    display: none;
+}
+
+[data-route^="issue-report"] .toast-box svg {
+    width: 14px;
+    height: 14px;
+    color: #4ade80;
+}
+
+/* ═══════════════════════════════════════════
+   RESPONSIVE BREAKPOINTS
+   ═══════════════════════════════════════════ */
+
+/* Large desktop keeps two-panel layout */
+
+/* ── ≤ 1200px : tighten fields ─────────── */
+@media (max-width: 1200px) {
+    [data-route^="issue-report"] .fc-sep {
+        margin: 0 14px;
+    }
+
+    [data-route^="issue-report"] .fi {
+        width: 128px;
+    }
+
+    [data-route^="issue-report"] .si {
+        min-width: 118px;
+    }
+}
+
+/* ── ≤ 1024px : tablet, collapse right panel below ─ */
+@media (max-width: 1024px) {
+    [data-route^="issue-report"] .fc-row {
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: 0;
+        padding: 12px 16px 14px;
+    }
+
+    [data-route^="issue-report"] .fc-filters {
+        width: 100%;
+        flex: none;
+    }
+
+    [data-route^="issue-report"] .fc-sep {
+        display: none;
+    }
+
+    [data-route^="issue-report"] .fc-right {
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 12px;
+        margin-top: 12px;
+        /* border-top: 1px dashed var(--br); */
+        gap: 10px;
+    }
+
+    [data-route^="issue-report"] .fc-period-label {
+        display: none;
+    }
+
+    [data-route^="issue-report"] .btn-run-report {
+        padding: 8px 16px;
+        flex-shrink: 0;
+    }
+
+    [data-route^="issue-report"] .fi {
+        width: 140px;
+    }
+
+    [data-route^="issue-report"] .report-content-container {
+        padding: 16px 16px 40px;
+    }
+
+    [data-route^="issue-report"] .topbar1 {
+        padding: 0 16px;
+    }
+
+    [data-route^="issue-report"] .report-nav {
+        padding: 0 16px;
+    }
+
+    [data-route^="issue-report"] .ss-5 {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    [data-route^="issue-report"] .ss-4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+/* ── ≤ 768px : all filters wrap to 2-col grid ─ */
+@media (max-width: 768px) {
+    [data-route^="issue-report"] .fc-filters {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+
+    [data-route^="issue-report"] .fg {
+        width: 100%;
+    }
+
+    [data-route^="issue-report"] .fi,
+    [data-route^="issue-report"] .si {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    [data-route^="issue-report"] .fc-right {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    [data-route^="issue-report"] .qchips {
+        flex: 1;
+    }
+
+    [data-route^="issue-report"] .btn-run-report {
+        width: 100%;
+        justify-content: center;
+    }
+
+    [data-route^="issue-report"] .ss-5 {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    [data-route^="issue-report"] .ss-4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+/* ── ≤ 540px : single-column stack ─────── */
+@media (max-width: 540px) {
+    [data-route^="issue-report"] .filter-card::before {
+        height: 2px;
+    }
+
+    [data-route^="issue-report"] .fc-row {
+        padding: 12px 14px 14px;
+    }
+
+    [data-route^="issue-report"] .fc-filters {
+        grid-template-columns: 1fr;
+        gap: 9px;
+    }
+
+    [data-route^="issue-report"] .fc-right {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    [data-route^="issue-report"] .qchips {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        overflow-x: auto;
+        white-space: nowrap;
+        scrollbar-width: none; /* Hide scrollbar for Firefox */
+        -ms-overflow-style: none; /* Hide scrollbar for IE/Edge */
+    }
+
+    [data-route^="issue-report"] .qchips::-webkit-scrollbar {
+        display: none; /* Hide scrollbar for Chrome/Safari */
+    }
+
+    [data-route^="issue-report"] .qc {
+        flex: 1 0 auto;
+        text-align: center;
+        padding: 5px 8px;
+        font-size: 11px;
+    }
+
+    [data-route^="issue-report"] .btn-run-report {
+        padding: 10px 16px;
+    }
+
+    [data-route^="issue-report"] .ss-5 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    [data-route^="issue-report"] .ss-4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    [data-route^="issue-report"] .rpt-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 14px 16px;
+    }
+
+    [data-route^="issue-report"] .rh-badge {
+        margin-left: 0;
+        padding: 4px 10px;
+        font-size: 11px;
+    }
+
+    [data-route^="issue-report"] .tc-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    [data-route^="issue-report"] .tc-right,
+    [data-route^="issue-report"] .search-fi {
+        width: 100%;
+    }
+
+    [data-route^="issue-report"] .pg {
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+    }
+
+    [data-route^="issue-report"] .topbar1 {
+        flex-direction: column;
+        height: auto;
+        padding: 10px 14px;
+        gap: 8px;
+        align-items: stretch;
+        margin-bottom: 5px;
+    }
+
+    [data-route^="issue-report"] .tb-sep {
+        display: none;
+    }
+
+    [data-route^="issue-report"] .tb-right {
+        margin-left: 0;
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    [data-route^="issue-report"] .report-nav {
+        top: 80px;
+    }
+}

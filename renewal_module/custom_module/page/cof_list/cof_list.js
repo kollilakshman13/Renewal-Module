@@ -122,11 +122,45 @@ class CofListPage {
 			this.$content = $content;
 			const route = (frappe.get_route && frappe.get_route()) || [];
 			const routeName = route.length > 1 ? String(route[1] || "").trim() : "";
-
+			this.setActiveSidebar();
 			this.loadDataAndRender(routeName);
 		};
 
 		waitForContent();
+	}
+
+	setActiveSidebar() {
+		const route = frappe.get_route();
+		const baseRoute = route[0]; // "cof-list"
+
+		$(".side-nav-link").removeClass("active-menu");
+		$(".side-nav-item").removeClass("active-menu-item");
+		$(".menu-parent").removeClass("active");
+
+		$(".side-nav-link[data-page]").each(function () {
+			const linkPage = $(this).data("page");
+			if (!linkPage) return;
+
+			if (linkPage === baseRoute) {
+				$(this).addClass("active-menu");
+				const $item = $(this).closest(".side-nav-item");
+				$item.addClass("active-menu-item");
+				const $parent = $(this).closest(".menu-parent");
+				if ($parent.length) {
+					$parent.addClass("active");
+					$parent.closest(".sub-menu").each((idx, el) => {
+						const $ancestor = $(el).closest(".menu-parent");
+						if ($ancestor.length) {
+							$ancestor.addClass("active");
+						}
+					});
+				}
+			}
+		});
+
+		if (window.syncSupportSidebarArrows) {
+			window.syncSupportSidebarArrows();
+		}
 	}
 
 	loadDataAndRender(routeName = "") {

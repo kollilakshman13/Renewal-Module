@@ -613,7 +613,6 @@ var customerlistpage = class customerlistpage {
 						e: (c.emails && c.emails[0]) ? c.emails[0].email_id : "—",
 						p: (c.phones && c.phones[0]) ? c.phones[0].phone : "—",
 						status: c.status || "",
-						location: c.location || "",
 						company_name: c.company_name || "",
 						address: c.address || ""
 					})),
@@ -8413,7 +8412,7 @@ var customerlistpage = class customerlistpage {
 		// Reload list when dropdown is opened
 		$(wrapper).find("#cust-saved-filters-dropdown").on("show.bs.dropdown", function () {
 			me.fetchAndRenderSavedFilters();
-		});
+		})
 
 		// Trigger reload on dropdown toggle button click (more reliable in custom pages)
 		$(wrapper).find("#cust-saved-filters-dropdown .dropdown-toggle").off("click.savedFilters").on("click.savedFilters", function () {

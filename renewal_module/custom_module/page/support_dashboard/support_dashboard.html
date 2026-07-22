@@ -12,6 +12,13 @@
                     </svg>
                     Overview
                 </div>
+                <div class="rtab" onclick="switchTab(this)" data-tab-name="user">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                        <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    User
+                </div>
                 <div class="rtab" onclick="switchTab(this)" data-tab-name="volume">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
@@ -30,7 +37,7 @@
                         <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                         <circle cx="9" cy="7" r="4" />
                     </svg>
-                    Technician Performance
+                    Agent
                 </div>
                 <div class="rtab" onclick="switchTab(this)" data-tab-name="resolution">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -40,36 +47,16 @@
                     Resolution Analytics
                 </div>
             </div>
-            <div class="tb-right">
-                <button class="btn btn-ghost btn-sm">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-                        <polyline points="7 10 12 15 17 10" />
-                        <line x1="12" y1="15" x2="12" y2="3" />
-                    </svg>
-                    Export PDF
-                </button>
-                <button class="btn btn-primary btn-sm">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="3" y="3" width="18" height="18" rx="2" />
-                        <line x1="3" y1="9" x2="21" y2="9" />
-                        <line x1="3" y1="15" x2="21" y2="15" />
-                        <line x1="9" y1="3" x2="9" y2="21" />
-                        <line x1="15" y1="3" x2="15" y2="21" />
-                    </svg>
-                    Export CSV
-                </button>
-            </div>
         </div>
 
         <div class="db-content">
 
             <!-- FILTER BAR -->
             <div class="filter-bar">
-                <span class="fb-label">User:</span>
-                <div id="user-filter-container" style="min-width: 180px;"></div>
+                <span class="fb-label" style="display: none;">User:</span>
+                <div id="user-filter-container" style="min-width: 180px; display: none;"></div>
 
-                <span class="fb-label">Period:</span>
+                <span class="fb-label fb-label-period">Period:</span>
                 <div class="quick-filters">
                     <div class="qf" onclick="setFilter(this)" data-filter-period="today">Today</div>
                     <div class="qf" onclick="setFilter(this)" data-filter-period="week">This Week</div>
@@ -79,9 +66,9 @@
                 </div>
                 <div class="date-range">
                     <span class="date-sep">Custom:</span>
-                    <input type="date" id="date-from" value="2025-05-01" />
+                    <input type="date" id="date-from" />
                     <span class="date-sep">→</span>
-                    <input type="date" id="date-to" value="2025-05-31" />
+                    <input type="date" id="date-to" />
                     <button class="btn btn-ghost btn-sm" onclick="applyDateRange()">Apply</button>
                 </div>
             </div>
@@ -92,7 +79,7 @@
                 <!-- KPI Row -->
                 <div class="kpi-grid">
                     <div class="kpi k-blue" style="animation-delay:.04s" onclick="switchTab(this)"
-                        data-tab-name="volume" data-tab-target=".rtab:nth-child(2)">
+                        data-tab-name="volume">
                         <div class="kpi-ico ic-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <path d="M22 11.08V12a10 10 0 11-5.93-9.14" />
@@ -102,7 +89,7 @@
                         <div class="kpi-label">Total Tickets</div>
                     </div>
                     <div class="kpi k-green" style="animation-delay:.08s" onclick="switchTab(this)"
-                        data-tab-name="resolution" data-tab-target=".rtab:nth-child(5)">
+                        data-tab-name="resolution">
                         <div class="kpi-ico ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <polyline points="9 11 12 14 22 4" />
@@ -111,8 +98,7 @@
                         <div class="kpi-val" id="kv-resolved">0</div>
                         <div class="kpi-label">Resolved</div>
                     </div>
-                    <div class="kpi k-amber" style="animation-delay:.12s" onclick="switchTab(this)" data-tab-name="sla"
-                        data-tab-target=".rtab:nth-child(3)">
+                    <div class="kpi k-amber" style="animation-delay:.12s" onclick="switchTab(this)" data-tab-name="sla">
                         <div class="kpi-ico ic-amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <path
@@ -132,7 +118,7 @@
                         <div class="kpi-label">Avg Resolution Time</div>
                     </div>
                     <div class="kpi k-purple" style="animation-delay:.20s" onclick="switchTab(this)"
-                        data-tab-name="tech" data-tab-target=".rtab:nth-child(4)">
+                        data-tab-name="tech">
                         <div class="kpi-ico ic-purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <polygon
@@ -151,8 +137,8 @@
                                 <div class="cc-title">Ticket Volume Trend</div>
                                 <div class="cc-sub" id="trend-sub-label">Daily tickets</div>
                             </div>
-                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="volume"
-                                data-tab-target=".rtab:nth-child(2)">View full report →</a>
+                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="volume">View full report
+                                →</a>
                         </div>
                         <div class="cc-body">
                             <svg id="trend-svg" width="100%" height="160" viewBox="0 0 560 160"
@@ -163,10 +149,10 @@
                                 <line x1="0" y1="96" x2="560" y2="96" stroke="#e0e5f2" stroke-width="1" />
                                 <line x1="0" y1="128" x2="560" y2="128" stroke="#e0e5f2" stroke-width="1" />
                                 <!-- Labels -->
-                                <text x="0" y="29" font-size="9" fill="#97a2bf" font-family="DM Sans">20</text>
-                                <text x="0" y="61" font-size="9" fill="#97a2bf" font-family="DM Sans">15</text>
-                                <text x="0" y="93" font-size="9" fill="#97a2bf" font-family="DM Sans">10</text>
-                                <text x="0" y="125" font-size="9" fill="#97a2bf" font-family="DM Sans">5</text>
+                                <text x="0" y="29" font-size="9" fill="#97a2bf">0</text>
+                                <text x="0" y="61" font-size="9" fill="#97a2bf">0</text>
+                                <text x="0" y="93" font-size="9" fill="#97a2bf">0</text>
+                                <text x="0" y="125" font-size="9" fill="#97a2bf">0</text>
                                 <!-- Area fill -->
                                 <defs>
                                     <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -196,18 +182,12 @@
                                     fill="none" stroke="#1a8f5c" stroke-width="2" stroke-linecap="round"
                                     stroke-linejoin="round" />
                                 <!-- X labels -->
-                                <text x="20" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">1</text>
-                                <text x="92" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">7</text>
-                                <text x="164" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">13</text>
-                                <text x="236" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">19</text>
-                                <text x="308" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">25</text>
-                                <text x="380" y="155" font-size="9" fill="#97a2bf" font-family="DM Sans"
-                                    text-anchor="middle">31</text>
+                                <text x="20" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
+                                <text x="92" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
+                                <text x="164" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
+                                <text x="236" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
+                                <text x="308" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
+                                <text x="380" y="155" font-size="9" fill="#97a2bf" text-anchor="middle">0</text>
                             </svg>
                             <div style="display:flex;gap:14px;margin-top:6px;">
                                 <div style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--m2);">
@@ -243,9 +223,8 @@
                                         stroke-dasharray="11.2 251.3" stroke-dashoffset="-178.2" stroke-linecap="round"
                                         transform="rotate(-90 55 55)" />
                                     <text x="55" y="51" text-anchor="middle" font-size="14" font-weight="800"
-                                        fill="#141928" font-family="Syne">0</text>
-                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf"
-                                        font-family="DM Sans">tickets</text>
+                                        fill="#141928">0</text>
+                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf">tickets</text>
                                 </svg>
                                 <div class="donut-legend">
                                     <div class="dl-item">
@@ -260,8 +239,7 @@
                                     </div>
                                     <div class="dl-item">
                                         <div class="dl-dot" style="background:#e0a000;"></div><span class="dl-nm">In
-                                            Progress</span><span class="dl-val">0</span><span
-                                            class="dl-pct">0%</span>
+                                            Progress</span><span class="dl-val">0</span><span class="dl-pct">0%</span>
                                     </div>
                                 </div>
                             </div>
@@ -277,8 +255,7 @@
                                 <div class="cc-title">Tickets by Category</div>
                                 <div class="cc-sub" id="category-sub-label">This month</div>
                             </div>
-                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="volume"
-                                data-tab-target=".rtab:nth-child(2)">Drill in →</a>
+                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="volume">Drill in →</a>
                         </div>
                         <div class="cc-body">
                             <div class="h-bar-list"></div>
@@ -291,8 +268,7 @@
                                 <div class="cc-title">SLA by Priority</div>
                                 <div class="cc-sub">Compliance rate</div>
                             </div>
-                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="sla"
-                                data-tab-target=".rtab:nth-child(3)">Drill in →</a>
+                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="sla">Drill in →</a>
                         </div>
                         <div class="cc-body">
                             <div class="h-bar-list"></div>
@@ -305,8 +281,8 @@
                                 <div class="cc-title">Technician Workload</div>
                                 <div class="cc-sub" id="tech-sub-label">Tickets this month</div>
                             </div>
-                            <a class="drill-link" onclick="switchTab(this)" data-tab-name="tech"
-                                data-tab-target=".rtab:nth-child(4)">Drill in →</a>
+                            <a class="drill-link" id="tech-workload-drill" onclick="switchTab(this)"
+                                data-tab-name="tech">Drill in →</a>
                         </div>
                         <div class="cc-body">
                             <div class="h-bar-list"></div>
@@ -378,9 +354,8 @@
                                         stroke-dasharray="18.3 251.3" stroke-dashoffset="-170.3"
                                         transform="rotate(-90 55 55)" />
                                     <text x="55" y="51" text-anchor="middle" font-size="14" font-weight="800"
-                                        fill="#141928" font-family="Syne">247</text>
-                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf"
-                                        font-family="DM Sans">tickets</text>
+                                        fill="#141928">247</text>
+                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf">tickets</text>
                                 </svg>
                                 <div class="donut-legend">
                                     <div class="dl-item">
@@ -389,8 +364,7 @@
                                     </div>
                                     <div class="dl-item">
                                         <div class="dl-dot" style="background:var(--ac);"></div><span class="dl-nm">🟡
-                                            Medium</span><span class="dl-val">0</span><span
-                                            class="dl-pct">0%</span>
+                                            Medium</span><span class="dl-val">0</span><span class="dl-pct">0%</span>
                                     </div>
                                     <div class="dl-item">
                                         <div class="dl-dot" style="background:#e0a000;"></div><span class="dl-nm">🔴
@@ -398,8 +372,7 @@
                                     </div>
                                     <div class="dl-item">
                                         <div class="dl-dot" style="background:var(--dg);"></div><span class="dl-nm">🚨
-                                            Critical</span><span class="dl-val">0</span><span
-                                            class="dl-pct">0%</span>
+                                            Critical</span><span class="dl-val">0</span><span class="dl-pct">0%</span>
                                     </div>
                                 </div>
                             </div>
@@ -409,8 +382,8 @@
                 <div class="chart-card" style="margin-top:14px;">
                     <div class="cc-head">
                         <div>
-                            <div class="cc-title">Tickets by Category & Month</div>
-                            <div class="cc-sub">Stacked view — Jan to May 2025</div>
+                            <div class="cc-title">Tickets by Category over Time</div>
+                            <div class="cc-sub">Stacked view — based on selected period</div>
                         </div>
                     </div>
                     <div class="cc-body">
@@ -433,7 +406,7 @@
                     </div>
                 </div>
                 <!-- SLA overview KPIs -->
-                <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);">
+                <div class="kpi-grid">
                     <div class="kpi k-green" style="animation-delay:.04s">
                         <div class="kpi-ico ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
@@ -441,7 +414,7 @@
                             </svg></div>
                         <div class="kpi-val" id="sla-val-rate">83%</div>
                         <div class="kpi-label">Overall SLA Compliance</div>
-                        <div class="kpi-trend trend-dn">−4% vs last month</div>
+                        <div class="kpi-trend trend-dn">% vs last month</div>
                     </div>
                     <div class="kpi k-red" style="animation-delay:.08s">
                         <div class="kpi-ico ic-red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -451,7 +424,7 @@
                             </svg></div>
                         <div class="kpi-val" id="sla-val-breaches">42</div>
                         <div class="kpi-label">SLA Breaches</div>
-                        <div class="kpi-trend trend-dn">+8 vs last month</div>
+                        <div class="kpi-trend trend-dn">% vs last month</div>
                     </div>
                     <div class="kpi k-amber" style="animation-delay:.12s">
                         <div class="kpi-ico ic-amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -521,6 +494,7 @@
                                     <th>Priority</th>
                                     <th>SLA Deadline</th>
                                     <th>Breach By</th>
+                                    <th>Agent</th>
                                     <th>Status</th>
                                 </tr>
                             </thead>
@@ -579,7 +553,7 @@
                         <div class="cc-head">
                             <div>
                                 <div class="cc-title">Tickets Resolved — Daily</div>
-                                <div class="cc-sub">Per technician — May 2025</div>
+                                <div class="cc-sub" id="tech-daily-sub-label">Per technician — May 2025</div>
                             </div>
                         </div>
                         <div class="cc-body">
@@ -614,7 +588,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);">
+                <div class="kpi-grid">
                     <div class="kpi k-green" style="animation-delay:.04s">
                         <div class="kpi-ico ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
@@ -686,9 +660,8 @@
                                         stroke-dasharray="29.5 251.3" stroke-dashoffset="-159.2"
                                         transform="rotate(-90 55 55)" />
                                     <text x="55" y="51" text-anchor="middle" font-size="13" font-weight="800"
-                                        fill="#141928" font-family="Syne">0h</text>
-                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf"
-                                        font-family="DM Sans">average</text>
+                                        fill="#141928">0h</text>
+                                    <text x="55" y="64" text-anchor="middle" font-size="9" fill="#97a2bf">average</text>
                                 </svg>
                                 <div class="donut-legend">
                                     <div class="dl-item">
@@ -721,6 +694,82 @@
                         </div>
                     </div>
                     <div class="cc-body" id="channel-resolution-time-container">
+                    </div>
+                </div>
+            </div>
+
+            <!-- ══════════ USER TAB ══════════ -->
+            <div id="tab-user" style="display:none;">
+                <div class="sec-hd" style="margin-bottom:14px;">
+                    <div class="sec-ico" style="background:var(--as);color:var(--ac);"><svg viewBox="0 0 24 24"
+                            fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                            <circle cx="12" cy="7" r="4" />
+                        </svg></div>
+                    <div>
+                        <div class="sec-title">User Workspace (Today)</div>
+                        <div class="sec-sub">Today’s key performance indicators and ticket metrics</div>
+                    </div>
+                </div>
+
+                <!-- KPI Grid for Today -->
+                <div class="kpi-grid" id="user-kpi-container">
+                    <!-- Loaded dynamically via JS -->
+                </div>
+
+                <!-- Data Table Section -->
+                <div class="chart-card"
+                    style="margin-top:20px; padding:15px; border-radius: 12px; box-shadow: var(--shadow-sm); border: 1px solid var(--b2);">
+                    <div class="cc-head"
+                        style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div>
+                            <div class="cc-title" id="user-table-title"
+                                style="font-size: 16px; font-weight: 700; color: var(--m1);">Open Tickets</div>
+                            <div class="cc-sub" id="user-table-subtitle" style="font-size: 13px; color: var(--m2);">
+                                Today’s active open tickets</div>
+                        </div>
+                    </div>
+                    <div style="overflow-x:auto;">
+                        <table class="table table-hover" id="user-kpi-table"
+                            style="width:100%; border-collapse: separate; border-spacing: 0; font-size: 14px; text-align: left;">
+                            <thead id="user-table-head">
+                                <!-- Loaded dynamically via JS -->
+                            </thead>
+                            <tbody id="user-table-body">
+                                <tr>
+                                    <td style="text-align:center; padding:20px; color:var(--m2);">Loading workspace
+                                        data...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div id="user-table-footer" class="user-table-footer">
+                        <div class="ticket-list-pager-row">
+                            <div class="ticket-list-pager-left">
+                                <div class="btn-group" role="group" aria-label="Page Length"
+                                    id="user-table-page-size-btns">
+                                    <button type="button"
+                                        class="btn btn-sm btn-default btn-paging active-pagination btn-info"
+                                        data-value="10"
+                                        style="background-color: #0ea5e9; border-color: #0284c7; color: #ffffff; font-weight: 700;">10</button>
+                                    <button type="button" class="btn btn-sm btn-default btn-paging"
+                                        data-value="20">20</button>
+                                    <button type="button" class="btn btn-sm btn-default btn-paging"
+                                        data-value="50">50</button>
+                                    <button type="button" class="btn btn-sm btn-default btn-paging"
+                                        data-value="100">100</button>
+                                </div>
+                            </div>
+                            <div class="ticket-list-pager-center">
+                                <span id="user-table-pagination-info" class="text-muted ticket-list-pagination-info"
+                                    style="font-size: 13px;">0 of 0</span>
+                            </div>
+                            <div class="ticket-list-pager-right">
+                                <button type="button" class="btn btn-sm btn-default btn-more"
+                                    id="user-table-load-more-btn" style="display: none; padding: 5px 15px;">Load
+                                    More</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>

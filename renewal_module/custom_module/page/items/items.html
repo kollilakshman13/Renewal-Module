@@ -1,0 +1,194 @@
+<div class="itm-app">
+	<!-- ================= LIST VIEW ================= -->
+	<section class="itm-view active" id="itmView-list">
+		<div class="itm-page-head">
+			<div>
+				<h1>Items</h1>
+				<p>All sellable and stock items across SaleIQ</p>
+			</div>
+			<button class="itm-btn itm-btn-primary" id="itmNewItemBtn"><i class="ti ti-plus"></i> New Item</button>
+		</div>
+
+		<div class="itm-toolbar">
+			<input class="itm-select" id="itmFilterId" placeholder="Item Code / ID" style="max-width:150px;">
+
+			<div class="itm-multiselect" id="itmFilterGroup">
+				<button type="button" class="itm-multiselect-btn">All Item Groups <i class="ti ti-chevron-down"></i></button>
+				<div class="itm-multiselect-panel"></div>
+			</div>
+
+			<div class="itm-multiselect" id="itmFilterBrand">
+				<button type="button" class="itm-multiselect-btn">All Brands <i class="ti ti-chevron-down"></i></button>
+				<div class="itm-multiselect-panel"></div>
+			</div>
+
+			<select class="itm-select" id="itmFilterUom"><option value="">All UOM</option></select>
+			<select class="itm-select" id="itmFilterDisabled">
+				<option value="">All Status</option>
+				<option value="0">Enabled</option>
+				<option value="1">Disabled</option>
+			</select>
+			<div class="itm-chip-row">
+				<div class="itm-chip active">All</div>
+				<div class="itm-chip">Active</div>
+				<div class="itm-chip">Low Stock</div>
+				<div class="itm-chip">Disabled</div>
+			</div>
+		</div>
+
+		<div class="itm-table-card">
+			<table class="itm-table">
+				<thead><tr>
+					<th style="width:26px"><input type="checkbox"></th>
+					<th>Item</th><th>Group</th><th>UOM</th><th>Selling Rate</th><th>Stock Qty</th><th>Status</th><th style="text-align:right">Actions</th>
+				</tr></thead>
+				<tbody id="itmTableBody"></tbody>
+			</table>
+			<div class="itm-table-foot">
+				<span id="itmPagerInfo">Showing 0–0 of 0 items</span>
+				<div class="itm-pager">
+					<button id="itmPagerPrev" type="button"><i class="ti ti-chevron-left"></i></button>
+					<div id="itmPagerPages"></div>
+					<button id="itmPagerNext" type="button"><i class="ti ti-chevron-right"></i></button>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ================= WIZARD VIEW ================= -->
+	<section class="itm-view" id="itmView-wizard">
+		<div class="itm-page-head">
+			<div>
+				<h1>Create Item</h1>
+				<p>Step-by-step item setup — you can always edit these later</p>
+			</div>
+			<div style="display:flex;gap:8px;">
+				<button class="itm-btn itm-btn-ghost" id="itmOpenFrappeFormBtn" type="button"><i class="ti ti-external-link"></i> Full Frappe Form</button>
+				<button class="itm-btn itm-btn-ghost" id="itmCancelWizardBtn" type="button"><i class="ti ti-x"></i> Cancel</button>
+			</div>
+		</div>
+
+		<div class="itm-stepper" id="itmStepper"></div>
+
+		<div class="itm-wizard-wrap">
+			<div class="itm-panel" id="itmPanelHost"></div>
+
+			<div class="itm-preview-card">
+				<div class="eyebrow">Live preview</div>
+				<div class="itm-preview-thumb"><i class="ti ti-box" id="itmPvIcon"></i></div>
+				<h4 id="itmPvName">Untitled item</h4>
+				<p id="itmPvCode">ITEM-CODE</p>
+				<div class="itm-preview-row"><span>Group</span><span id="itmPvGroup">—</span></div>
+				<div class="itm-preview-row"><span>UOM</span><span id="itmPvUom">—</span></div>
+				<div class="itm-preview-row"><span>Selling Rate</span><span id="itmPvRate">—</span></div>
+				<div class="itm-preview-row"><span>Stock tracked</span><span id="itmPvStock">—</span></div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ================= DETAIL VIEW ================= -->
+	<section class="itm-view" id="itmView-detail">
+		<button class="itm-btn itm-btn-ghost itm-btn-sm" id="itmBackToListBtn" style="margin-bottom:14px;"><i class="ti ti-arrow-left"></i> Back to Items</button>
+		<div class="itm-detail-head">
+			<div class="itm-detail-thumb"><i class="ti ti-router" id="itmDetailIcon"></i></div>
+			<div class="itm-detail-info">
+				<h2 id="itmDetailName">24-Port Managed Gigabit Switch</h2>
+				<div class="itm-code-line" id="itmDetailCodeLine">ITM-NET-2481 &nbsp;•&nbsp; Networking &nbsp;•&nbsp; Nos</div>
+				<div class="itm-detail-tags">
+					<span class="itm-tag">Stock Item</span>
+					<span class="itm-tag">Sales Item</span>
+					<span class="itm-tag">Purchase Item</span>
+					<span class="itm-tag">Has Variants</span>
+				</div>
+			</div>
+			<div class="itm-detail-actions">
+				<button class="itm-btn itm-btn-ghost itm-btn-sm" id="itmEditDetailBtn"><i class="ti ti-pencil"></i> Edit</button>
+				<button class="itm-btn itm-btn-primary itm-btn-sm" id="itmSaveDetailBtn" style="display:none;"><i class="ti ti-check"></i> Save</button>
+				<button class="itm-btn itm-btn-ghost itm-btn-sm" id="itmCancelDetailBtn" style="display:none;"><i class="ti ti-x"></i> Cancel</button>
+				<button class="itm-btn itm-btn-primary itm-btn-sm" id="itmDuplicateBtn"><i class="ti ti-copy"></i> Duplicate</button>
+			</div>
+		</div>
+
+		<div class="itm-stat-row">
+			<div class="itm-stat"><div class="lbl">Selling Rate</div><div class="val">₹14,250</div></div>
+			<div class="itm-stat"><div class="lbl">Buying Rate</div><div class="val">₹9,800</div></div>
+			<div class="itm-stat"><div class="lbl">Stock on Hand</div><div class="val pos">142 Nos</div></div>
+			<div class="itm-stat"><div class="lbl">Reorder Level</div><div class="val warn">25 Nos</div></div>
+		</div>
+
+		<div class="itm-tabs" id="itmDetailTabs">
+			<div class="itm-tab active" data-tab="overview">Overview</div>
+			<div class="itm-tab" data-tab="pricing">Pricing</div>
+			<div class="itm-tab" data-tab="inventory">Inventory</div>
+			<div class="itm-tab" data-tab="variants">Variants</div>
+			<div class="itm-tab" data-tab="attachments">Attachments</div>
+		</div>
+
+		<div class="itm-tab-panel active" id="itmTab-overview">
+			<div class="itm-detail-card">
+				<div class="itm-kv-grid">
+					<div><span class="k">Item Group</span><span class="v" id="itmDetGroup">Networking</span></div>
+					<div><span class="k">Brand</span><span class="v" id="itmDetBrand">NetCore</span></div>
+					<div><span class="k">Stock UOM</span><span class="v" id="itmDetUom">Nos</span></div>
+					<div><span class="k">Sales UOM</span><span class="v" id="itmDetSalesUom">Nos</span></div>
+					<div><span class="k">Tax Template</span><span class="v" id="itmDetTax">GST 18%</span></div>
+					<div><span class="k">Valuation Method</span><span class="v" id="itmDetValuation">FIFO</span></div>
+					<div><span class="k">Warranty Period</span><span class="v" id="itmDetWarranty">24 Months</span></div>
+					<div><span class="k">Created On</span><span class="v">—</span></div>
+				</div>
+				<div class="itm-desc-block">Managed 24-port Gigabit switch with L2+ features, rack-mountable, used across enterprise networking rollouts and renewal replacements.</div>
+			</div>
+
+			<div class="itm-detail-card" style="margin-top:16px;">
+				<h3 style="font-size:15px;margin:0 0 14px;">Item Tenure</h3>
+				<div class="itm-kv-grid">
+					<div><span class="k">Renewal Option</span><span class="v" id="itmDetailRenewalOption">—</span></div>
+					<div><span class="k">Tenure</span><span class="v" id="itmDetailTenure">—</span></div>
+					<div><span class="k">Years</span><span class="v" id="itmDetailYears">—</span></div>
+					<div><span class="k">Months</span><span class="v" id="itmDetailMonths">—</span></div>
+				</div>
+			</div>
+		</div>
+
+		<div class="itm-tab-panel" id="itmTab-pricing">
+			<div class="itm-detail-card">
+				<table class="itm-table"><thead><tr><th>Price List</th><th>Rate</th><th>Currency</th><th>Valid From</th></tr></thead>
+				<tbody>
+					<tr><td>Standard Selling</td><td>₹14,250</td><td>INR</td><td>01 Jan 2026</td></tr>
+					<tr><td>Standard Buying</td><td>₹9,800</td><td>INR</td><td>01 Jan 2026</td></tr>
+					<tr><td>Partner Selling</td><td>₹12,900</td><td>INR</td><td>01 Feb 2026</td></tr>
+				</tbody></table>
+			</div>
+		</div>
+
+		<div class="itm-tab-panel" id="itmTab-inventory">
+			<div class="itm-detail-card">
+				<table class="itm-table"><thead><tr><th>Warehouse</th><th>Available Qty</th><th>Reserved</th><th>Reorder Level</th></tr></thead>
+				<tbody>
+					<tr><td>Hyderabad — Main Store</td><td>96</td><td>12</td><td>25</td></tr>
+					<tr><td>Bengaluru — Branch Store</td><td>46</td><td>4</td><td>15</td></tr>
+				</tbody></table>
+			</div>
+		</div>
+
+		<div class="itm-tab-panel" id="itmTab-variants">
+			<div class="itm-detail-card">
+				<table class="itm-table"><thead><tr><th>Variant Code</th><th>Port Count</th><th>PoE</th><th>Rate</th></tr></thead>
+				<tbody>
+					<tr><td>ITM-NET-2481-24P</td><td>24</td><td>No</td><td>₹14,250</td></tr>
+					<tr><td>ITM-NET-2481-24PE</td><td>24</td><td>Yes</td><td>₹18,900</td></tr>
+				</tbody></table>
+			</div>
+		</div>
+
+		<div class="itm-tab-panel" id="itmTab-attachments">
+			<div class="itm-detail-card">
+				<div class="itm-kv-grid">
+					<div><span class="k">Datasheet.pdf</span><span class="v">1.2 MB — uploaded 12 Mar 2026</span></div>
+					<div><span class="k">Warranty-Card.pdf</span><span class="v">0.4 MB — uploaded 12 Mar 2026</span></div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+</div>

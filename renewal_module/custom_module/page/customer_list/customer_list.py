@@ -345,7 +345,6 @@ def get_customer_details(name, start_date=None, end_date=None):
 				"is_primary_contact": contact.is_primary_contact,
 				"is_billing_contact": contact.is_billing_contact,
 				"custom_linked_in": contact.custom_linked_in,
-				"location": contact.location,
 				"department": contact.department,
 
 				"phones": [
@@ -1751,7 +1750,7 @@ def get_sales_person_for_user(user_email):
 
 
 @frappe.whitelist()
-def save_contact(docname=None, customer_id=None, first_name=None, middle_name=None, last_name=None, email=None, phone=None, designation=None, department=None, status=None, gender=None, is_primary=0, emails=None, phones=None, custom_linked_in=None, date_of_birth=None, location=None, company_name=None, address=None):
+def save_contact(docname=None, customer_id=None, first_name=None, middle_name=None, last_name=None, email=None, phone=None, designation=None, department=None, status=None, gender=None, is_primary=0, emails=None, phones=None, custom_linked_in=None, date_of_birth=None, company_name=None, address=None):
 	if not customer_id:
 		frappe.throw("Customer is required.")
 
@@ -1787,7 +1786,6 @@ def save_contact(docname=None, customer_id=None, first_name=None, middle_name=No
 	contact.gender = gender
 	contact.is_primary_contact = is_primary
 	contact.custom_linked_in = custom_linked_in
-	contact.location = location
 	contact.date_of_birth = date_of_birth or None
 	contact.company_name = customer_id
 	contact.address = address

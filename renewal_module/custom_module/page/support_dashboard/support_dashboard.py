@@ -36,20 +36,240 @@ import frappe
 #     return counts
 
 
+def get_employee_reportees(session_user):
+    employee = frappe.db.get_value("Employee", {"user_id": session_user}, "name")
+    if not employee:
+        return []
+    
+    # Fetch direct reportees
+    direct_reportees = frappe.db.get_all(
+        "Employee",
+        filters={"reports_to": employee, "status": "Active"},
+        fields=["name", "user_id"]
+    )
+    
+    reportees = [r["user_id"] for r in direct_reportees if r["user_id"]]
+    
+    # Recursive search to get all levels of reportees
+    to_check = [r["name"] for r in direct_reportees]
+    checked = set()
+    while to_check:
+        emp_name = to_check.pop(0)
+        if emp_name in checked:
+            continue
+        checked.add(emp_name)
+        sub_emps = frappe.db.get_all(
+            "Employee",
+            filters={"reports_to": emp_name, "status": "Active"},
+            fields=["name", "user_id"]
+        )
+        for sub in sub_emps:
+            if sub["user_id"] and sub["user_id"] not in reportees:
+                reportees.append(sub["user_id"])
+            if sub["name"] not in checked and sub["name"] not in to_check:
+                to_check.append(sub["name"])
+                
+    return reportees
+
+
+def get_dashboard_allowed_users(session_user):
+    session_roles = frappe.get_roles(session_user)
+    is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    allowed_users = []
+    
+    # 1. Custom Team members
+    active_teams = frappe.db.sql("""
+        SELECT DISTINCT tm.parent 
+        FROM `tabTeam Members` tm
+        JOIN `tabTeam` t ON t.name = tm.parent
+        WHERE tm.user = %s AND t.is_active = 1
+    """, (session_user,))
+    
+    if active_teams:
+        team_names = [r[0] for r in active_teams]
+        member_rows = frappe.db.sql("""
+            SELECT DISTINCT user 
+            FROM `tabTeam Members` 
+            WHERE parent IN %s AND user IS NOT NULL AND user != ''
+        """, (team_names,), as_dict=True)
+        allowed_users.extend([r["user"] for r in member_rows])
+
+    # 2. Employee reportees
+    reportees = get_employee_reportees(session_user)
+    if reportees:
+        allowed_users.extend(reportees)
+        
+    allowed_users = list(set(allowed_users))
+    if allowed_users and session_user not in allowed_users:
+        allowed_users.append(session_user)
+        
+    if not allowed_users and is_session_manager:
+        return []
+        
+    return allowed_users
+
+
+@frappe.whitelist()
+def get_dashboard_user_filter_list(doctype, txt, searchfield, start, page_len, filters):
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_manager = "System Manager" in session_roles or session_user == "Administrator"
+
+    allowed_users = get_dashboard_allowed_users(session_user)
+    if is_manager and not allowed_users:
+        # Managers can see all active Users
+        return frappe.db.sql("""
+            SELECT name, full_name 
+            FROM `tabUser` 
+            WHERE (name LIKE %(txt)s OR full_name LIKE %(txt)s)
+              AND enabled = 1
+              AND user_type = 'System User'
+            ORDER BY full_name ASC
+            LIMIT %(start)s, %(page_len)s
+        """, {
+            "txt": f"%{txt}%",
+            "start": int(start),
+            "page_len": int(page_len)
+        })
+    else:
+        # Leads, regular members, and managers with teams only see teammates / reportees
+        if not allowed_users:
+            allowed_users = [session_user]
+            
+        return frappe.db.sql("""
+            SELECT name, full_name 
+            FROM `tabUser` 
+            WHERE name IN %(allowed_users)s
+              AND (name LIKE %(txt)s OR full_name LIKE %(txt)s)
+              AND enabled = 1
+            ORDER BY full_name ASC
+            LIMIT %(start)s, %(page_len)s
+        """, {
+            "allowed_users": allowed_users,
+            "txt": f"%{txt}%",
+            "start": int(start),
+            "page_len": int(page_len)
+        })
+
+
+@frappe.whitelist()
+def get_dashboard_user_permissions():
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    is_team_lead = False
+    
+    # Check Team Lead
+    active_teams = frappe.db.sql("""
+        SELECT DISTINCT tm.parent 
+        FROM `tabTeam Members` tm
+        JOIN `tabTeam` t ON t.name = tm.parent
+        WHERE tm.user = %s AND tm.role_in_team = 'Team Lead' AND t.is_active = 1
+    """, (session_user,))
+    if active_teams:
+        is_team_lead = True
+        
+    # Check Employee Reports
+    if get_employee_reportees(session_user):
+        is_team_lead = True
+        
+    teammates = get_dashboard_allowed_users(session_user)
+
+    return {
+        "is_manager": is_manager,
+        "is_team_lead": is_team_lead,
+        "teammates": teammates
+    }
+
+
 def check_and_get_user_filter(user_filter=None):
     session_user = frappe.session.user
     session_roles = frappe.get_roles(session_user)
     is_manager = "System Manager" in session_roles or session_user == "Administrator"
 
-    if not is_manager:
+    allowed_users = get_dashboard_allowed_users(session_user)
+    
+    is_team_lead = False
+    active_teams = frappe.db.sql("""
+        SELECT DISTINCT tm.parent 
+        FROM `tabTeam Members` tm
+        JOIN `tabTeam` t ON t.name = tm.parent
+        WHERE tm.user = %s AND tm.role_in_team = 'Team Lead' AND t.is_active = 1
+    """, (session_user,))
+    if active_teams:
+        is_team_lead = True
+    if get_employee_reportees(session_user):
+        is_team_lead = True
+
+    if not is_manager and not allowed_users:
         return session_user
 
     if user_filter:
-        if not frappe.db.exists("User", user_filter):
-            frappe.throw("Invalid User")
-        return user_filter
+        if is_manager and not allowed_users:
+            if not frappe.db.exists("User", user_filter):
+                frappe.throw("Invalid User")
+            return user_filter
+        else:
+            if user_filter in allowed_users:
+                return user_filter
+            else:
+                frappe.throw("Not authorized to view this user's data")
 
-    return None
+    if is_manager:
+        return None
+    elif is_team_lead:
+        return None
+    else:
+        return session_user
+
+
+def get_user_dashboard_conditions(user=None):
+    session_user = frappe.session.user
+    allowed_users = get_dashboard_allowed_users(session_user)
+
+    user_cond = ""
+    user_val = {}
+
+    if user:
+        roles = frappe.get_roles(user)
+        is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
+        is_l2 = "L2 - Tech Support" in roles
+        is_l3 = "L3 - Tech Support" in roles
+        sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales", "Account Manager"]
+        is_sales_person = any(role in roles for role in sales_roles)
+
+        conditions = []
+        if is_l1:
+            conditions.append("(working_agent = %(user)s OR _assign LIKE %(user_assign)s OR owner = %(user)s)")
+            user_val["user_assign"] = f'%"{user}"%'
+        elif is_l2 or is_l3:
+            conditions.append("(_assign LIKE %(user_assign)s OR owner = %(user)s)")
+            user_val["user_assign"] = f'%"{user}"%'
+        elif is_sales_person:
+            conditions.append("(sales_person = %(user)s OR owner = %(user)s)")
+        else:
+            conditions.append("(working_agent = %(user)s OR _assign LIKE %(user_assign)s OR owner = %(user)s)")
+            user_val["user_assign"] = f'%"{user}"%'
+
+        if conditions:
+            user_cond = " AND (" + " OR ".join(conditions) + ")"
+            user_val["user"] = user
+
+    elif allowed_users:
+        member_conditions = []
+        for idx, member in enumerate(allowed_users):
+            m_key = f"member_{idx}"
+            m_assign_key = f"member_assign_{idx}"
+            member_conditions.append(f"(working_agent = %({m_key})s OR _assign LIKE %({m_assign_key})s OR owner = %({m_key})s)")
+            user_val[m_key] = member
+            user_val[m_assign_key] = f'%"{member}"%'
+
+        if member_conditions:
+            user_cond = " AND (" + " OR ".join(member_conditions) + ")"
+
+    return user_cond, user_val
 
 
 @frappe.whitelist()
@@ -62,10 +282,34 @@ def get_ticket_counts(user_filter=None):
     ]
 
     user = check_and_get_user_filter(user_filter)
-    roles = frappe.get_roles(user) if user else []
+    
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    active_teams = frappe.db.sql("""
+        SELECT DISTINCT tm.parent 
+        FROM `tabTeam Members` tm
+        JOIN `tabTeam` t ON t.name = tm.parent
+        WHERE tm.user = %s AND t.is_active = 1
+    """, (session_user,))
+    is_team_lead = False
+    if active_teams:
+        team_names = [r[0] for r in active_teams]
+        is_team_lead = bool(frappe.db.sql("""
+            SELECT name FROM `tabTeam Members`
+            WHERE parent IN %s AND user = %s AND role_in_team = 'Team Lead'
+        """, (team_names, session_user)))
 
-    # Admin / System Manager → see everything
-    if not user or "System Manager" in roles or user == "Administrator":
+    roles = frappe.get_roles(user) if user else []
+    is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
+    is_l2 = "L2 - Tech Support" in roles
+    is_l3 = "L3 - Tech Support" in roles
+    sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales"]
+    is_sales_person = any(role in roles for role in sales_roles)
+
+    # Admin / System Manager with no user filter → see everything
+    if not user and is_session_manager:
         counts = {}
         for status in statuses:
             counts[status] = frappe.db.count("Issue", {"status": status})
@@ -78,29 +322,8 @@ def get_ticket_counts(user_filter=None):
         counts["current_user"] = user
         return counts
 
-    is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
-    is_l2 = "L2 - Tech Support" in roles
-    is_l3 = "L3 - Tech Support" in roles
-    sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales"]
-    is_sales_person = any(role in roles for role in sales_roles)
-
-    user_cond = ""
-    user_val = {}
-    
-    if "System Manager" not in roles and user != "Administrator":
-        conditions = []
-        if is_l1:
-            conditions.append("(working_agent = %(user)s OR _assign LIKE %(user_assign)s OR owner = %(user)s)")
-            user_val["user_assign"] = f'%"{user}"%'
-        if is_l2 or is_l3:
-            conditions.append("(_assign LIKE %(user_assign)s OR owner = %(user)s)")
-            user_val["user_assign"] = f'%"{user}"%'
-        if is_sales_person:
-            conditions.append("(sales_person = %(user)s OR owner = %(user)s)")
-            
-        if conditions:
-            user_cond = " AND (" + " OR ".join(conditions) + ")"
-            user_val["user"] = user
+    # Otherwise, apply conditions
+    user_cond, user_val = get_user_dashboard_conditions(user)
 
     counts = {}
 
@@ -112,19 +335,23 @@ def get_ticket_counts(user_filter=None):
 
     # Status counts
     for status in statuses:
-        if status == "Created" and ("System Manager" not in roles and user != "Administrator"):
+        if status == "Created" and user:
             created_conditions = []
             if is_l1:
                 # L1: unassigned tickets created by the user OR assigned to the user
                 created_conditions.append("((working_agent IS NULL OR working_agent = '') AND owner = %(user)s) OR _assign LIKE %(user_assign)s")
                 user_val["user_assign"] = f'%"{user}"%'
-            if is_l2 or is_l3:
+            elif is_l2 or is_l3:
                 # L2 / L3: tickets assigned to them OR created by them
                 created_conditions.append("(_assign LIKE %(user_assign)s OR owner = %(user)s)")
                 user_val["user_assign"] = f'%"{user}"%'
-            if is_sales_person:
+            elif is_sales_person:
                 # Sales Person: tickets they are salesperson for OR created by them
                 created_conditions.append("(sales_person = %(user)s OR owner = %(user)s)")
+            else:
+                # Fallback condition for specific user
+                created_conditions.append("(working_agent = %(user)s OR _assign LIKE %(user_assign)s OR owner = %(user)s)")
+                user_val["user_assign"] = f'%"{user}"%'
                 
             if created_conditions:
                 created_cond = " AND (" + " OR ".join(created_conditions) + ")"
@@ -156,12 +383,19 @@ from frappe.utils import today
 @frappe.whitelist()
 def get_todays_sla_issues(user_filter=None):
     user = check_and_get_user_filter(user_filter)
+    
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    allowed_users = get_dashboard_allowed_users(session_user)
+    
     roles = frappe.get_roles(user) if user else []
     today = nowdate()
 
     base_filters = [
-        ["resolution_by", ">=", f"{today} 00:00:00"],
-        ["resolution_by", "<=", f"{today} 23:59:59"],
+        ["sla_resolution_by", ">=", f"{today} 00:00:00"],
+        ["sla_resolution_by", "<=", f"{today} 23:59:59"],
         ["status", "!=", "Closed"]
     ]
 
@@ -171,19 +405,21 @@ def get_todays_sla_issues(user_filter=None):
     sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales"]
     is_sales_person = any(role in roles for role in sales_roles)
 
-    is_user_manager = not user or "System Manager" in roles or user == "Administrator"
-
-    if not is_user_manager:
+    if user:
         or_conds = []
         if is_l1:
             or_conds.append(["working_agent", "=", user])
             or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
-        if is_l2 or is_l3:
+        elif is_l2 or is_l3:
             or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
-        if is_sales_person:
+        elif is_sales_person:
             or_conds.append(["sales_person", "=", user])
+            or_conds.append(["owner", "=", user])
+        else:
+            or_conds.append(["working_agent", "=", user])
+            or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
         
         if or_conds:
@@ -196,10 +432,26 @@ def get_todays_sla_issues(user_filter=None):
             total_count = len(issues)
             return {"data": issues, "total_count": total_count}
 
-    # Otherwise standard logic (e.g. non-tech users, or fallback)
+    elif allowed_users:
+        # Team Lead / Supervisor: show today's SLA issues for all team members
+        or_conds = []
+        for member in allowed_users:
+            or_conds.append(["working_agent", "=", member])
+            or_conds.append(["_assign", "like", f'%"{member}"%'])
+            or_conds.append(["owner", "=", member])
+            
+        if or_conds:
+            issues = frappe.get_all(
+                "Issue",
+                filters=base_filters,
+                or_filters=or_conds,
+                fields=["*"]
+            )
+            total_count = len(issues)
+            return {"data": issues, "total_count": total_count}
+
+    # Otherwise standard logic (System Manager with no user filter)
     filters = list(base_filters)
-    if user and user != "Administrator" and "System Manager" not in roles:
-        filters.append(["working_agent", "=", user])
 
     issues = frappe.get_all(
         "Issue",
@@ -246,10 +498,16 @@ def todays_due_tasks(offset=0, limit=5, user_filter=None):
     today = nowdate()
     user = check_and_get_user_filter(user_filter)
 
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    allowed_users = get_dashboard_allowed_users(session_user)
+
     # Base filters: Open tasks due today
     filters = {
         "status": "Open",
-        # "exp_end_date": today
+        "exp_end_date": today
     }
 
     # Fetch all matching tasks
@@ -260,7 +518,6 @@ def todays_due_tasks(offset=0, limit=5, user_filter=None):
         order_by="creation asc",
         page_length=0
     )
-    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(tasks)))
 
     final_tasks = []
 
@@ -268,7 +525,7 @@ def todays_due_tasks(offset=0, limit=5, user_filter=None):
         doc = frappe.get_doc("Task", t.name)
 
         # Admin sees everything
-        if not user or user == "Administrator":
+        if not user and is_session_manager:
             final_tasks.append(doc)
             continue
 
@@ -287,13 +544,16 @@ def todays_due_tasks(offset=0, limit=5, user_filter=None):
         elif isinstance(users, list) and hasattr(users[0], "user"):
             assigned = [u.user.lower() for u in users]
 
-        if user in assigned:
-            final_tasks.append(doc)
+        if user:
+            if user.lower() in assigned:
+                final_tasks.append(doc)
+        elif allowed_users:
+            if any(mu.lower() in assigned for mu in allowed_users):
+                final_tasks.append(doc)
 
     total_count = len(final_tasks)
 
     final_tasks = final_tasks[int(offset): int(offset)+int(limit)] 
-    #frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(final_tasks)))
     # Convert docs to response dict
     result = [
         {
@@ -316,25 +576,49 @@ def todays_due_tasks(offset=0, limit=5, user_filter=None):
 def today_calls(offset=0, limit=5, user_filter=None):
     today = nowdate()
     user = check_and_get_user_filter(user_filter)
- 
-    filters = {
-        "start_date": today
-    }
- 
-    # Show only user’s appointments unless admin
-    # if frappe.session.user != "Administrator":
-    #     filters["assigned_to"] = frappe.session.user
- 
-    call_list = frappe.get_all(
-        "Call List", 
-        filters=filters,
-        fields=["*"],
-        order_by="start_timing asc",
-        start=offset,
-        page_length=limit
-    )
+    roles = frappe.get_roles(user) if user else []
 
-    total_count = frappe.db.count("Call List", filters=filters) or 0
+    offset = int(offset)
+    limit = int(limit)
+    limit_clause = f"LIMIT {offset}, {limit}"
+
+    user_cond = ""
+    query_params = {"today": today}
+    
+    session_user = frappe.session.user
+    allowed_users = get_dashboard_allowed_users(session_user)
+
+    if user:
+        user_cond = " AND (cl.owner = %(user)s OR st.sales_person = %(user)s)"
+        query_params["user"] = user
+    elif allowed_users:
+        member_conditions = []
+        for idx, member in enumerate(allowed_users):
+            m_key = f"member_{idx}"
+            member_conditions.append(f"(cl.owner = %({m_key})s OR st.sales_person = %({m_key})s)")
+            query_params[m_key] = member
+        user_cond = " AND (" + " OR ".join(member_conditions) + ")"
+
+    query = f"""
+        SELECT DISTINCT cl.*
+        FROM `tabCall List` cl
+        LEFT JOIN `tabSales Team` st ON st.parent = cl.name AND st.parentfield = 'sales_team'
+        WHERE cl.start_date = %(today)s
+        {user_cond}
+        ORDER BY cl.start_timing ASC
+        {limit_clause}
+    """
+    call_list = frappe.db.sql(query, query_params, as_dict=True)
+
+    count_query = f"""
+        SELECT COUNT(DISTINCT cl.name)
+        FROM `tabCall List` cl
+        LEFT JOIN `tabSales Team` st ON st.parent = cl.name AND st.parentfield = 'sales_team'
+        WHERE cl.start_date = %(today)s
+        {user_cond}
+    """
+    total_count = frappe.db.sql(count_query, query_params)[0][0] or 0
+
     return {
         "data": call_list,
         "total_count": total_count
@@ -355,9 +639,20 @@ def today_appointments(offset=0, limit=5, user_filter=None):
 
     user_cond = ""
     query_params = {"today": today}
+    
+    session_user = frappe.session.user
+    allowed_users = get_dashboard_allowed_users(session_user)
+
     if user:
         user_cond = " AND mu.user = %(user)s"
         query_params["user"] = user
+    elif allowed_users:
+        member_conditions = []
+        for idx, member in enumerate(allowed_users):
+            m_key = f"member_{idx}"
+            member_conditions.append(f"mu.user = %({m_key})s")
+            query_params[m_key] = member
+        user_cond = " AND (" + " OR ".join(member_conditions) + ")"
 
     query = f"""
         SELECT a.*
@@ -366,10 +661,10 @@ def today_appointments(offset=0, limit=5, user_filter=None):
             ON mu.parent = a.name
             AND mu.parentfield = 'custom_participants'
         WHERE
-            a.custom_start_date = %(today)s
+            DATE(a.scheduled_time) = %(today)s
             AND a.status != 'Completed'
             {user_cond}
-        ORDER BY a.custom_start_time ASC
+        ORDER BY a.scheduled_time ASC
         {limit_clause}
     """
 
@@ -383,7 +678,7 @@ def today_appointments(offset=0, limit=5, user_filter=None):
             ON mu.parent = a.name
             AND mu.parentfield = 'custom_participants'
         WHERE
-            a.custom_start_date = %(today)s
+            DATE(a.scheduled_time) = %(today)s
             AND a.status != 'Completed'
             {user_cond}
     """
@@ -406,10 +701,17 @@ def overdue_tickets(offset=0, limit=5, user_filter=None):
     # Base filters for overdue tickets
     base_filters = [
         ["status", "=", "Open"],
-        ["resolution_by", "<", current_dt]
+        ["sla_resolution_by", "<", current_dt]
     ]
 
     user = check_and_get_user_filter(user_filter)
+    
+    session_user = frappe.session.user
+    session_roles = frappe.get_roles(session_user)
+    is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
+    
+    team_members = get_dashboard_allowed_users(session_user)
+
     roles = frappe.get_roles(user) if user else []
 
     is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
@@ -418,19 +720,22 @@ def overdue_tickets(offset=0, limit=5, user_filter=None):
     sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales"]
     is_sales_person = any(role in roles for role in sales_roles)
 
-    is_user_manager = not user or "System Manager" in roles or user == "Administrator"
-
-    if not is_user_manager:
+    if user:
         or_conds = []
         if is_l1:
             or_conds.append(["working_agent", "=", user])
             or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
-        if is_l2 or is_l3:
+        elif is_l2 or is_l3:
             or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
-        if is_sales_person:
+        elif is_sales_person:
             or_conds.append(["sales_person", "=", user])
+            or_conds.append(["owner", "=", user])
+        else:
+            # Fallback for other users (including managers when specifically selected)
+            or_conds.append(["working_agent", "=", user])
+            or_conds.append(["_assign", "like", f'%"{user}"%'])
             or_conds.append(["owner", "=", user])
         
         if or_conds:
@@ -439,7 +744,33 @@ def overdue_tickets(offset=0, limit=5, user_filter=None):
                 filters=base_filters,
                 or_filters=or_conds,
                 fields=["*"],
-                order_by="resolution_by asc",
+                order_by="sla_resolution_by asc",
+                start=offset,
+                page_length=limit
+            )
+            total_count = len(frappe.get_all(
+                "Issue",
+                filters=base_filters,
+                or_filters=or_conds,
+                fields=["name"]
+            ))
+            return {"data": issues, "total_count": total_count}
+
+    elif team_members:
+        # Team Lead overview: show overdue tickets for all team members
+        or_conds = []
+        for member in team_members:
+            or_conds.append(["working_agent", "=", member])
+            or_conds.append(["_assign", "like", f'%"{member}"%'])
+            or_conds.append(["owner", "=", member])
+            
+        if or_conds:
+            issues = frappe.get_all(
+                "Issue",
+                filters=base_filters,
+                or_filters=or_conds,
+                fields=["*"],
+                order_by="sla_resolution_by asc",
                 start=offset,
                 page_length=limit
             )
@@ -453,14 +784,12 @@ def overdue_tickets(offset=0, limit=5, user_filter=None):
 
     # Otherwise standard logic
     filters = list(base_filters)
-    if user and user != "Administrator" and "System Manager" not in roles:
-        filters.append(["working_agent", "=", user])
 
     issues = frappe.get_all(
         "Issue",
         filters=filters,
         fields=["*"],
-        order_by="resolution_by asc",
+        order_by="sla_resolution_by asc",
         start=offset,
         page_length=limit
     )
@@ -490,12 +819,22 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         next_month = today.replace(day=28) + datetime.timedelta(days=4)
         end = next_month - datetime.timedelta(days=next_month.day)
     elif period == 'quarter':
-        quarter = (today.month - 1) // 3 + 1
-        start = datetime.date(today.year, 3 * quarter - 2, 1)
-        if quarter == 4:
-            end = datetime.date(today.year, 12, 31)
+        month = today.month
+        year = today.year
+        if month >= 4:
+            quarter = (month - 4) // 3 + 1
+            if quarter == 1:
+                start = datetime.date(year, 4, 1)
+                end = datetime.date(year, 6, 30)
+            elif quarter == 2:
+                start = datetime.date(year, 7, 1)
+                end = datetime.date(year, 9, 30)
+            elif quarter == 3:
+                start = datetime.date(year, 10, 1)
+                end = datetime.date(year, 12, 31)
         else:
-            end = datetime.date(today.year, 3 * quarter + 1, 1) - datetime.timedelta(days=1)
+            start = datetime.date(year, 1, 1)
+            end = datetime.date(year, 3, 31)
     elif period == 'year':
         # Fiscal Year: April 1 to March 31 of next year
         if today.month >= 4:
@@ -514,36 +853,9 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         end = next_month - datetime.timedelta(days=next_month.day)
 
     user = check_and_get_user_filter(user_filter)
-    roles = frappe.get_roles(user) if user else []
-    
-    is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
-    is_l2 = "L2 - Tech Support" in roles
-    is_l3 = "L3 - Tech Support" in roles
-    sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales"]
-    is_sales_person = any(role in roles for role in sales_roles)
-    
-    is_user_manager = not user or "System Manager" in roles or user == "Administrator"
-    
-    # Base user conditions
-    user_cond = ""
-    user_val = {}
-    if not is_user_manager:
-        conditions = []
-        if is_l1:
-            conditions.append("(working_agent = %(user)s OR _assign LIKE %(user_assign)s OR owner = %(user)s)")
-            user_val["user_assign"] = f'%"{user}"%'
-        if is_l2 or is_l3:
-            conditions.append("(_assign LIKE %(user_assign)s OR owner = %(user)s)")
-            user_val["user_assign"] = f'%"{user}"%'
-        if is_sales_person:
-            conditions.append("(sales_person = %(user)s OR owner = %(user)s)")
-            
-        if conditions:
-            user_cond = " AND (" + " OR ".join(conditions) + ")"
-            user_val["user"] = user
-
+    user_cond, user_val = get_user_dashboard_conditions(user)
     # Query params
-    params = {"start": start, "end": end}
+    params = {"start": start, "end": end, "now": now_datetime()}
     params.update(user_val)
 
     # ═══════════════════════════════════════════════════════════════════════════
@@ -574,7 +886,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     fulfilled = sla_dict.get('Fulfilled', 0)
     failed = sla_dict.get('Failed', 0)
     sla_total = fulfilled + failed
-    sla_rate = round((fulfilled / sla_total) * 100) if sla_total > 0 else 100
+    sla_rate = round((fulfilled / sla_total) * 100) if sla_total > 0 else 0
 
     # Average Resolution Time (by actual resolution date in period)
     avg_res_time = frappe.db.sql(f"""
@@ -586,17 +898,27 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     avg_res_hours = round(avg_res_time / 3600, 1) if avg_res_time else 0.0
 
     # CSAT Score (Simulated)
-    csat = round(sla_rate * 0.8 + 20)
-    if csat > 100:
-        csat = 100
+    if sla_total == 0:
+        csat = 0
+    else:
+        csat = round(sla_rate * 0.8 + 20)
+        if csat > 100:
+            csat = 100
 
     # Ticket Volume Trend (Daily)
     daily_trend = []
     curr = start
     while curr <= end:
+        if period == "year" or period == "quarter":
+            lbl = curr.strftime("%b '%y")
+        elif period == "week":
+            lbl = curr.strftime("%a")
+        else:
+            lbl = curr.strftime("%d %b")
+            
         daily_trend.append({
             "date": curr.strftime("%Y-%m-%d"),
-            "day": curr.day,
+            "day": lbl,
             "total": 0,
             "resolved": 0
         })
@@ -629,14 +951,10 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         GROUP BY status
     """, params)
     status_map = dict(status_query)
-    
-    donut_resolved = status_map.get("Resolved", 0) + status_map.get("Closed", 0)
-    donut_open = status_map.get("Open", 0) + status_map.get("Created", 0) + status_map.get("Assigned", 0)
-    donut_progress = sum(v for k, v in status_map.items() if k not in ["Resolved", "Closed", "Open", "Created", "Assigned"])
 
-    # Categories (top 5 issue_type)
+    # Categories (top 5 custom_query_type)
     category_query = frappe.db.sql(f"""
-        SELECT COALESCE(issue_type, 'Other') as category, COUNT(*) as count FROM `tabIssue`
+        SELECT COALESCE(custom_query_type, 'Other') as category, COUNT(*) as count FROM `tabIssue`
         WHERE opening_date BETWEEN %(start)s AND %(end)s {user_cond}
         GROUP BY category
         ORDER BY count DESC
@@ -660,7 +978,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         p_fulfilled = prio_dict.get('Fulfilled', 0)
         p_failed = prio_dict.get('Failed', 0)
         p_total = p_fulfilled + p_failed
-        p_rate = round((p_fulfilled / p_total) * 100) if p_total > 0 else 100
+        p_rate = round((p_fulfilled / p_total) * 100) if p_total > 0 else 0
         sla_by_priority.append({
             "priority": prio,
             "rate": p_rate
@@ -683,6 +1001,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         initials = "".join([part[0].upper() for part in full_name.split(" ") if part])[:2]
         tech_workload.append({
             "name": full_name,
+            "email": email,
             "initials": initials,
             "count": t["count"]
         })
@@ -717,6 +1036,18 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         w_params = {"w_start": w_start, "w_end": w_end}
         w_params.update(user_val)
         
+        if w_start == w_end:
+            lbl = w_start.strftime("%d %b '%y")
+        elif w_start.month == w_end.month:
+            lbl = f"{w_start.strftime('%d')}-{w_end.strftime('%d %b')}"
+        else:
+            lbl = f"{w_start.strftime('%d %b')}-{w_end.strftime('%d %b')}"
+            
+        if period == "year":
+            lbl = f"{w_start.strftime('%b %y')}-{w_end.strftime('%b %y')}"
+        elif period == "quarter":
+            lbl = w_start.strftime("%b %y")
+            
         w_new = frappe.db.sql(f"""
             SELECT COUNT(*) FROM `tabIssue` 
             WHERE opening_date BETWEEN %(w_start)s AND %(w_end)s {user_cond}
@@ -726,17 +1057,9 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(w_start)s AND %(w_end)s 
               AND status IN ('Resolved', 'Closed') {user_cond}
         """, w_params)[0][0] or 0
-        weekly_bar.append({"lbl": f"W{i+1}", "new": w_new, "res": w_res})
+        weekly_bar.append({"lbl": lbl, "new": w_new, "res": w_res})
 
     # Priority distribution for donut
-    priority_donut = {
-        "low": prio_map.get("Low", 0) if 'prio_map' in locals() else 0,
-        "medium": prio_map.get("Medium", 0) if 'prio_map' in locals() else 0,
-        "high": prio_map.get("High", 0) if 'prio_map' in locals() else 0,
-        "critical": prio_map.get("Critical", 0) if 'prio_map' in locals() else 0
-    }
-    
-    # Redo the local count for strict priority donut in the period
     prio_stats_val = dict(prio_stats)
     priority_donut = {
         "low": prio_stats_val.get("Low", 0),
@@ -745,22 +1068,36 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         "critical": prio_stats_val.get("Critical", 0)
     }
 
-    # Monthly Stack (breakdown of categories per month for last 5 months)
-    monthly_stack = []
-    curr_m = end
-    for _ in range(5):
-        m_start = curr_m.replace(day=1)
-        m_end = curr_m
-        m_lbl = curr_m.strftime("%b")
+    # Dynamic Stack (breakdown of categories over 5 intervals)
+    monthly_stack_data = []
+    stack_intervals = min(5, range_days) if range_days > 0 else 1
+    stack_step = max(1, range_days // stack_intervals)
+    
+    for i in range(stack_intervals):
+        s_start = start + datetime.timedelta(days=i*stack_step)
+        s_end = min(end, s_start + datetime.timedelta(days=stack_step-1)) if i < stack_intervals - 1 else end
         
-        m_params = {"m_start": m_start, "m_end": m_end}
-        m_params.update(user_val)
+        if s_start > end:
+            break
+            
+        if s_start == s_end:
+            s_lbl = s_start.strftime("%d %b '%y")
+        elif s_start.month == s_end.month:
+            s_lbl = f"{s_start.strftime('%d')}-{s_end.strftime('%d %b')}"
+        else:
+            s_lbl = f"{s_start.strftime('%d %b')}-{s_end.strftime('%d %b')}"
+            
+        if period == "year" or period == "quarter":
+            s_lbl = f"{s_start.strftime('%b %y')}-{s_end.strftime('%b %y')}" if s_start.month != s_end.month else s_start.strftime('%b %y')
+        
+        s_params = {"m_start": s_start, "m_end": s_end}
+        s_params.update(user_val)
         
         vals = []
         for cat in top_categories:
-            cat_params = m_params.copy()
+            cat_params = s_params.copy()
             cat_params["category"] = cat
-            cat_cond = "AND issue_type = %(category)s" if cat != "Other" else "AND (issue_type IS NULL OR issue_type = '')"
+            cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
             c_count = frappe.db.sql(f"""
                 SELECT COUNT(*) FROM `tabIssue`
                 WHERE opening_date BETWEEN %(m_start)s AND %(m_end)s
@@ -768,8 +1105,12 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             """, cat_params)[0][0] or 0
             vals.append(c_count)
             
-        monthly_stack.insert(0, {"lbl": m_lbl, "vals": vals})
-        curr_m = m_start - datetime.timedelta(days=1)
+        monthly_stack_data.append({"lbl": s_lbl, "vals": vals})
+        
+    monthly_stack = {
+        "categories": top_categories,
+        "data": monthly_stack_data
+    }
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 3. SLA COMPLIANCE TAB
@@ -778,8 +1119,11 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     # SLA Breach Count
     breaches = frappe.db.sql(f"""
         SELECT COUNT(*) FROM `tabIssue`
-        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-          AND agreement_status = 'Failed' {user_cond}
+        WHERE (
+            (status IN ('Resolved', 'Closed') AND COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s AND agreement_status = 'Failed')
+            OR
+            (status NOT IN ('Resolved', 'Closed') AND DATE(sla_resolution_by) BETWEEN %(start)s AND %(end)s AND sla_resolution_by < %(now)s)
+        ) {user_cond}
     """, params)[0][0] or 0
 
     # Avg Breach Duration (average resolution time of breached tickets)
@@ -807,7 +1151,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     for cat in top_categories:
         cat_params = params.copy()
         cat_params["category"] = cat
-        cat_cond = "AND issue_type = %(category)s" if cat != "Other" else "AND (issue_type IS NULL OR issue_type = '')"
+        cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
         
         c_sla_stats = frappe.db.sql(f"""
             SELECT agreement_status, COUNT(*) FROM `tabIssue`
@@ -818,7 +1162,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         c_sla_dict = dict(c_sla_stats)
         f_count = c_sla_dict.get('Fulfilled', 0)
         tot_count = f_count + c_sla_dict.get('Failed', 0)
-        c_rate = round((f_count / tot_count) * 100) if tot_count > 0 else 100
+        c_rate = round((f_count / tot_count) * 100) if tot_count > 0 else 0
         category_sla.append({"category": cat, "rate": c_rate})
 
     # Weekly breaches trend
@@ -826,21 +1170,40 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     for i in range(4):
         w_start = start + datetime.timedelta(days=i*step)
         w_end = min(end, w_start + datetime.timedelta(days=step-1)) if i < 3 else end
-        w_params = {"w_start": w_start, "w_end": w_end}
+        w_params = {"w_start": w_start, "w_end": w_end, "now": now_datetime()}
         w_params.update(user_val)
+        
+        if w_start == w_end:
+            lbl = w_start.strftime("%d %b '%y")
+        elif w_start.month == w_end.month:
+            lbl = f"{w_start.strftime('%d')}-{w_end.strftime('%d %b')}"
+        else:
+            lbl = f"{w_start.strftime('%d %b')}-{w_end.strftime('%d %b')}"
+            
+        if period == "year":
+            lbl = f"{w_start.strftime('%b %y')}-{w_end.strftime('%b %y')}"
+        elif period == "quarter":
+            lbl = w_start.strftime("%b %y")
+            
         w_breaches = frappe.db.sql(f"""
             SELECT COUNT(*) FROM `tabIssue`
-            WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(w_start)s AND %(w_end)s
-              AND agreement_status = 'Failed' {user_cond}
+            WHERE (
+                (status IN ('Resolved', 'Closed') AND COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(w_start)s AND %(w_end)s AND agreement_status = 'Failed')
+                OR
+                (status NOT IN ('Resolved', 'Closed') AND DATE(sla_resolution_by) BETWEEN %(w_start)s AND %(w_end)s AND sla_resolution_by < %(now)s)
+            ) {user_cond}
         """, w_params)[0][0] or 0
-        weekly_breach.append({"lbl": f"W{i+1}", "v": w_breaches})
+        weekly_breach.append({"lbl": lbl, "v": w_breaches})
 
     # Recent SLA Breaches (top 5 failed issues)
     breached_tickets_raw = frappe.db.sql(f"""
-        SELECT name, customer, issue_type, priority, sla_resolution_by, modified, working_agent, status
+        SELECT name, customer, custom_query_type, priority, sla_resolution_by, modified, working_agent, status
         FROM `tabIssue`
-        WHERE opening_date BETWEEN %(start)s AND %(end)s
-          AND agreement_status = 'Failed' {user_cond}
+        WHERE (
+            (status IN ('Resolved', 'Closed') AND COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s AND agreement_status = 'Failed')
+            OR
+            (status NOT IN ('Resolved', 'Closed') AND DATE(sla_resolution_by) BETWEEN %(start)s AND %(end)s AND sla_resolution_by < %(now)s)
+        ) {user_cond}
         ORDER BY modified DESC
         LIMIT 5
     """, params, as_dict=True)
@@ -849,8 +1212,11 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     for bt in breached_tickets_raw:
         # calculate breach duration
         breach_hours_str = ""
-        if bt["sla_resolution_by"] and bt["modified"]:
-            diff = (bt["modified"] - bt["sla_resolution_by"]).total_seconds()
+        if bt["sla_resolution_by"]:
+            end_time = bt["modified"]
+            if bt["status"] not in ('Resolved', 'Closed'):
+                end_time = now_dt
+            diff = (end_time - bt["sla_resolution_by"]).total_seconds()
             if diff > 0:
                 breach_hours_str = f"+{round(diff / 3600, 1)}h"
             else:
@@ -867,7 +1233,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         breached_tickets.append({
             "name": bt["name"],
             "customer": bt["customer"] or "",
-            "category": bt["issue_type"] or "Other",
+            "category": bt["custom_query_type"] or "Other",
             "priority": bt["priority"] or "Low",
             "deadline": deadline_str,
             "breach_by": breach_hours_str,
@@ -925,7 +1291,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         t_sla_dict = dict(t_sla_stats)
         t_fulfilled = t_sla_dict.get('Fulfilled', 0)
         t_sla_total = t_fulfilled + t_sla_dict.get('Failed', 0)
-        t_sla_rate = round((t_fulfilled / t_sla_total) * 100) if t_sla_total > 0 else 100
+        t_sla_rate = round((t_fulfilled / t_sla_total) * 100) if t_sla_total > 0 else 0
         
         # CSAT (simulated)
         t_csat = round(t_sla_rate * 0.8 + 20)
@@ -949,25 +1315,112 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             "score": t_score
         })
 
-    # Tech Daily (number resolved by agent by day of week)
+    # Tech Daily (dynamic resolutions by agent based on selected period)
     tech_daily = []
-    for day_idx in range(7):
-        day_resolutions = []
-        for agent in tech_workload[:4]:
-            name = agent["name"]
-            email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
-            da_params = params.copy()
-            da_params["agent"] = email
-            da_params["wday"] = day_idx
-            d_count = frappe.db.sql(f"""
-                SELECT COUNT(*) FROM `tabIssue`
-                WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
-                  AND status IN ('Resolved', 'Closed')
-                  AND working_agent = %(agent)s
-                  AND WEEKDAY(modified) = %(wday)s
-            """, da_params)[0][0] or 0
-            day_resolutions.append(d_count)
-        tech_daily.append(day_resolutions)
+    tech_labels = []
+    range_days = (end - start).days + 1
+
+    # 1. Today (range_days == 1) -> Hour-by-hour breakdown (9 AM to 6 PM)
+    if range_days == 1:
+        hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        tech_labels = ["9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM", "6 PM"]
+        for hour in hours:
+            hour_resolutions = []
+            for agent in tech_workload[:4]:
+                name = agent["name"]
+                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
+                h_params = params.copy()
+                h_params["agent"] = email
+                h_params["hour"] = hour
+                h_params["target_date"] = start
+                
+                h_count = frappe.db.sql(f"""
+                    SELECT COUNT(*) FROM `tabIssue`
+                    WHERE DATE(modified) = %(target_date)s
+                      AND status IN ('Resolved', 'Closed')
+                      AND working_agent = %(agent)s
+                      AND HOUR(modified) = %(hour)s
+                """, h_params)[0][0] or 0
+                hour_resolutions.append(h_count)
+            tech_daily.append(hour_resolutions)
+
+    # 2. Week (1 < range_days <= 7) -> Day-by-day weekday breakdown (Mon-Sun)
+    elif range_days <= 7:
+        tech_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        for day_idx in range(7):
+            day_resolutions = []
+            for agent in tech_workload[:4]:
+                name = agent["name"]
+                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
+                da_params = params.copy()
+                da_params["agent"] = email
+                da_params["wday"] = day_idx
+                
+                d_count = frappe.db.sql(f"""
+                    SELECT COUNT(*) FROM `tabIssue`
+                    WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
+                      AND status IN ('Resolved', 'Closed')
+                      AND working_agent = %(agent)s
+                      AND WEEKDAY(modified) = %(wday)s
+                """, da_params)[0][0] or 0
+                day_resolutions.append(d_count)
+            tech_daily.append(day_resolutions)
+
+    # 3. Month/Custom Range (7 < range_days <= 35) -> Day-by-day date breakdown
+    elif range_days <= 35:
+        curr = start
+        while curr <= end:
+            tech_labels.append(curr.strftime("%d %b") if range_days <= 15 else str(curr.day))
+            day_resolutions = []
+            for agent in tech_workload[:4]:
+                name = agent["name"]
+                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
+                da_params = params.copy()
+                da_params["agent"] = email
+                da_params["target_date"] = curr
+                
+                d_count = frappe.db.sql(f"""
+                    SELECT COUNT(*) FROM `tabIssue`
+                    WHERE DATE(modified) = %(target_date)s
+                      AND status IN ('Resolved', 'Closed')
+                      AND working_agent = %(agent)s
+                """, da_params)[0][0] or 0
+                day_resolutions.append(d_count)
+            tech_daily.append(day_resolutions)
+            curr += datetime.timedelta(days=1)
+
+    # 4. Long period (range_days > 35) -> Month-by-month breakdown
+    else:
+        curr = start.replace(day=1)
+        months = []
+        while curr <= end:
+            months.append((curr.year, curr.month))
+            if curr.month == 12:
+                curr = curr.replace(year=curr.year + 1, month=1)
+            else:
+                curr = curr.replace(month=curr.month + 1)
+                
+        for year, month in months:
+            m_date = datetime.date(year, month, 1)
+            tech_labels.append(m_date.strftime("%b %y"))
+            m_resolutions = []
+            for agent in tech_workload[:4]:
+                name = agent["name"]
+                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
+                m_params = params.copy()
+                m_params["agent"] = email
+                m_params["year"] = year
+                m_params["month"] = month
+                
+                m_count = frappe.db.sql(f"""
+                    SELECT COUNT(*) FROM `tabIssue`
+                    WHERE YEAR(modified) = %(year)s
+                      AND MONTH(modified) = %(month)s
+                      AND status IN ('Resolved', 'Closed')
+                      AND working_agent = %(agent)s
+                """, m_params)[0][0] or 0
+                m_resolutions.append(m_count)
+            tech_daily.append(m_resolutions)
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 5. RESOLUTION ANALYTICS TAB
@@ -1004,14 +1457,14 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
           AND status IN ('Resolved', 'Closed')
           AND first_response_time IS NOT NULL AND first_response_time > 0 {user_cond}
     """, params)[0][0] or 0
-    fcr_rate = round((fcr_count / resolved) * 100) if resolved > 0 else 100
+    fcr_rate = round((fcr_count / resolved) * 100) if resolved > 0 else 0
 
     # Resolution Time by Category
     category_time = []
     for cat in top_categories:
         cat_params = params.copy()
         cat_params["category"] = cat
-        cat_cond = "AND issue_type = %(category)s" if cat != "Other" else "AND (issue_type IS NULL OR issue_type = '')"
+        cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
         
         c_avg_sec = frappe.db.sql(f"""
             SELECT AVG(resolution_time) FROM `tabIssue`
@@ -1086,11 +1539,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             "csat": csat
         },
         "trend": daily_trend,
-        "status": {
-            "resolved": donut_resolved,
-            "open": donut_open,
-            "progress": donut_progress
-        },
+        "status": status_map,
         "categories": category_query,
         "sla_by_priority": sla_by_priority,
         "tech_workload": tech_workload,
@@ -1116,7 +1565,8 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         "tech": {
             "table": tech_table,
             "daily_bar": tech_daily,
-            "tech_workload": tech_workload
+            "tech_workload": tech_workload,
+            "labels": tech_labels
         },
         "resolution": {
             "kpis": {
@@ -1135,6 +1585,309 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
 def get_overview_kpis(period=None, from_date=None, to_date=None, user_filter=None):
     res = get_overview_data(period=period, from_date=from_date, to_date=to_date, user_filter=user_filter)
     return res["kpis"]
+
+
+@frappe.whitelist()
+def get_user_today_kpis(user_filter=None):
+    from frappe.utils import nowdate, now_datetime
+    import datetime
+    
+    today_str = nowdate()
+    now_dt = now_datetime()
+    
+    user = check_and_get_user_filter(user_filter)
+    roles = frappe.get_roles(user) if user else []
+    
+    is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
+    is_l2 = "L2 - Tech Support" in roles
+    is_l3 = "L3 - Tech Support" in roles
+    sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales", "Account Manager"]
+    is_sales_person = any(role in roles for role in sales_roles)
+    
+    is_user_manager = not user or "System Manager" in roles or user == "Administrator"
+    
+    user_cond, user_val = get_user_dashboard_conditions(user)
+
+    params = {"today": today_str, "now": now_dt}
+    params.update(user_val)
+    
+    # 1. Open Tickets (currently open, status not in Resolved, Closed, OEM Escalated)
+    open_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status NOT IN ('Resolved', 'Closed', 'OEM Escalated') {user_cond}
+    """, params)[0][0] or 0
+    
+    # 2. Closed Tickets (status Closed or Resolved, closed/resolved today)
+    closed_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status IN ('Closed', 'Resolved')
+          AND DATE(modified) = %(today)s {user_cond}
+    """, params)[0][0] or 0
+    
+    # 3. SLA Breached Tickets (unresolved tickets past their SLA resolution deadline)
+    sla_breached_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status NOT IN ('Resolved', 'Closed')
+          AND (agreement_status = 'Failed' OR sla_resolution_by < %(now)s) {user_cond}
+    """, params)[0][0] or 0
+    
+    # 4. OEM Escalated Tickets (currently OEM Escalated status)
+    oem_escalated_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status = 'OEM Escalated' {user_cond}
+    """, params)[0][0] or 0
+    
+    # 5. Created Today
+    created_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE opening_date = %(today)s {user_cond}
+    """, params)[0][0] or 0
+    
+    # 6. Resolved Today
+    resolved_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status IN ('Resolved', 'Closed')
+          AND DATE(modified) = %(today)s {user_cond}
+    """, params)[0][0] or 0
+    
+    # 7. Overdue Tickets (status open and resolution deadline in past)
+    overdue_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status NOT IN ('Resolved', 'Closed')
+          AND sla_resolution_by < %(now)s {user_cond.replace('opening_date', 'creation')}
+    """, params)[0][0] or 0
+
+    # Client Pending
+    client_pending_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status IN ('Client Input Pending', 'Pending') {user_cond}
+    """, params)[0][0] or 0
+    
+    # Critical Open
+    critical_open_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status NOT IN ('Resolved', 'Closed')
+          AND priority IN ('Critical', 'High') {user_cond}
+    """, params)[0][0] or 0
+    
+    # SLA Due Today
+    sla_due_today_count = frappe.db.sql(f"""
+        SELECT COUNT(*) FROM `tabIssue`
+        WHERE status NOT IN ('Resolved', 'Closed')
+          AND DATE(sla_resolution_by) = %(today)s {user_cond}
+    """, params)[0][0] or 0
+
+    # 8. Tasks Today
+    tasks_count = todays_due_tasks(offset=0, limit=1, user_filter=user_filter)["total_count"]
+    
+    # 9. Calls Today
+    calls_count = today_calls(offset=0, limit=1, user_filter=user_filter)["total_count"]
+    
+    # 10. Appointments Today
+    appointments_count = today_appointments(offset=0, limit=1, user_filter=user_filter)["total_count"]
+
+    return {
+        "open": open_count,
+        "closed": closed_count,
+        "sla_breached": sla_breached_count,
+        "oem_escalated": oem_escalated_count,
+        "created": created_count,
+        "resolved": resolved_count,
+        "overdue": overdue_count,
+        "client_pending": client_pending_count,
+        "critical_open": critical_open_count,
+        "sla_due_today": sla_due_today_count,
+        "tasks": tasks_count,
+        "calls": calls_count,
+        "appointments": appointments_count,
+        "user_info": {
+            "is_l1": is_l1,
+            "is_l2": is_l2,
+            "is_l3": is_l3,
+            "is_sales_person": is_sales_person,
+            "is_manager": is_user_manager,
+            "user": user
+        }
+    }
+
+
+@frappe.whitelist()
+def get_user_today_kpi_list(user_filter=None, kpi_type=None, offset=0, limit=10):
+    from frappe.utils import nowdate, now_datetime
+    import json
+    
+    offset = int(offset or 0)
+    limit = int(limit or 10)
+    
+    today_str = nowdate()
+    now_dt = now_datetime()
+    
+    user = check_and_get_user_filter(user_filter)
+    roles = frappe.get_roles(user) if user else []
+    
+    is_l1 = "L1 - Tech Support" in roles or "Tech Support" in roles
+    is_l2 = "L2 - Tech Support" in roles
+    is_l3 = "L3 - Tech Support" in roles
+    sales_roles = ["Sales User", "Sales Manager", "Sales Master Manager", "Tech Sales", "Account Manager"]
+    is_sales_person = any(role in roles for role in sales_roles)
+    
+    is_user_manager = not user or "System Manager" in roles or user == "Administrator"
+    
+    # Fetch Tasks, Calls, and Appointments separately
+    if kpi_type == "tasks":
+        res = todays_due_tasks(offset=offset, limit=limit, user_filter=user_filter)
+        tasks_data = []
+        for t in res.get("data", []):
+            users = t.get("custom_users") or []
+            user_list = []
+            if isinstance(users, list):
+                for u in users:
+                    if isinstance(u, dict):
+                        user_list.append(u.get("user") or u.get("name") or "")
+                    elif isinstance(u, str):
+                        user_list.append(u)
+                    elif hasattr(u, "user"):
+                        user_list.append(u.user)
+                    else:
+                        user_list.append(str(u))
+            agent = ", ".join(filter(None, user_list))
+
+            tasks_data.append({
+                "doctype": "Task",
+                "name": t.get("name"),
+                "title": t.get("subject"),
+                "customer": "",
+                "assigned_users": user_list,
+                "agent": agent,
+                "query_type": "",
+                "sla": "",
+                "status": t.get("status"),
+                "priority": t.get("priority") or "",
+                "date": str(t.get("due_date") or t.get("exp_end_date") or "")
+            })
+        return tasks_data
+
+    elif kpi_type == "calls":
+        res = today_calls(offset=offset, limit=limit, user_filter=user_filter)
+        calls_data = []
+        for c in res.get("data", []):
+            start_date = str(c.get("start_date") or "")
+            start_timing = str(c.get("start_timing") or "")
+            date_display = f"{start_date} {start_timing}".strip() if start_date else ""
+            calls_data.append({
+                "doctype": "Call List",
+                "name": c.get("name"),
+                "title": c.get("subject") or c.get("name1") or "",
+                "customer": c.get("name1") or "",
+                "owner": c.get("owner") or "",
+                "query_type": "",
+                "sla": "",
+                "status": c.get("status"),
+                "priority": "",
+                "date": date_display
+            })
+        return calls_data
+
+    elif kpi_type == "appointments":
+        res = today_appointments(offset=offset, limit=limit, user_filter=user_filter)
+        appts_data = []
+        for a in res.get("data", []):
+            appt_name = a.get("name")
+            # Fetch participants from child table
+            participants = []
+            try:
+                part_rows = frappe.db.get_all(
+                    "Multiselect Users",
+                    filters={"parent": appt_name, "parentfield": "custom_participants"},
+                    fields=["user"],
+                    order_by="idx asc"
+                )
+                participants = [p.user for p in part_rows if p.user]
+            except Exception:
+                participants = []
+
+            scheduled_time = a.get("scheduled_time")
+            appts_data.append({
+                "doctype": "Appointment",
+                "name": appt_name,
+                "title": a.get("customer_name") or a.get("customer_details") or "Appointment",
+                "customer": a.get("customer_name") or "",
+                "owner": a.get("owner") or "",
+                "query_type": "",
+                "sla": "",
+                "status": a.get("status"),
+                "priority": "",
+                "date": str(scheduled_time) if scheduled_time else "",
+                "participants": participants
+            })
+        return appts_data
+
+    user_cond, user_val = get_user_dashboard_conditions(user)
+
+    params = {"today": today_str, "now": now_dt}
+    params.update(user_val)
+
+    kpi_cond = ""
+    if kpi_type == "open":
+        kpi_cond = "status NOT IN ('Resolved', 'Closed', 'OEM Escalated')"
+    elif kpi_type == "closed":
+        kpi_cond = "status IN ('Closed', 'Resolved') AND DATE(modified) = %(today)s"
+    elif kpi_type == "sla_breached":
+        kpi_cond = "status NOT IN ('Resolved', 'Closed') AND (agreement_status = 'Failed' OR sla_resolution_by < %(now)s)"
+    elif kpi_type == "oem_escalated":
+        kpi_cond = "status = 'OEM Escalated'"
+    elif kpi_type == "created":
+        kpi_cond = "opening_date = %(today)s"
+    elif kpi_type == "resolved":
+        kpi_cond = "status IN ('Resolved', 'Closed') AND DATE(modified) = %(today)s"
+    elif kpi_type == "overdue":
+        kpi_cond = "status NOT IN ('Resolved', 'Closed') AND sla_resolution_by < %(now)s"
+    elif kpi_type == "client_pending":
+        kpi_cond = "status IN ('Client Input Pending', 'Pending')"
+    elif kpi_type == "critical_open":
+        kpi_cond = "status NOT IN ('Resolved', 'Closed') AND priority IN ('Critical', 'High')"
+    elif kpi_type == "sla_due_today":
+        kpi_cond = "status NOT IN ('Resolved', 'Closed') AND DATE(sla_resolution_by) = %(today)s"
+    else:
+        kpi_cond = "status NOT IN ('Resolved', 'Closed')"
+
+    query = f"""
+        SELECT name, subject, status, priority, customer, customer_name, working_agent, _assign, custom_query_type, agreement_status, sla_resolution_by
+        FROM `tabIssue`
+        WHERE {kpi_cond} {user_cond}
+        ORDER BY creation DESC
+        LIMIT {offset}, {limit}
+    """
+    rows = frappe.db.sql(query, params, as_dict=True)
+    
+    tickets_data = []
+    for r in rows:
+        agent = r.working_agent or ""
+        if not agent and r._assign:
+            try:
+                assigned_list = json.loads(r._assign)
+                if isinstance(assigned_list, list):
+                    agent = ", ".join(assigned_list)
+                else:
+                    agent = str(r._assign)
+            except Exception:
+                agent = str(r._assign).replace("[", "").replace("]", "").replace('"', "")
+
+        tickets_data.append({
+            "doctype": "Issue",
+            "name": r.name,
+            "title": r.subject,
+            "customer": r.customer_name or r.customer or "",
+            "agent": agent,
+            "working_agent": r.working_agent or "",
+            "query_type": r.custom_query_type or "",
+            "sla": r.agreement_status or "",
+            "sla_resolution_by": str(r.sla_resolution_by) if r.sla_resolution_by else "",
+            "status": r.status,
+            "priority": r.priority or ""
+        })
+    return tickets_data
+
 
 
 

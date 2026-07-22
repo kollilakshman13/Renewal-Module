@@ -473,6 +473,13 @@ function renderStatusOptions(filterText = "") {
 }
 
 /**
+ * Clears the active/highlighted state from all KPI cards.
+ */
+function clearKpiHighlights() {
+	$("#support-page-content .kpi").removeClass("kpi-active");
+}
+
+/**
  * Applies the currently selected statuses as an active filter,
  * reloads the issue list, and updates the browser URL query-string.
  */
@@ -480,6 +487,7 @@ async function applyStatusFilterImmediately() {
 	updateStatusDisplay();
 	updateStatusTooltip(document.getElementById("filterstatus"));
 
+	clearKpiHighlights();
 	active_status = selectedStatuses;
 	await loadIssueDashboardData({
 		append: false,
@@ -679,6 +687,7 @@ async function applyWorkingAgentFilterImmediately() {
 	updateWorkingAgentDisplay();
 	updateWorkingAgentTooltip();
 
+	clearKpiHighlights();
 	active_working_agent = selectedAgents;
 	await loadIssueDashboardData({
 		append: false,
@@ -966,14 +975,21 @@ function bindFilterEvents() {
 		$(priorityFilter).off("change").on("change", () => {
 			syncPlaceholder(priorityFilter);
 			active_priority = priorityFilter.value || "";
+			clearKpiHighlights();
 			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
 			updateUrlWithFilters(saved_filters);
 		});
 	}
 
-	function update_filter_button_count($btn, count) {
+	function update_filter_button_count($btn, filters) {
+		const list = Array.isArray(filters) ? filters : [];
+		const realCount = list.filter(f => {
+			if (!f) return false;
+			let field = Array.isArray(f) ? (f.length === 4 || f.length === 5 ? f[1] : f[0]) : (f.fieldname || f.field);
+			return field !== "sla_status" && field !== "pending_calls" && field !== "has_pending_call";
+		}).length;
 		let $label = $btn.find(".button-label");
-		$label.text(count > 0 ? `Filter (${count})` : "Filter");
+		$label.text(realCount > 0 ? `Filter (${realCount})` : "Filter");
 	}
 
 	function updateUrlWithFilters(filters) {
@@ -1026,8 +1042,9 @@ function bindFilterEvents() {
 					if (_suspend_on_change) return;
 					let rawFilters = filter_group.get_filters();
 					saved_filters = normalizeFiltersFromFilterGroup(rawFilters);
+					clearKpiHighlights();
 					loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
-					update_filter_button_count($btn, saved_filters.length);
+					update_filter_button_count($btn, saved_filters);
 					updateUrlWithFilters(saved_filters);
 				}
 			});
@@ -1079,8 +1096,24 @@ function bindFilterEvents() {
 			});
 
 			setTimeout(() => {
-				if (saved_filters.length) {
-					filter_group.add_filters(saved_filters);
+				const realFilters = (saved_filters || []).filter(f => {
+					if (!f) return false;
+					let fieldname = "";
+					if (Array.isArray(f)) {
+						if (f.length === 4 || f.length === 5) {
+							fieldname = f[1];
+						} else if (f.length === 3) {
+							fieldname = f[0];
+						} else {
+							fieldname = f[1] || "";
+						}
+					} else {
+						fieldname = f.fieldname || f.field || "";
+					}
+					return fieldname !== "sla_status" && fieldname !== "pending_calls" && fieldname !== "has_pending_call";
+				});
+				if (realFilters.length) {
+					filter_group.add_filters(realFilters);
 				} else {
 					filter_group.add_filter("Issue", "name", "=", "", false);
 				}
@@ -1107,11 +1140,12 @@ function bindFilterEvents() {
 				}
 				saved_filters = [];
 				_suspend_on_change = false;
+				clearKpiHighlights();
 				await loadIssueDashboardData({
 					reset: true,
 					saved_filters: []
 				});
-				update_filter_button_count($btn, 0);
+				update_filter_button_count($btn, []);
 				updateUrlWithFilters([]);
 				closePopover($btn, "clear-filters");
 			});
@@ -1122,6 +1156,7 @@ function bindFilterEvents() {
 					saved_filters = normalizeFiltersFromFilterGroup(rawFilters);
 
 					_suspend_on_change = false;
+					clearKpiHighlights();
 					await loadIssueDashboardData({
 						reset: true,
 						saved_filters: saved_filters,
@@ -1131,7 +1166,7 @@ function bindFilterEvents() {
 							working_agent: active_working_agent
 						}
 					});
-					update_filter_button_count($btn, saved_filters.length);
+					update_filter_button_count($btn, saved_filters);
 					updateUrlWithFilters(saved_filters);
 				}
 				closePopover($btn, "apply-filters");
@@ -1266,6 +1301,8 @@ function bindFilterEvents() {
 			selectedAgents = [];
 			updateWorkingAgentDisplay();
 
+			clearKpiHighlights();
+
 			active_status = [];
 			active_priority = "";
 			active_working_agent = [];
@@ -1360,7 +1397,12 @@ async function applyUrlFilters() {
 		const $btn = $(filterButton);
 		const $label = $btn.find(".button-label");
 		if ($label && $label.length) {
-			$label.text(saved_filters.length > 0 ? `Filter (${saved_filters.length})` : "Filter");
+			const realCount = (saved_filters || []).filter(f => {
+				if (!f) return false;
+				let field = Array.isArray(f) ? (f.length === 4 || f.length === 5 ? f[1] : f[0]) : (f.fieldname || f.field);
+				return field !== "sla_status" && field !== "pending_calls" && field !== "has_pending_call";
+			}).length;
+			$label.text(realCount > 0 ? `Filter (${realCount})` : "Filter");
 		}
 	}
 
@@ -1490,16 +1532,7 @@ function renderQueue(filter) {
 					<div class="d-flex align-items-center" id="assigned_to_container_${t.id.replace(/[^a-zA-Z0-9]/g, "_")}">
 					</div>
 				</td>
-				<td>
-					<div class="row-actions">
-					<button class="btn-icon" title="Open ticket" onclick="event.stopPropagation();openDetail('${t.id}')">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-					</button>
-					<button class="btn-icon" title="Assign to me" onclick="event.stopPropagation();showToast('Ticket ${t.id} assigned to you')">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-					</button>
-					</div>
-				</td>
+				
 				</tr>
 			`;
 	}).join('');
@@ -2603,7 +2636,22 @@ async function initInlineEmailControls() {
 	}
 	const defaultCcList = await buildDefaultCc();
 	const ccDefaults = normalizeEmails(defaultCcList);
-	email_options = normalizeEmails([...email_options, ...defaultRecipients, ...ccDefaults]);
+
+	// Extract OEM/Vendor escalation contacts if available
+	let oemRecipients = [];
+	if (_current_ticket_details && _current_ticket_details.vendor_escalations && _current_ticket_details.vendor_escalations.length > 0) {
+		const latestEsc = _current_ticket_details.vendor_escalations[0];
+		if (latestEsc.contacts && latestEsc.contacts.length > 0) {
+			oemRecipients = normalizeEmails(latestEsc.contacts.map(c => c.email_id).filter(e => e && e.includes('@')));
+		}
+	}
+
+	const activeTab = document.querySelector('.compose-tab[data-compose-mode].active');
+	const mode = activeTab ? activeTab.getAttribute('data-compose-mode') : 'reply';
+	const isOemMode = (mode === 'oem_update');
+	const finalRecipients = isOemMode && oemRecipients.length > 0 ? oemRecipients : defaultRecipients;
+
+	email_options = normalizeEmails([...email_options, ...defaultRecipients, ...ccDefaults, ...oemRecipients]);
 
 	const getCurrentUserEmailSignature = async () => {
 		try {
@@ -2616,15 +2664,29 @@ async function initInlineEmailControls() {
 	};
 
 	const userEmailSignature = await getCurrentUserEmailSignature();
-	const defaultMessageContent = userEmailSignature
+	let defaultMessageContent = userEmailSignature
 		? `${"<p><br></p>".repeat(5)}${userEmailSignature}`
 		: "";
+
+	if (isOemMode) {
+		const getFormattedNow = () => {
+			const d = new Date();
+			const pad = (num) => String(num).padStart(2, '0');
+			return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+		};
+		const nowStr = frappe.datetime?.now_datetime ? frappe.datetime.now_datetime() : getFormattedNow();
+		defaultMessageContent = `<p><strong>OEM Update</strong> - ${nowStr}</p><p><br></p>` + defaultMessageContent;
+	}
+
+	const subjectValue = isOemMode
+		? `[${_current_ticket_details.name}]-${_current_ticket_details.subject || _current_ticket_details.name}`
+		: `Re: ${_current_ticket_details.subject || _current_ticket_details.name}`;
 
 	if (inline_email_to_field && inline_email_cc_field && inline_email_bcc_field && inline_email_subject_field && inline_email_message_field) {
 		// Update options and values on existing controls rather than recreating them
 		inline_email_to_field.df.options = email_options;
 		inline_email_to_field.refresh();
-		inline_email_to_field.set_value(defaultRecipients.join(", "));
+		inline_email_to_field.set_value(finalRecipients.join(", "));
 
 		inline_email_cc_field.df.options = email_options;
 		inline_email_cc_field.refresh();
@@ -2634,7 +2696,7 @@ async function initInlineEmailControls() {
 		inline_email_bcc_field.refresh();
 		inline_email_bcc_field.set_value('');
 
-		inline_email_subject_field.set_value(`Re: ${_current_ticket_details.subject || _current_ticket_details.name}`);
+		inline_email_subject_field.set_value(subjectValue);
 		inline_email_message_field.set_value(defaultMessageContent);
 	} else {
 		// Clear containers to avoid duplicates
@@ -2652,7 +2714,7 @@ async function initInlineEmailControls() {
 			email_options,
 			true
 		);
-		inline_email_to_field.set_value(defaultRecipients.join(", "));
+		inline_email_to_field.set_value(finalRecipients.join(", "));
 
 		// Create CC field (Custom Tag Input)
 		inline_email_cc_field = new CustomEmailTagInput(
@@ -2684,7 +2746,7 @@ async function initInlineEmailControls() {
 			},
 			render_input: true
 		});
-		inline_email_subject_field.set_value(`Re: ${_current_ticket_details.subject || _current_ticket_details.name}`);
+		inline_email_subject_field.set_value(subjectValue);
 
 		// Create Message Text Editor field (Quill)
 		inline_email_message_field = frappe.ui.form.make_control({
@@ -2728,11 +2790,13 @@ function switchTab(el, mode) {
 	const sendCopyLabel = document.getElementById('email-compose-send-copy-label');
 	const postBtn = document.querySelector('[data-post-reply="1"]');
 
-	if (mode === 'email') {
+	if (mode === 'email' || mode === 'oem_update') {
 		if (area) area.style.display = 'none';
 		if (emailFields) emailFields.style.display = 'flex';
 		if (sendCopyLabel) sendCopyLabel.style.display = 'inline-flex';
-		if (postBtn) postBtn.textContent = 'Send Email';
+		if (postBtn) {
+			postBtn.textContent = mode === 'oem_update' ? 'Send OEM Update' : 'Send Email';
+		}
 
 		// Initialize the dynamically loaded native controls
 		initInlineEmailControls();
@@ -2776,7 +2840,7 @@ function postReply() {
 
 	let html = "";
 
-	if (mode === 'email') {
+	if (mode === 'email' || mode === 'oem_update') {
 		if (!inline_email_to_field || !inline_email_subject_field || !inline_email_message_field) {
 			return;
 		}
@@ -2859,7 +2923,7 @@ function postReply() {
 			}
 		});
 
-	} else if (mode === 'email') {
+	} else if (mode === 'email' || mode === 'oem_update') {
 		if (!inline_email_to_field || !inline_email_subject_field || !inline_email_message_field) {
 			if (sendBtn) sendBtn.disabled = false;
 			return;
@@ -2894,11 +2958,11 @@ function postReply() {
 				send_me_a_copy: sendMeACopyVal
 			},
 			freeze: true,
-			freeze_message: "Sending email...",
+			freeze_message: mode === 'oem_update' ? "Sending OEM update email..." : "Sending email...",
 			callback: function (r) {
 				if (sendBtn) sendBtn.disabled = false;
 				if (!r.exc) {
-					showToast('Email sent successfully!');
+					showToast(mode === 'oem_update' ? 'OEM update sent successfully!' : 'Email sent successfully!');
 
 					// Reset email compose form using native controls safely
 					if (inline_email_to_field) inline_email_to_field.set_value('');
@@ -4084,6 +4148,11 @@ function setDetailLoadingState(issueId) {
 	if (replyTab) {
 		switchTab(replyTab, 'reply');
 	}
+
+	const oemTab = document.getElementById("compose-tab-oem-update");
+	if (oemTab) {
+		oemTab.style.display = "none";
+	}
 }
 
 /**
@@ -4215,10 +4284,11 @@ async function openDetailContactDialog() {
 				<!-- Manual form (hidden) -->
 				<div id="tlConManualForm" style="display:none;padding:16px 22px;flex:1;overflow-y:auto;">
 					<div class="tl-con-form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Full Name <span class="req" style="color:#dc2626;">*</span></label><input class="tl-con-field-input" id="tlManName" placeholder="Contact full name" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Designation</label><input class="tl-con-field-input" id="tlManRole" placeholder="e.g. IT Manager" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Mobile</label><input class="tl-con-field-input" id="tlManPhone" type="tel" placeholder="+91 XXXXX XXXXX" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Email</label><input class="tl-con-field-input" id="tlManEmail" type="email" placeholder="email@company.com" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
+						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">First Name <span class="req" style="color:#dc2626;">*</span></label><input class="tl-con-field-input" id="tlManFName" placeholder="First name" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
+						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Last Name</label><input class="tl-con-field-input" id="tlManLName" placeholder="Last name" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
+						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Designation / Role</label><input class="tl-con-field-input" id="tlManRole" placeholder="e.g. IT Manager" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
+						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Email</label><input class="tl-con-field-input" id="tlManEmail" type="email" placeholder="email@company.com" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
+						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Mobile</label><input class="tl-con-field-input" id="tlManPhone" type="tel" placeholder="+91 XXXXX XXXXX" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
 						<div class="tl-con-field" style="display:flex;flex-direction:row;align-items:center;gap:8px;grid-column:span 2;margin-top:8px;">
 							<input type="checkbox" id="tlManTpoc" style="width:16px;height:16px;cursor:pointer;accent-color:#3b7ef8;">
 							<label for="tlManTpoc" style="font-size:12px;font-weight:600;color:#374151;cursor:pointer;margin-bottom:0;user-select:none;">Technical Point of Contact (TPOC)</label>
@@ -4285,11 +4355,13 @@ async function openDetailContactDialog() {
 		const btn = this;
 		if (btn.disabled) return;
 
-		const name = overlay.querySelector("#tlManName").value.trim();
-		if (!name) {
-			frappe.msgprint("Please enter a name.");
+		const fname = overlay.querySelector("#tlManFName").value.trim();
+		if (!fname) {
+			frappe.msgprint("Please enter a first name.");
 			return;
 		}
+		const lname = overlay.querySelector("#tlManLName").value.trim();
+		const name = [fname, lname].filter(Boolean).join(" ");
 		const email = overlay.querySelector("#tlManEmail").value.trim();
 		const phone = overlay.querySelector("#tlManPhone").value.trim();
 		const role = overlay.querySelector("#tlManRole").value.trim();
@@ -4312,10 +4384,13 @@ async function openDetailContactDialog() {
 				args: {
 					doc: {
 						doctype: "Contact",
-						first_name: name,
-						email_id: email,
-						mobile_no: phone,
+						status: "Open",
+						first_name: fname,
+						last_name: lname,
 						designation: role,
+						company_name: issueCustomer || "",
+						email_ids: email ? [{ email_id: email, is_primary: 1 }] : [],
+						phone_nos: phone ? [{ phone: phone, is_primary_mobile_no: 1 }] : [],
 						links: [
 							{
 								link_doctype: "Customer",
@@ -4808,6 +4883,21 @@ function renderDetailData(detail) {
 	document.querySelectorAll("[data-mark-resolved]").forEach((btn) => {
 		btn.classList.toggle("active-resolved", isResolved);
 	});
+
+	const oemTab = document.getElementById("compose-tab-oem-update");
+	if (oemTab) {
+		if (detail.status === "OEM Escalated") {
+			oemTab.style.display = "inline-block";
+		} else {
+			oemTab.style.display = "none";
+			if (oemTab.classList.contains("active")) {
+				const replyTab = document.querySelector('.compose-tab[data-compose-mode="reply"]');
+				if (replyTab) {
+					switchTab(replyTab, 'reply');
+				}
+			}
+		}
+	}
 }
 
 /**
@@ -7810,6 +7900,25 @@ function _buildTimelineHTML(items) {
 		return formatReadableDate(timestamp);
 	};
 
+	// ── Pre-pass: compute the ticket status at the moment of each activity ──
+	// Items are displayed newest-first; walk oldest-first to track status changes.
+	const itemsForStatus = [...items].reverse(); // oldest → newest
+	let _trackedStatus = 'Created';
+	itemsForStatus.forEach(item => {
+		if (item.type === 'Status Change' && item.description) {
+			const m = item.description.match(/from\s+(.+?)\s+to\s+(.+?)\.?$/i);
+			if (m) {
+				// The status change event itself carries the NEW status
+				item._statusAtTime = m[2].replace(/\.$/, '').trim();
+				_trackedStatus = item._statusAtTime;
+				return;
+			}
+		}
+		// Every other event gets the status that was current at that time
+		item._statusAtTime = _trackedStatus;
+	});
+	// (items is still in newest-first order for display — the reverse was a copy)
+
 	return items.map((row, idx) => {
 		const dotClass = getActivityColor(row.type);
 		const icon = getActivityIcon(row.type);
@@ -7821,6 +7930,13 @@ function _buildTimelineHTML(items) {
 			? escapeHtml(row.display)
 			: escapeHtml(formatReadableDate(stamp));    // fallback: format the ISO string
 		const relativeTime = formatRelativeTime(stamp);
+
+		// ── Status-at-time badge ──────────────────────────────────────────────
+		const statusAtTime = row._statusAtTime || '';
+		const statusSlug   = statusAtTime.toLowerCase().replace(/\s+/g, '-');
+		const statusBadgeHtml = statusAtTime
+			? `<span class="tl-cur-status tl-status-badge tl-status-${statusSlug}" title="Ticket status at this point">${escapeHtml(statusAtTime)}</span>`
+			: '';
 
 		let contentHtml = '';
 		if (row.description) {
@@ -7861,12 +7977,21 @@ function _buildTimelineHTML(items) {
 				const safe = escapeHtml(desc).replace(/\n/g, '<br>');
 				contentHtml = `<div class="tl-comment-bubble">${safe}</div>`;
 			} else if (t === 'Status Change') {
-				// Status change — simple arrow text, consistent with other system events
+				// Status change — render status names as colored badge pills
+				const statusBadge = (s) => {
+					const slug = s.toLowerCase().replace(/\s+/g, '-');
+					return `<span class="tl-status-badge tl-status-${slug}">${escapeHtml(s)}</span>`;
+				};
 				const m = desc.match(/from\s+(.+?)\s+to\s+(.+?)\.?$/i);
-				const safe = m
-					? `${escapeHtml(m[1])} → ${escapeHtml(m[2].replace(/\.$/, ''))}`
-					: escapeHtml(desc);
-				contentHtml = `<div class="tl-desc-line">${safe}</div>`;
+				let safe;
+				if (m) {
+					const fromStatus = m[1].trim();
+					const toStatus   = m[2].replace(/\.$/, '').trim();
+					safe = `${statusBadge(fromStatus)}<span class="tl-status-arrow">→</span>${statusBadge(toStatus)}`;
+				} else {
+					safe = escapeHtml(desc);
+				}
+				contentHtml = `<div class="tl-desc-line tl-status-change-line">${safe}</div>`;
 			} else if (t.includes('Info') || t === 'Label' || t === 'Label Added') {
 				// Info / label entries
 				const safe = escapeHtml(desc).replace(/\n/g, '<br>');
@@ -7892,6 +8017,7 @@ function _buildTimelineHTML(items) {
 						<div class="tl-hd-left">
 							<span class="tl-author">${by}</span>
 							<span class="tl-action">${title}</span>
+							${statusBadgeHtml}
 						</div>
 						<span class="tl-time" title="${displayStamp}">${relativeTime || displayStamp}</span>
 					</div>
@@ -8465,8 +8591,47 @@ function bindTicketListTemplateEvents() {
 		frappe.set_route("ticket-list", "new");
 	});
 
+	// Mark non-clickable KPI cards
+	$root.find('#kpi-avg-resolution, #kpi-pending-call').closest('.kpi').addClass('kpi-noclick');
+
+	$root.on("click.ticketListTemplate", ".kpi:not(.kpi-noclick)", async function () {
+		const $valNode = $(this).find(".kpi-val");
+		if (!$valNode.length) return;
+		const id = $valNode.attr("id");
+		if (id) {
+			const isAlreadyActive = $(this).hasClass("kpi-active");
+			
+			// Remove active class from all KPI cards
+			$root.find(".kpi").removeClass("kpi-active");
+			
+			if (isAlreadyActive) {
+				// If it was already active, we deselect it completely (no card is highlighted, clear filters)
+				await handleKpiCardClick("kpi-total-open");
+			} else {
+				// Highlight the clicked card
+				$(this).addClass("kpi-active");
+				await handleKpiCardClick(id);
+			}
+		}
+	});
+
 	$root.on("click.ticketListTemplate", "[data-my-queue]", async () => {
-		selectedAgents = [frappe.session.user];
+		const is_manager = frappe.user_roles.includes("System Manager") ||
+		                   frappe.user_roles.includes("Administrator") ||
+		                   frappe.user_roles.includes("Arya - Accounts Manager") ||
+		                   frappe.user_roles.includes("Renewal Manager") ||
+		                   frappe.session.user === "Administrator";
+		const has_tech_role = !is_manager && (
+			frappe.user_roles.includes("L1 - Tech Support") ||
+			frappe.user_roles.includes("L2 - Tech Support") ||
+			frappe.user_roles.includes("L3 - Tech Support") ||
+			frappe.user_roles.includes("Tech Support")
+		);
+		selectedAgents = has_tech_role ? [frappe.session.user] : [];
+
+		// Remove all highlights when changing queue tab manually
+		$root.find(".kpi").removeClass("kpi-active");
+
 		await applyWorkingAgentFilterImmediately();
 	});
 	$root.on("click.ticketListTemplate", "[data-all-tickets]", async () => {
@@ -8490,6 +8655,10 @@ function bindTicketListTemplateEvents() {
 			const $label = $btn.find(".button-label");
 			if ($label && $label.length) $label.text("Filter");
 		}
+
+		// Remove all highlights when changing queue tab manually
+		$root.find(".kpi").removeClass("kpi-active");
+
 		localStorage.removeItem("issue_theme_last_filters");
 		const newUrl = new URL(window.location.href);
 		newUrl.searchParams.delete("status");
@@ -8570,6 +8739,121 @@ function bindTicketListTemplateEvents() {
 		if (Number.isInteger(idx) && window._inline_email_attachments && window._inline_email_attachments[idx]) {
 			window._inline_email_attachments.splice(idx, 1);
 			renderInlineAttachmentList();
+		}
+	});
+}
+
+async function handleKpiCardClick(id) {
+	let targetStatus = [];
+	let targetWorkingAgent = [];
+	let targetPriority = "";
+	let targetFilters = [];
+
+	const is_manager = frappe.user_roles.includes("System Manager") ||
+	                   frappe.user_roles.includes("Administrator") ||
+	                   frappe.user_roles.includes("Arya - Accounts Manager") ||
+	                   frappe.user_roles.includes("Renewal Manager") ||
+	                   frappe.session.user === "Administrator";
+	const has_tech_role = !is_manager && (
+		frappe.user_roles.includes("L1 - Tech Support") ||
+		frappe.user_roles.includes("L2 - Tech Support") ||
+		frappe.user_roles.includes("L3 - Tech Support") ||
+		frappe.user_roles.includes("Tech Support")
+	);
+	const defaultAgent = has_tech_role ? [frappe.session.user] : [];
+
+	if (id === "kpi-total-open") {
+		targetStatus = [];
+		targetWorkingAgent = [];
+		targetPriority = "";
+		targetFilters = [];
+	} else if (id === "kpi-my-open") {
+		targetStatus = ["Open"];
+		targetWorkingAgent = defaultAgent;
+	} else if (id === "kpi-my-closed") {
+		targetStatus = ["Resolved", "Closed"];
+		targetWorkingAgent = defaultAgent;
+	} else if (id === "kpi-sla-breach") {
+		targetStatus = ["Created", "Open", "Assigned"];
+		targetWorkingAgent = defaultAgent;
+		targetFilters = [["Issue", "sla_status", "=", "breached"]];
+	} else if (id === "kpi-vendor-escalations") {
+		targetStatus = ["OEM Escalated"];
+		targetWorkingAgent = defaultAgent;
+	} else {
+		return;
+	}
+
+	selectedStatuses = targetStatus;
+	selectedAgents = targetWorkingAgent;
+	active_status = targetStatus;
+	active_priority = targetPriority;
+	active_working_agent = targetWorkingAgent;
+	saved_filters = targetFilters;
+
+	updateStatusDisplay();
+	updateStatusTooltip(document.getElementById("filterstatus"));
+
+	const priorityFilter = document.getElementById("filterPriority");
+	if (priorityFilter) {
+		priorityFilter.value = targetPriority;
+		syncPlaceholder(priorityFilter);
+		updatePriorityTooltip(priorityFilter);
+	}
+
+	updateWorkingAgentDisplay();
+	updateWorkingAgentTooltip();
+
+	if (filter_group) {
+		filter_group.clear_filters();
+	}
+	const filterButton = document.querySelector('.filter-button');
+	if (filterButton) {
+		const $btn = $(filterButton);
+		const $label = $btn.find(".button-label");
+		if ($label && $label.length) {
+			const realCount = (saved_filters || []).filter(f => {
+				if (!f) return false;
+				let field = Array.isArray(f) ? (f.length === 4 || f.length === 5 ? f[1] : f[0]) : (f.fieldname || f.field);
+				return field !== "sla_status" && field !== "pending_calls" && field !== "has_pending_call";
+			}).length;
+			$label.text(realCount > 0 ? `Filter (${realCount})` : "Filter");
+		}
+	}
+
+	const newUrl = new URL(window.location.href);
+	if (selectedStatuses.length) {
+		newUrl.searchParams.set("status", selectedStatuses.join(","));
+	} else {
+		newUrl.searchParams.delete("status");
+	}
+
+	if (active_priority) {
+		newUrl.searchParams.set("priority", active_priority);
+	} else {
+		newUrl.searchParams.delete("priority");
+	}
+
+	if (selectedAgents.length) {
+		newUrl.searchParams.set("working_agent", selectedAgents.join(","));
+	} else {
+		newUrl.searchParams.delete("working_agent");
+	}
+
+	if (saved_filters.length) {
+		newUrl.searchParams.set("filters", encodeURIComponent(JSON.stringify(saved_filters)));
+	} else {
+		newUrl.searchParams.delete("filters");
+	}
+	window.history.replaceState({}, "", newUrl.toString());
+
+	await loadIssueDashboardData({
+		append: false,
+		saved_filters: saved_filters,
+		override_filters: {
+			status: selectedStatuses,
+			priority: active_priority,
+			working_agent: selectedAgents
 		}
 	});
 }
@@ -11715,7 +11999,7 @@ function bindComposeAreaEvents() {
 		const mode = activeTab ? activeTab.getAttribute('data-compose-mode') : 'reply';
 
 		let matches = [];
-		if (mode === 'reply' || mode === 'email') {
+		if (mode === 'reply' || mode === 'email' || mode === 'oem_update') {
 			// Show customer contact person email addresses
 			const allContacts = [..._current_ticket_contacts, ...(_current_customer_contacts || [])];
 			const uniqueContacts = [];
@@ -12623,6 +12907,7 @@ function bind_overtime_approval_controls(issue) {
 function showNewView() {
 	goTo("page-new");
 	initNewTicketDescriptionEditor();
+	initNewTicketOemDescriptionEditor();
 	window.resetWiz();
 	bindPremiumFormEvents();
 
@@ -12668,6 +12953,7 @@ let newUploadedFiles = [];
 let activeRenewalsData = [];
 let activeSub = null;
 let newTicketDescField = null;
+let newTicketOemDescField = null;
 let escalateDescField = null;
 
 /**
@@ -12694,6 +12980,43 @@ function getNewTicketDescriptionText() {
 
 function getNewTicketDescriptionReviewHtml() {
 	const html = getNewTicketDescriptionHtml();
+	if (!html) return "";
+
+	const source = document.createElement("div");
+	source.innerHTML = html;
+
+	const editorRoot = source.querySelector(".ql-editor") || source;
+	const safeRoot = editorRoot.cloneNode(true);
+
+	safeRoot.querySelectorAll("script, style, iframe, object, embed, link, meta").forEach((el) => el.remove());
+
+	safeRoot.querySelectorAll("*").forEach((el) => {
+		[...el.attributes].forEach((attr) => {
+			const name = attr.name.toLowerCase();
+			const value = String(attr.value || "").trim();
+			if (name.startsWith("on")) {
+				el.removeAttribute(attr.name);
+				return;
+			}
+			if ((name === "href" || name === "src") && /^\s*javascript:/i.test(value)) {
+				el.removeAttribute(attr.name);
+			}
+		});
+	});
+
+	return (safeRoot.innerHTML || "").trim();
+}
+
+function getNewTicketOemDescriptionHtml() {
+	if (newTicketOemDescField && typeof newTicketOemDescField.get_value === "function") {
+		return (newTicketOemDescField.get_value() || "").trim();
+	}
+	const el = document.getElementById("f-oem-desc");
+	return el ? (el.value || "").trim() : "";
+}
+
+function getNewTicketOemDescriptionReviewHtml() {
+	const html = getNewTicketOemDescriptionHtml();
 	if (!html) return "";
 
 	const source = document.createElement("div");
@@ -12769,6 +13092,49 @@ function initNewTicketDescriptionEditor() {
 			});
 		}
 		syncDescriptionValue();
+	}, 200);
+}
+
+function initNewTicketOemDescriptionEditor() {
+	const container = document.getElementById("f-oem-desc-editor");
+	const hiddenField = document.getElementById("f-oem-desc");
+	if (!container || !hiddenField || typeof frappe?.ui?.form?.make_control !== "function") return;
+
+	container.innerHTML = "";
+	newTicketOemDescField = frappe.ui.form.make_control({
+		parent: $(container),
+		df: {
+			fieldtype: "Text Editor",
+			fieldname: "new_ticket_oem_description",
+			label: ""
+		},
+		render_input: true
+	});
+
+	newTicketOemDescField.set_value("");
+	hiddenField.value = "";
+
+	const syncOemDescriptionValue = () => {
+		hiddenField.value = (newTicketOemDescField && typeof newTicketOemDescField.get_value === "function") 
+			? (newTicketOemDescField.get_value() || "").trim() 
+			: "";
+	};
+
+	if (newTicketOemDescField.quill) {
+		newTicketOemDescField.quill.on("text-change", function () {
+			syncOemDescriptionValue();
+		});
+	}
+
+	setTimeout(() => {
+		const $editor = $(container).find(".ql-editor");
+		if ($editor.length) {
+			$editor.css("min-height", "120px");
+			$editor.off("input.newticketoemdesc").on("input.newticketoemdesc", () => {
+				syncOemDescriptionValue();
+			});
+		}
+		syncOemDescriptionValue();
 	}, 200);
 }
 
@@ -13351,6 +13717,9 @@ window.renderSelectedEscType = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.openEscStatusModal = function () {
@@ -13498,6 +13867,9 @@ window.renderSelectedEscStatus = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.openEscVSlotModal = function () {
@@ -13607,6 +13979,9 @@ window.renderSelectedEscVSlot = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.setEscalateMode = function (mode) {
@@ -13617,11 +13992,13 @@ window.setEscalateMode = function (mode) {
 	const backBtn = document.getElementById("btn-escalate-back");
 	const saveBtn = document.getElementById("btn-save-escalate-vendor");
 	const newTriggerBtn = document.getElementById("btn-escalate-new-trigger");
+	const spanel = document.getElementById("spanel");
 
 	if (mode === "list") {
 		if (listPanel) listPanel.style.display = "block";
 		if (stepperHeader) stepperHeader.style.display = "none";
 		stepPanels.forEach(p => p.style.display = "none");
+		if (spanel) spanel.style.display = "none";
 
 		if (backBtn) backBtn.style.display = "none";
 		if (nextBtn) nextBtn.style.display = "none";
@@ -13630,6 +14007,7 @@ window.setEscalateMode = function (mode) {
 	} else {
 		if (listPanel) listPanel.style.display = "none";
 		if (stepperHeader) stepperHeader.style.display = "flex";
+		if (spanel) spanel.style.display = "flex";
 		if (newTriggerBtn) newTriggerBtn.style.display = "none";
 	}
 };
@@ -13637,6 +14015,15 @@ window.setEscalateMode = function (mode) {
 window.openEscalateVendorModal = function (issueId) {
 	const modal = document.getElementById("escalate-vendor-modal");
 	if (modal) modal.style.display = "flex";
+
+	const tktIdEl = document.getElementById("escalate-modal-ticket-id");
+	const tktSubjectEl = document.getElementById("escalate-modal-ticket-subject");
+	const tktPriorityEl = document.getElementById("escalate-modal-ticket-priority");
+	if (tktIdEl) tktIdEl.textContent = _current_ticket_details?.name || "-";
+	if (tktSubjectEl) tktSubjectEl.textContent = _current_ticket_details?.subject || "-";
+	if (tktPriorityEl) {
+		tktPriorityEl.textContent = (_current_ticket_details?.priority || "-") + " Priority";
+	}
 
 	currentEscalationName = ""; // Global state variable
 
@@ -13719,6 +14106,8 @@ window.openEscalateVendorModal = function (issueId) {
 		if (notesLabel) notesLabel.textContent = "Internal OEM Notes";
 		if (addNoteTriggerWrap) addNoteTriggerWrap.style.display = "block";
 		if (addNoteInputWrap) addNoteInputWrap.style.display = "none";
+		const noteSaveBtn = document.getElementById("btn-escalate-add-note-save");
+		if (noteSaveBtn) noteSaveBtn.style.display = "none";
 		if (searchInp) searchInp.value = "";
 
 		// Update grid tiles selection
@@ -13788,6 +14177,8 @@ window.openEscalateVendorModal = function (issueId) {
 
 		if (addNoteTriggerWrap) addNoteTriggerWrap.style.display = "block";
 		if (addNoteInputWrap) addNoteInputWrap.style.display = "none";
+		const noteSaveBtn = document.getElementById("btn-escalate-add-note-save");
+		if (noteSaveBtn) noteSaveBtn.style.display = "inline-flex";
 
 		if (notesSection && notesList) {
 			const escNotes = esc.notes || [];
@@ -13909,60 +14300,166 @@ window.openEscalateVendorModal = function (issueId) {
 			escalations.forEach(esc => {
 				const card = document.createElement("div");
 				card.className = "existing-esc-card";
-				card.style.cssText = "padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; background: var(--surface); display: flex; justify-content: space-between; align-items: center; transition: all 0.2s ease;";
+				card.style.cssText = "padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--sf); display: flex; flex-direction: column; gap: 10px; transition: all 0.2s ease; margin-bottom: 10px; text-align: left;";
 
 				// Hover effect
 				card.onmouseover = () => {
-					card.style.borderColor = "var(--accent)";
-					card.style.background = "var(--accent-soft)";
-					card.style.transform = "translateY(-1px)";
-					card.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.05)";
+					card.style.borderColor = "var(--blue, #2563eb)";
+					card.style.boxShadow = "var(--sh1, 0 1px 4px rgba(15,17,23,.07), 0 4px 16px rgba(15,17,23,.06))";
 				};
 				card.onmouseout = () => {
-					card.style.borderColor = "var(--border)";
-					card.style.background = "var(--surface)";
-					card.style.transform = "none";
+					card.style.borderColor = "var(--line, #e4e7ef)";
 					card.style.boxShadow = "none";
 				};
 
-				const leftInfo = document.createElement("div");
-				const titleDiv = document.createElement("div");
-				titleDiv.style.fontWeight = "700";
-				titleDiv.style.fontSize = "14px";
-				titleDiv.style.color = "var(--text)";
-				titleDiv.textContent = `${esc.name || '—'} : ${esc.select_vendor_oem} Escalation`;
-				leftInfo.appendChild(titleDiv);
+				card.innerHTML = `
+					<!-- Card Header Row -->
+					<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%;">
+						<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+							<div style="font-weight: 700; font-size: 13.5px; color: var(--ink);">${esc.name || '—'} : ${esc.select_vendor_oem} Escalation</div>
+							<div style="font-size: 11.5px; color: var(--ghost);">
+								Type: <span style="color: var(--ink2); font-weight: 500;">${esc.escalation_type || '—'}</span> | Status: <span style="font-weight: 600; color: var(--amber);">${esc.escalation_status || '—'}</span>
+							</div>
+							<div style="font-size: 11px; color: var(--ghost);">Partner: ${esc.vendor_partner || '—'}</div>
+						</div>
+						
+						<!-- Actions -->
+						<div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+							<button type="button" class="btn btn-sm btn-light border esc-card-notes-toggle" style="font-size: 11.5px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 4px;">
+								💬 Notes (${esc.notes?.length || 0}) <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px; height:12px; transition: transform 0.2s;"><polyline points="6 9 12 15 18 9"/></svg>
+							</button>
+							<button type="button" class="btn btn-sm btn-blue esc-card-edit" style="font-size: 11.5px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 4px;">
+								Edit <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px; height:12px;"><polyline points="9 18 15 12 9 6"/></svg>
+							</button>
+						</div>
+					</div>
 
-				const metaDiv = document.createElement("div");
-				metaDiv.style.fontSize = "12px";
-				metaDiv.style.color = "var(--muted-2)";
-				metaDiv.style.marginTop = "4px";
-				metaDiv.textContent = `Type: ${esc.escalation_type || '—'} | Status: `;
-				const statusSpan = document.createElement("span");
-				statusSpan.style.fontWeight = "600";
-				statusSpan.style.color = "var(--orange)";
-				statusSpan.textContent = esc.escalation_status || '—';
-				metaDiv.appendChild(statusSpan);
-				leftInfo.appendChild(metaDiv);
+					<!-- Collapsible Notes Container -->
+					<div class="esc-card-notes-panel" style="display: none; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px; width: 100%;">
+						<!-- Notes List -->
+						<div class="esc-card-notes-list" style="max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; padding-right: 4px;">
+						</div>
+						
+						<!-- Add Note Input Wrap -->
+						<div style="display: flex; gap: 6px; align-items: stretch; width: 100%;">
+							<input type="text" class="fi esc-card-note-input" placeholder="Type a note..." style="font-size: 12px; padding: 5px 8px; flex: 1; min-width: 0; box-sizing: border-box;">
+							<button type="button" class="btn btn-sm btn-blue esc-card-note-save" style="font-size: 11.5px; padding: 5px 12px; font-weight:600; flex-shrink: 0;">Add</button>
+						</div>
+					</div>
+				`;
 
-				const detailDiv = document.createElement("div");
-				detailDiv.style.fontSize = "11px";
-				detailDiv.style.color = "var(--muted)";
-				detailDiv.style.marginTop = "2px";
-				detailDiv.textContent = `Partner: ${esc.vendor_partner || '—'}`;
-				leftInfo.appendChild(detailDiv);
+				const renderCardNotesList = (notesListEl, notesList) => {
+					notesListEl.innerHTML = "";
+					if (!notesList || notesList.length === 0) {
+						notesListEl.innerHTML = `<div style="font-size: 11.5px; color: var(--ghost); font-style: italic; padding: 4px 0;">No notes added yet.</div>`;
+						return;
+					}
+					const sortedNotes = [...notesList].sort((a, b) => new Date(b.added_on) - new Date(a.added_on));
+					sortedNotes.forEach(n => {
+						const initials = (n.added_by || '').split(' ').map(part => part[0]).join('').substring(0, 2).toUpperCase() || 'NA';
+						const timestamp = n.added_on ? frappe.datetime.str_to_user(n.added_on) : '';
+						const creatorName = frappe.utils.escape_html(n.added_by || '');
+						
+						const noteEl = document.createElement("div");
+						noteEl.style.cssText = "display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; background: var(--sf2); border-radius: 6px; border: 1px solid var(--line2);";
+						noteEl.innerHTML = `
+							<div class="rounded-circle text-white d-flex align-items-center justify-content-center fw-bold" style="width:24px; height:24px; font-size:9px; flex-shrink:0; background: var(--blue) !important;">${initials}</div>
+							<div style="flex: 1; min-width: 0;">
+								<div class="d-flex justify-content-between align-items-center" style="font-size: 10.5px; color: var(--ghost); margin-bottom: 2px;">
+									<span class="fw-semibold text-truncate" style="color: var(--ink2);">${creatorName}</span>
+									<span>${timestamp}</span>
+								</div>
+								<div style="font-size: 11.5px; color: var(--ink); word-break: break-word; white-space: normal;">
+									${frappe.utils.escape_html(n.note || '').replace(/\n/g, '<br>')}
+								</div>
+							</div>
+						`;
+						notesListEl.appendChild(noteEl);
+					});
+				};
 
-				card.appendChild(leftInfo);
+				const toggleBtn = card.querySelector(".esc-card-notes-toggle");
+				const notesPanel = card.querySelector(".esc-card-notes-panel");
+				const notesListEl = card.querySelector(".esc-card-notes-list");
+				const arrow = toggleBtn.querySelector("svg");
 
-				const editLabel = document.createElement("div");
-				editLabel.style.color = "var(--accent)";
-				editLabel.style.fontWeight = "600";
-				editLabel.style.fontSize = "13px";
-				editLabel.style.display = "flex";
-				editLabel.style.alignItems = "center";
-				editLabel.style.gap = "4px";
-				editLabel.innerHTML = `Edit <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px;"><polyline points="9 18 15 12 9 6"/></svg>`;
-				card.appendChild(editLabel);
+				// Initial render of notes list
+				renderCardNotesList(notesListEl, esc.notes);
+
+				toggleBtn.addEventListener("click", (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					const isHidden = notesPanel.style.display === "none";
+					notesPanel.style.display = isHidden ? "block" : "none";
+					if (arrow) {
+						arrow.style.transform = isHidden ? "rotate(180deg)" : "rotate(0deg)";
+					}
+				});
+
+				const noteInput = card.querySelector(".esc-card-note-input");
+				const saveBtnEl = card.querySelector(".esc-card-note-save");
+
+				// Stop propagation of click events inside inputs/panels so clicking them doesn't edit/open the card wizard!
+				notesPanel.addEventListener("click", (e) => {
+					e.stopPropagation();
+				});
+
+				saveBtnEl.addEventListener("click", (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					const noteVal = noteInput.value.trim();
+					if (!noteVal) {
+						frappe.msgprint("Please enter note content.");
+						return;
+					}
+
+					frappe.call({
+						method: "renewal_module.custom_module.page.ticket_list.ticket_list.add_escalation_note",
+						args: {
+							escalation_name: esc.name,
+							note_text: noteVal
+						},
+						freeze: true,
+						callback: function (r) {
+							if (r.message) {
+								frappe.show_alert({ message: "Note added successfully", indicator: "green" });
+								noteInput.value = "";
+								
+								// Update esc notes in list and current details
+								esc.notes = r.message;
+								esc.internal_oem_notes = r.message[0]?.note || "";
+
+								// Update ticket details object
+								if (_current_ticket_details && _current_ticket_details.vendor_escalations) {
+									const matched = _current_ticket_details.vendor_escalations.find(x => x.name === esc.name);
+									if (matched) {
+										matched.notes = r.message;
+										matched.internal_oem_notes = r.message[0]?.note || "";
+									}
+								}
+
+								// Re-render count in button
+								toggleBtn.innerHTML = `💬 Notes (${esc.notes.length}) <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px; height:12px; transition: transform 0.2s; transform: rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+								// Re-render sidebar
+								if (typeof window.renderEscalateSidebar === "function") {
+									window.renderEscalateSidebar();
+								}
+
+								// Re-render card notes list
+								renderCardNotesList(notesListEl, esc.notes);
+							}
+						}
+					});
+				});
+
+				const editBtn = card.querySelector(".esc-card-edit");
+				editBtn.addEventListener("click", (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					window.setEscalateMode("wizard");
+					loadEscalationIntoForm(esc);
+				});
 
 				card.addEventListener("click", () => {
 					window.setEscalateMode("wizard");
@@ -14034,6 +14531,21 @@ window.openEscalateVendorModal = function (issueId) {
 		});
 	}
 
+	$(document).off("click", ".esc-step-indicator").on("click", ".esc-step-indicator", function (e) {
+		e.preventDefault();
+		const targetStep = parseInt($(this).attr("data-step"), 10);
+		if (!targetStep) return;
+		if (targetStep > 1 && !escalateSelectedVendor) {
+			frappe.msgprint("Please select a Vendor/OEM brand first.");
+			return;
+		}
+		if (targetStep === 2 && !currentEscalationName) {
+			return;
+		}
+		currentStep = targetStep;
+		window.setEscalateStep(currentStep);
+	});
+
 	// Password visibility toggle click handler
 	$(document).off("click", "#btn-escalate-toggle-password").on("click", "#btn-escalate-toggle-password", function (e) {
 		e.preventDefault();
@@ -14077,6 +14589,42 @@ window.openEscalateVendorModal = function (issueId) {
 			const notesTa = document.getElementById("escalate-f-notes");
 			if (notesTa) notesTa.value = "";
 		}
+	});
+
+	$(document).off("click", "#btn-escalate-add-note-save").on("click", "#btn-escalate-add-note-save", function (e) {
+		e.preventDefault();
+		const notesTa = document.getElementById("escalate-f-notes");
+		const noteText = notesTa ? notesTa.value.trim() : "";
+		if (!noteText) {
+			frappe.msgprint("Please enter note content.");
+			return;
+		}
+		if (!currentEscalationName) {
+			frappe.msgprint("Escalation name not found.");
+			return;
+		}
+
+		frappe.call({
+			method: "renewal_module.custom_module.page.ticket_list.ticket_list.add_escalation_note",
+			args: {
+				escalation_name: currentEscalationName,
+				note_text: noteText
+			},
+			freeze: true,
+			callback: function (r) {
+				if (r.message) {
+					frappe.show_alert({ message: "Note added successfully", indicator: "green" });
+					if (_current_ticket_details && _current_ticket_details.vendor_escalations) {
+						const matchedEsc = _current_ticket_details.vendor_escalations.find(x => x.name === currentEscalationName);
+						if (matchedEsc) {
+							matchedEsc.notes = r.message;
+							matchedEsc.internal_oem_notes = r.message[0]?.note || "";
+							loadEscalationIntoForm(matchedEsc, true);
+						}
+					}
+				}
+			}
+		});
 	});
 
 	// Bind edit/delete handlers for escalation notes
@@ -14305,7 +14853,10 @@ window.setEscalateStep = function (step) {
 			stepNum++;
 		}
 
+		indicator.classList.remove("active", "done");
+
 		if (indicatorStep === step) {
+			indicator.classList.add("active");
 			indicator.style.color = "var(--accent)";
 			indicator.style.fontWeight = "700";
 			if (numEl) {
@@ -14313,6 +14864,7 @@ window.setEscalateStep = function (step) {
 				numEl.style.color = "#fff";
 			}
 		} else if (indicatorStep < step) {
+			indicator.classList.add("done");
 			indicator.style.color = "var(--success, #22c55e)";
 			indicator.style.fontWeight = "600";
 			if (numEl) {
@@ -14337,6 +14889,68 @@ window.setEscalateStep = function (step) {
 	if (backBtn) backBtn.style.display = step === 1 ? "none" : "block";
 	if (nextBtn) nextBtn.style.display = step === 5 ? "none" : "block";
 	if (saveBtn) saveBtn.style.display = step === 5 ? "block" : "none";
+
+	// Progress updates
+	const stepLbl = document.getElementById("step-lbl");
+	const pmFill = document.getElementById("pm-fill");
+	if (stepLbl) stepLbl.textContent = `Step ${step} of 5`;
+	if (pmFill) pmFill.style.width = Math.round((step - 1) / 4 * 100) + "%";
+
+	// Sidebar update
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
+};
+
+window.renderEscalateSidebar = function () {
+	const spanel = document.getElementById("spanel");
+	if (!spanel) return;
+
+	const ticketId = _current_ticket_details ? _current_ticket_details.name : "-";
+	const priority = _current_ticket_details ? _current_ticket_details.priority : "-";
+	const category = _current_ticket_details ? _current_ticket_details.custom_query_type || _current_ticket_details.issue_type || "General Support" : "-";
+	const slaStatus = _current_ticket_details ? _current_ticket_details.agreement_status || "Within SLA" : "-";
+	const model = _current_ticket_details ? _current_ticket_details.custom_model || "-" : "-";
+	const assetId = _current_ticket_details ? _current_ticket_details.custom_asset || "-" : "-";
+	const warranty = "-";
+
+	const vendor = escalateSelectedVendor || "No vendor selected";
+	const type = selectedEscalationType || "—";
+	const pnm = priority;
+	const status = selectedEscalationStatus || "—";
+	const notesCount = (currentEscalationName && _current_ticket_details?.vendor_escalations) ? (_current_ticket_details.vendor_escalations.find(x => x.name === currentEscalationName)?.notes?.length || 0) : 0;
+
+	spanel.innerHTML = `
+		<div class="sp-sec">
+			<div class="sp-lbl">Ticket context</div>
+			<div class="sp-row"><span class="sp-k">Ticket ID</span><span class="sp-v mono">${ticketId}</span></div>
+			<div class="sp-row"><span class="sp-k">Priority</span><span class="sp-v ${priority === 'High' || priority === 'Critical' ? 'dg' : 'ok'}">${priority}</span></div>
+			<div class="sp-row"><span class="sp-k">Category</span><span class="sp-v">${category}</span></div>
+			<div class="sp-row"><span class="sp-k">SLA status</span><span class="sp-v">${slaStatus}</span></div>
+		</div>
+		<div class="sp-sec">
+			<div class="sp-lbl">Device / asset</div>
+			<div class="sp-row"><span class="sp-k">Model</span><span class="sp-v">${model}</span></div>
+			<div class="sp-row"><span class="sp-k">Asset ID</span><span class="sp-v mono">${assetId}</span></div>
+			<div class="sp-row"><span class="sp-k">Warranty</span><span class="sp-v">${warranty}</span></div>
+		</div>
+		<div class="sp-sec">
+			<div class="sp-lbl">This escalation</div>
+			<div class="sp-row"><span class="sp-k">Vendor</span><span class="sp-v">${vendor}</span></div>
+			<div class="sp-row"><span class="sp-k">Type</span><span class="sp-v">${type}</span></div>
+			<div class="sp-row"><span class="sp-k">Status</span><span class="sp-v">${status}</span></div>
+			<div class="sp-row"><span class="sp-k">Notes</span><span class="sp-v">${notesCount}</span></div>
+		</div>
+		<div class="sp-sec">
+			<div class="sp-lbl">SLA targets</div>
+			<table class="sla-t">
+				<tr><td style="color:var(--ghost);">🟢 Low</td><td style="text-align:right;font-weight:600;color:var(--green);">3–5 days</td></tr>
+				<tr><td style="color:var(--ghost);">🟡 Medium</td><td style="text-align:right;font-weight:600;color:var(--amber);">1–2 days</td></tr>
+				<tr><td style="color:var(--ghost);">🔴 High</td><td style="text-align:right;font-weight:600;color:var(--red);">Same day</td></tr>
+				<tr><td style="color:var(--ghost);">🚨 Critical</td><td style="text-align:right;font-weight:600;color:var(--red);">ASAP</td></tr>
+			</table>
+		</div>
+	`;
 };
 
 window.closeEscalateVendorModal = function () {
@@ -15094,6 +15708,9 @@ window.renderSelectedDept = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.selPrio = function (el, p) {
@@ -15615,6 +16232,9 @@ window.renderSelectedVendorPartner = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.openEscalateVendorBrandModal = function () {
@@ -15808,6 +16428,9 @@ window.renderSelectedVendorForEscalate = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedVendorPartnerForEscalate = function () {
@@ -15898,6 +16521,9 @@ window.renderSelectedVendorPartnerForEscalate = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 let escalateSupplierContactsList = [];
@@ -16442,6 +17068,9 @@ window.renderSelectedVendor = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 $(document).on("input", "#f-othervend", function () {
@@ -16621,6 +17250,9 @@ window.renderSelectedQueryType = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.onCatChg = function () {
@@ -16824,72 +17456,106 @@ window.switchContactTab = function (tabName) {
 	const tabManual = document.getElementById("tab-add-manually");
 	const paneExisting = document.getElementById("pane-existing-contacts");
 	const paneManual = document.getElementById("pane-add-manually");
+	const sharedFooter = document.getElementById("contact-modal-shared-footer");
 
 	if (tabName === "existing") {
 		if (tabExisting) tabExisting.classList.add("active");
 		if (tabManual) tabManual.classList.remove("active");
 		if (paneExisting) paneExisting.classList.add("active");
 		if (paneManual) paneManual.classList.remove("active");
+		if (sharedFooter) sharedFooter.style.display = "flex";
 		window.renderExistingContactsInModal();
 	} else {
 		if (tabExisting) tabExisting.classList.remove("active");
 		if (tabManual) tabManual.classList.add("active");
 		if (paneExisting) paneExisting.classList.remove("active");
 		if (paneManual) paneManual.classList.add("active");
+		if (sharedFooter) sharedFooter.style.display = "none";
 	}
 };
 
 window.addManualContact = function () {
-	const nameInput = document.getElementById("m-contact-name");
+	const fnameInput = document.getElementById("m-contact-fname");
+	const lnameInput = document.getElementById("m-contact-lname");
 	const emailInput = document.getElementById("m-contact-email");
 	const phoneInput = document.getElementById("m-contact-phone");
 	const designInput = document.getElementById("m-contact-designation");
-	const tpocInput = document.getElementById("m-contact-tpoc");
+	const btnSave = document.getElementById("btn-save-manual-contact");
 
-	const nameErr = document.getElementById("me-contact-name");
-	const emailErr = document.getElementById("me-contact-email");
-
-	if (nameErr) nameErr.style.display = "none";
-	if (emailErr) emailErr.style.display = "none";
-
-	const nameVal = nameInput ? nameInput.value.trim() : "";
+	const fnameVal = fnameInput ? fnameInput.value.trim() : "";
+	const lnameVal = lnameInput ? lnameInput.value.trim() : "";
 	const emailVal = emailInput ? emailInput.value.trim() : "";
 	const phoneVal = phoneInput ? phoneInput.value.trim() : "";
 	const designVal = designInput ? designInput.value.trim() : "";
-	const tpocVal = tpocInput && tpocInput.checked ? 1 : 0;
+	const fullName = [fnameVal, lnameVal].filter(Boolean).join(" ");
+	const tpocChk = document.getElementById("m-contact-tpoc");
+	const isTpoc = tpocChk && tpocChk.checked ? 1 : 0;
 
-	let hasErr = false;
-	if (!nameVal) {
-		if (nameErr) nameErr.style.display = "block";
-		hasErr = true;
+	if (!fnameVal) {
+		frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+		return;
 	}
 
-	if (emailVal) {
-		const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-		if (!emailRegex.test(emailVal)) {
-			if (emailErr) emailErr.style.display = "block";
-			hasErr = true;
+	if (btnSave) {
+		btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block; animation:spin .8s linear infinite;"><path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Saving...';
+		btnSave.disabled = true;
+	}
+
+	let links = [];
+	if (selectedCustomer && selectedCustomer.name) {
+		links.push({ link_doctype: "Customer", link_name: selectedCustomer.name });
+	}
+
+	frappe.call({
+		method: "frappe.client.insert",
+		args: {
+			doc: {
+				doctype: "Contact",
+				status: "Open",
+				first_name: fnameVal,
+				last_name: lnameVal,
+				designation: designVal,
+				company_name: selectedCustomer ? selectedCustomer.name : "",
+				email_ids: emailVal ? [{ email_id: emailVal, is_primary: 1 }] : [],
+				phone_nos: phoneVal ? [{ phone: phoneVal, is_primary_mobile_no: 1 }] : [],
+				links: links
+			}
+		},
+		callback: (r) => {
+			if (btnSave) {
+				btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Save & Add';
+				btnSave.disabled = false;
+			}
+			if (r.message) {
+				window.addContactToSelection({
+					name: r.message.name,
+					fullName: fullName,
+					email_id: emailVal,
+					mobile_no: phoneVal,
+					designation: designVal,
+					tpoc: isTpoc
+				});
+
+				if (fnameInput) fnameInput.value = "";
+				if (lnameInput) lnameInput.value = "";
+				if (emailInput) emailInput.value = "";
+				if (phoneInput) phoneInput.value = "";
+				if (designInput) designInput.value = "";
+				if (tpocChk) tpocChk.checked = false;
+
+				frappe.show_alert({ message: `Contact "${fullName}" created!`, indicator: "green" });
+				window.switchContactTab("existing");
+			} else {
+				frappe.show_alert({ message: "Failed to create contact.", indicator: "red" });
+			}
+		},
+		error: () => {
+			if (btnSave) {
+				btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Save & Add';
+				btnSave.disabled = false;
+			}
 		}
-	}
-
-	if (hasErr) return;
-
-	const randomId = "MANUAL-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-
-	window.addContactToSelection({
-		name: randomId,
-		fullName: nameVal,
-		email_id: emailVal,
-		mobile_no: phoneVal,
-		designation: designVal,
-		tpoc: tpocVal
 	});
-
-	if (nameInput) nameInput.value = "";
-	if (emailInput) emailInput.value = "";
-	if (phoneInput) phoneInput.value = "";
-	if (designInput) designInput.value = "";
-	if (tpocInput) tpocInput.checked = false;
 };
 
 // Subscription Modal Functions
@@ -17186,6 +17852,9 @@ window.renderSelectedSubscription = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 
@@ -17282,22 +17951,27 @@ window.buildReview = function () {
 			const partnerVal = selectedVendorPartner || '';
 			upd('r-oem-partner', partnerVal || '—');
 
-			const urlVal = (document.getElementById('f-vendor-url')?.value || '').trim();
-			upd('r-oem-url', urlVal || '—');
-
-			const usernameVal = (document.getElementById('f-vendor-username')?.value || '').trim();
-			upd('r-oem-username', usernameVal || '—');
-
-			const contactVal = (document.getElementById('f-vendor-contact-name')?.value || '').trim();
-			upd('r-oem-contact', contactVal || '—');
-
-			const emailVal = (document.getElementById('f-vendor-contact-email')?.value || '').trim();
-			upd('r-oem-email', emailVal || '—');
-
-			const numberVal = (document.getElementById('f-vendor-contact-number')?.value || '').trim();
-			upd('r-oem-number', numberVal || '—');
-
 			upd('r-oem-type', selectedOEMTypeStr || '—');
+
+			const statusVal = (document.getElementById('f-oemstatus')?.value || '').trim() || 'Not Yet Raised';
+			upd('r-oem-status', statusVal);
+		}
+	}
+
+	const rOemDescBlock = document.getElementById('r-oem-desc-block');
+	if (rOemDescBlock) {
+		rOemDescBlock.style.display = oemOpen ? 'block' : 'none';
+		if (oemOpen) {
+			const reviewOemDesc = document.getElementById('r-oem-desc-val');
+			if (reviewOemDesc) {
+				const reviewOemHtml = getNewTicketOemDescriptionReviewHtml();
+				reviewOemDesc.style.whiteSpace = 'normal';
+				reviewOemDesc.innerHTML = reviewOemHtml || '—';
+				reviewOemDesc.querySelectorAll('ol, ul').forEach((list) => {
+					list.style.margin = '0 0 0 1.25rem';
+					list.style.padding = '0';
+				});
+			}
 		}
 	}
 
@@ -17357,6 +18031,7 @@ window.submitTkt = async function () {
 			email_id: c.email_id || "",
 			mobile_no: c.mobile_no || "",
 			designation: c.designation || "",
+			company_name: c.company_name || "",
 			tpoc: c.tpoc || 0
 		})),
 		active_renewals: activeRenewalsData.map(row => ({
@@ -17414,20 +18089,9 @@ window.submitTkt = async function () {
 						// OEM Vendor section — exact doctype field names
 						select_vendor_oem: selectedVendorName || undefined,
 						vendor_partner: selectedVendorPartner || undefined,
-						url: ($("#page-new #f-vendor-url").val() || "").trim() || undefined,
-						user_name: ($("#page-new #f-vendor-username").val() || "").trim() || undefined,
-						password: ($("#page-new #f-vendor-password").val() || "").trim() || undefined,
-						contact_person_name: ($("#page-new #f-vendor-contact-name").val() || "").trim() || undefined,
-						email_id: ($("#page-new #f-vendor-contact-email").val() || "").trim() || undefined,
-						contact_number: ($("#page-new #f-vendor-contact-number").val() || "").trim() || undefined,
-						contract__support_id: ($("#page-new #f-contract").val() || "").trim() || undefined,
-						existing_vendor_case_no: ($("#page-new #f-vcase").val() || "").trim() || undefined,
 						escalation_type: selectedOEMTypeStr ? selectedOEMTypeStr.replace(/^[^\w]+/, "").trim() : undefined,
 						escalation_status: ($("#page-new #f-oemstatus").val() || "").trim() || "Not Yet Raised",
-						visit_date: ($("#page-new #f-vdate").val() || "").trim() || undefined,
-						visit_slot: ($("#page-new #f-vslot").val() || "").trim() || undefined,
-						rma_number: ($("#page-new #f-rma").val() || "").trim() || undefined,
-						replacement_part: ($("#page-new #f-part").val() || "").trim() || undefined,
+						description: ($("#page-new #f-oem-desc").val() || "").trim() || undefined,
 						internal_oem_notes: ($("#page-new #f-oemnotes").val() || "").trim() || undefined
 					};
 
@@ -17489,7 +18153,7 @@ window.resetWiz = function () {
 		btn.disabled = false;
 	}
 
-	['f-subject', 'f-desc', 'f-othervend', 'f-contract', 'f-vcase', 'm-contact-name', 'm-contact-email', 'm-contact-phone', 'm-contact-designation', 'f-vendor-url', 'f-vendor-username', 'f-vendor-password', 'f-vendor-contact-name', 'f-vendor-contact-email', 'f-vendor-contact-number'].forEach(id => {
+	['f-subject', 'f-desc', 'f-othervend', 'f-contract', 'f-vcase', 'm-contact-fname', 'm-contact-lname', 'm-contact-email', 'm-contact-phone', 'm-contact-designation', 'f-vendor-url', 'f-vendor-username', 'f-vendor-password', 'f-vendor-contact-name', 'f-vendor-contact-email', 'f-vendor-contact-number'].forEach(id => {
 		const el = document.querySelector('#page-new #' + id) || document.getElementById(id);
 		if (el) el.value = '';
 	});
@@ -17513,6 +18177,12 @@ window.resetWiz = function () {
 	if (newTicketDescField && typeof newTicketDescField.set_value === "function") {
 		newTicketDescField.set_value("");
 	}
+
+	if (newTicketOemDescField && typeof newTicketOemDescField.set_value === "function") {
+		newTicketOemDescField.set_value("");
+	}
+	const fOemDesc = document.getElementById("f-oem-desc");
+	if (fOemDesc) fOemDesc.value = "";
 
 	const fDate = document.getElementById('f-date');
 	if (fDate) {
@@ -17605,6 +18275,11 @@ function bindPremiumFormEvents() {
 		window.switchContactTab("manual");
 	});
 
+	$root.off("click", "#btn-cancel-contact-modal-manual").on("click", "#btn-cancel-contact-modal-manual", (e) => {
+		e.preventDefault();
+		window.closeContactModal();
+	});
+
 	$root.off("click", "#btn-save-manual-contact").on("click", "#btn-save-manual-contact", (e) => {
 		e.preventDefault();
 		window.addManualContact();
@@ -17671,45 +18346,6 @@ function bindPremiumFormEvents() {
 		upd('s-ch', $(this).val() || '—');
 	});
 
-	// Real-time updates for OEM Escalation fields
-	$root.off("input.s-vurl", "#f-vendor-url").on("input.s-vurl", "#f-vendor-url", function () {
-		const val = $(this).val().trim();
-		upd('s-vurl', val || '—');
-		const row = document.getElementById('s-url-row');
-		if (row) row.style.display = val ? 'flex' : 'none';
-	});
-
-	$root.off("input.s-vcontact", "#f-vendor-contact-name, #f-vendor-contact-email").on("input.s-vcontact", "#f-vendor-contact-name, #f-vendor-contact-email", function () {
-		const name = ($("#page-new #f-vendor-contact-name").val() || "").trim();
-		const email = ($("#page-new #f-vendor-contact-email").val() || "").trim();
-		let text = "—";
-		if (name && email) text = `${name} (${email})`;
-		else if (name) text = name;
-		else if (email) text = email;
-		upd('s-vcontact', text);
-		const row = document.getElementById('s-contact-row');
-		if (row) row.style.display = (name || email) ? 'flex' : 'none';
-	});
-
-	// Password visibility toggle click handler
-	$root.off("click.toggle-pass", "#btn-toggle-password").on("click.toggle-pass", "#btn-toggle-password", function (e) {
-		e.preventDefault();
-		const passInput = document.querySelector("#page-new #f-vendor-password");
-		if (!passInput) return;
-
-		const eyeShow = document.getElementById("eye-show");
-		const eyeHide = document.getElementById("eye-hide");
-
-		if (passInput.type === "password") {
-			passInput.type = "text";
-			if (eyeShow) eyeShow.style.display = "none";
-			if (eyeHide) eyeHide.style.display = "block";
-		} else {
-			passInput.type = "password";
-			if (eyeShow) eyeShow.style.display = "block";
-			if (eyeHide) eyeHide.style.display = "none";
-		}
-	});
 }
 
 // Close search dropdown on click outside
@@ -17989,6 +18625,9 @@ window.renderSelectedTechVisitReason = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 const TECH_VISIT_TYPES = [
@@ -18121,6 +18760,9 @@ window.renderSelectedTechVisitContact = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.populateTechniciansInWizard = function (agents) {
@@ -18295,6 +18937,9 @@ window.renderSelectedTechVisitType = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedTechVisitPriority = function () {
@@ -18375,6 +19020,9 @@ window.renderSelectedTechVisitPriority = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedTechVisitLocation = function () {
@@ -18474,6 +19122,9 @@ window.renderSelectedTechVisitLocation = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedTechVisitSlot = function () {
@@ -18556,6 +19207,9 @@ window.renderSelectedTechVisitSlot = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedTechVisitAssignee = function () {
@@ -18660,6 +19314,9 @@ window.renderSelectedTechVisitAssignee = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderSelectedTechVisitStatus = function () {
@@ -18739,6 +19396,9 @@ window.renderSelectedTechVisitStatus = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.openTechVisitStatusModal = function () {
@@ -19000,6 +19660,9 @@ window.renderSelectedTechVisitEstDuration = function () {
 	radioDot.className = "smc-radio-dot";
 	radioChk.appendChild(radioDot);
 	card.appendChild(radioChk);
+	if (typeof window.renderEscalateSidebar === "function") {
+		window.renderEscalateSidebar();
+	}
 };
 
 window.renderTechVisitEstDurationPicker = function () {

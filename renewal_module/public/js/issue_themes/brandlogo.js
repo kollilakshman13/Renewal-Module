@@ -28,8 +28,8 @@
         .map(role => String(role || "").trim())
         .filter(Boolean);
 
-    const user = String((frappe.session && frappe.session.user) || (frappe.boot && frappe.boot.user && frappe.boot.user.name) || "").trim().toLowerCase();
-    const isAdmin = user === "administrator" || normalizedRoles.includes("administrator") || normalizedRoles.includes("system manager");
+    const user = (frappe.session && frappe.session.user) || (frappe.boot && frappe.boot.user && frappe.boot.user.name) || "";
+    const isAdmin = user === "Administrator" || normalizedRoles.includes("Administrator") || normalizedRoles.includes("System Manager");
 
     if (isAdmin) {
         try {
@@ -44,7 +44,7 @@
     const targetRoute = isSupportUser
         ? "/app/support-dashboard-te-1"
         : isSalesUser
-            ? "/app/opp-list"
+            ? "/app/home-crm"
             : null;
 
     if (!targetRoute) {
@@ -102,7 +102,7 @@ $(function () {
         const route = isSupportUser
             ? "/app/support-dashboard-te-1"
             : isSalesUser
-                ? "/app/opp-list"
+                ? "/app/home-crm"
                 : "/app";
 
         return route;
@@ -265,7 +265,7 @@ $(function () {
         const targetRoute = isSupportUser
             ? "/app/support-dashboard-te-1"
             : isSalesUser
-                ? "/app/opp-list"
+                ? "/app/home-crm"
                 : null;
 
         if (!targetRoute) return;

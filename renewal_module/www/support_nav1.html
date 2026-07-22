@@ -238,6 +238,22 @@
                             </li>
                         </ul>
                     </li>
+                    <!--Stock-->
+                    <li class="side-nav-item menu-parent" data-menu-id="stock-menu">
+                        <a href="#" class="side-nav-link menu-toggle">
+                            <i class="fa fa-boxes"></i>
+                            <span class="text-truncate" title="Stock">Stock</span>
+                            <i class="fa fa-chevron-down menu-arrow"></i>
+                        </a>
+                        <ul class="sub-menu">
+                            <li class="side-nav-item">
+                                <a href="/app/items" class="side-nav-link" data-page="items"
+                                    data-href="/app/items">
+                                    <span class="text-truncate" title="Items">Items</span>
+                                </a>
+                            </li>
+                        </ul>
+                    </li>
                     <!-- Support Menu -->
                     <li class="side-nav-item menu-parent" data-menu-id="support-menu">
                         <a href="#" class="side-nav-link menu-toggle">
@@ -258,17 +274,33 @@
                                     <span class="text-truncate" title="Support Dashboard">Support Dashboard</span>
                                 </a>
                             </li>
-                            <li class="side-nav-item">
+                            <!--<li class="side-nav-item">
                                 <a href="/app/ticketss" class="side-nav-link" data-page="ticketss"
                                     data-href="/app/ticketss">
                                     <span class="text-truncate" title="Tickets">Tickets</span>
                                 </a>
-                            </li>
+                            </li>-->
                             <li class="side-nav-item">
                                 <a href="/app/ticket-list" class="side-nav-link" data-page="ticket-list"
                                     data-href="/app/ticket-list">
                                     <span class="text-truncate" title="Ticket List">Ticket List</span>
                                 </a>
+                            </li>
+                            <li class="side-nav-item menu-parent menu-nested" data-menu-id="reports-menu"
+                                data-parent-id="support-menu">
+                                <a href="#" class="side-nav-link menu-toggle">
+                                    <span class="text-truncate" title="Reports">Reports</span>
+                                    <i class="fa fa-chevron-down menu-arrow"></i>
+                                </a>
+                                <ul class="sub-menu">
+                                    <li class="side-nav-item">
+                                        <a href="/app/issue-report" class="side-nav-link" data-page="issue-report"
+                                            data-href="/app/issue-report">
+                                            <span class="text-truncate" title="Issue Report">Issue Report</span>
+                                        </a>
+                                    </li>
+                                    
+                                </ul>
                             </li>
                         </ul>
                     </li>

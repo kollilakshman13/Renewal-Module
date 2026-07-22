@@ -76,18 +76,22 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 		my_conds = list(conditions)
 		my_vals = dict(values)
 		if not working_agent:
-			sales_person_name = None
-			employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
-			if employee:
-				sales_person_name = frappe.db.get_value("Sales Person", {"employee": employee}, "name")
+			user_roles = frappe.get_roles(user)
+			is_manager = any(r in user_roles for r in ("System Manager", "Administrator", "Arya - Accounts Manager", "Renewal Manager")) or user == "Administrator"
+			has_tech_role = not is_manager and any(r in user_roles for r in ("L1 - Tech Support", "L2 - Tech Support", "L3 - Tech Support", "Tech Support"))
+			if has_tech_role:
+				sales_person_name = None
+				employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
+				if employee:
+					sales_person_name = frappe.db.get_value("Sales Person", {"employee": employee}, "name")
 
-			if sales_person_name:
-				my_conds.append("(working_agent = %(kpi_user)s OR sales_person = %(kpi_sales_person)s OR sales_person = %(kpi_user)s)")
-				my_vals["kpi_user"] = user
-				my_vals["kpi_sales_person"] = sales_person_name
-			else:
-				my_conds.append("working_agent = %(kpi_user)s")
-				my_vals["kpi_user"] = user
+				if sales_person_name:
+					my_conds.append("(working_agent = %(kpi_user)s OR sales_person = %(kpi_sales_person)s OR sales_person = %(kpi_user)s)")
+					my_vals["kpi_user"] = user
+					my_vals["kpi_sales_person"] = sales_person_name
+				else:
+					my_conds.append("working_agent = %(kpi_user)s")
+					my_vals["kpi_user"] = user
 		return my_conds, my_vals
 
 	my_conds, my_vals = get_my_conditions_and_values()
@@ -620,6 +624,8 @@ def get_ticket_detail(issue_name):
 	checklist_items = []
 	query_type = issue.get("custom_query_type") or issue.get("issue_type")
 	active_sub = issue.get("active_subscription")
+	custom_model = frappe.db.get_value("Renewal List", active_sub, "product_name") if active_sub else ""
+	custom_asset = frappe.db.get_value("Renewal List", active_sub, "serial_nos") if active_sub else ""
 	if query_type:
 		item_group = None
 		if active_sub:
@@ -860,6 +866,8 @@ def get_ticket_detail(issue_name):
 		"why_remote_failed_options": why_remote_failed_options,
 		"checklist_items": checklist_items,
 		"custom_checklist_state": issue.get("custom_checklist_state") or "",
+		"custom_model": custom_model,
+		"custom_asset": custom_asset,
 	}
 
 
@@ -1143,6 +1151,15 @@ def build_ticket_query_conditions(status=None, priority=None, working_agent=None
 
 			if "." in field:
 				field = field.split(".")[-1]
+
+			if field == "sla_status" and val == "breached":
+				conditions.append("(agreement_status = 'Failed' OR (sla_resolution_by IS NOT NULL AND sla_resolution_by < NOW()))")
+				continue
+
+			if field in ("pending_calls", "has_pending_call") and val == "yes":
+				conditions.append("`tabIssue`.`name` IN (SELECT reference_to FROM `tabCall List` WHERE status = 'Scheduled' AND reference = 'Issue' AND owner = %(current_user)s)")
+				values["current_user"] = current_user
+				continue
 
 			key = f"f_{field}_{len(values)}"
 			operator = (operator or "=").lower()
@@ -2242,6 +2259,31 @@ def get_supplier_contacts(supplier_name):
 		return contacts
 	except Exception:
 		return []
+
+
+@frappe.whitelist()
+def add_escalation_note(escalation_name, note_text):
+	"""Add a note to an existing Vendor Escalation document."""
+	if not frappe.db.exists("Vendor Escalation", escalation_name):
+		frappe.throw("Vendor Escalation not found")
+
+	doc = frappe.get_doc("Vendor Escalation", escalation_name)
+	doc.append("notes", {
+		"note": note_text.strip(),
+		"added_by": frappe.session.user,
+		"added_on": frappe.utils.now()
+	})
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+
+	# Return updated notes list
+	notes = frappe.get_all(
+		"CRM Note",
+		filters={"parent": escalation_name, "parenttype": "Vendor Escalation"},
+		fields=["note", "added_by", "added_on", "name", "idx"],
+		order_by="added_on desc"
+	)
+	return notes
 
 
 @frappe.whitelist()

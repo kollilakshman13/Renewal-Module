@@ -2,10 +2,7 @@
 frappe.pages['support-dashboard'].on_page_load = function (wrapper) {
     new SupportDashboard(wrapper);
 };
-
-// };
 frappe.pages['support-dashboard'].on_page_show = function (wrapper) {
-    //console.log("🔄 Tickets page showing", wrapper);
     const pageWrapper = wrapper || $(".page")[0] || document.body;
     const ensureSupportLayoutLoaded = (cb) => {
         if (typeof loadSupportLayout === "function") return cb();
@@ -44,39 +41,107 @@ class SupportDashboard {
             return;
         }
         $content.empty().append(frappe.render_template("support_dashboard", {}));
+
+        // Re-register this page's switchTab — other pages (e.g. ticket_list.js) may
+        // overwrite window.switchTab; restoring it here ensures tab clicks work correctly.
+        window.switchTab = _sdSwitchTab;
+
         this.setActiveSidebar();
 
-        // Check if user is manager (System Manager or Administrator)
-        const is_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+        // Check dashboard permissions from backend asynchronously
+        frappe.call({
+            method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_dashboard_user_permissions",
+            callback: (r) => {
+                const permissions = r.message || { is_manager: false, is_team_lead: false, teammates: [] };
+                this.is_manager = permissions.is_manager;
+                this.is_team_lead = permissions.is_team_lead;
+                this.teammates = permissions.teammates || [];
 
-        if (is_manager) {
-            // Render User filter dropdown in custom filter bar
-            this.render_user_filter();
-        } else {
-            // Hide User filter label and container
-            $("#user-filter-container").prev(".fb-label").hide();
-            $("#user-filter-container").hide();
-            this.selected_user = frappe.session.user;
+                const can_manage = this.is_manager || this.is_team_lead;
 
-            // Hide "Technician Performance" tab header
-            $('.report-tabs .rtab[data-tab-name="tech"]').hide();
-        }
+                if (!can_manage) {
+                    this.selected_user = frappe.session.user;
+                } else if (can_manage && (this.selected_user === undefined || this.selected_user === frappe.session.user)) {
+                    // For leads and managers, default to empty to show combined team view on load
+                    this.selected_user = "";
+                }
 
-        // Initialize visual dashboard elements and charts
-        if (window.buildHeatmap) window.buildHeatmap();
-        if (window.buildWeeklyBar) window.buildWeeklyBar();
-        if (window.buildMonthlyStack) window.buildMonthlyStack();
-        if (window.buildSLABreachBar) window.buildSLABreachBar();
-        if (window.buildTechDailyBar) window.buildTechDailyBar();
+                if (can_manage) {
+                    // Render User filter dropdown in custom filter bar
+                    $("#user-filter-container").prev(".fb-label").show();
+                    $("#user-filter-container").show();
+                    this.render_user_filter();
+                    
+                    // Show "Technician Performance" tab header & drill-in link
+                    $('.report-tabs .rtab[data-tab-name="tech"]').show();
+                    $('#tech-workload-drill').show();
+                } else {
+                    // Hide User filter label and container
+                    $("#user-filter-container").prev(".fb-label").hide();
+                    $("#user-filter-container").hide();
+                    this.selected_user = frappe.session.user;
 
-        // Load the active filter period dynamically from backend
-        const activeFilter = $(".quick-filters .qf.active").attr("data-filter-period") || "month";
-        window.setFilter(activeFilter);
+                    // Hide "Technician Performance" tab header & drill-in link
+                    $('.report-tabs .rtab[data-tab-name="tech"]').hide();
+                    $('#tech-workload-drill').hide();
+                }
+
+                // Initialize visual dashboard elements and charts
+                if (window.buildHeatmap) window.buildHeatmap();
+                if (window.buildWeeklyBar) window.buildWeeklyBar();
+                if (window.buildMonthlyStack) window.buildMonthlyStack();
+                if (window.buildSLABreachBar) window.buildSLABreachBar();
+                if (window.buildTechDailyBar) window.buildTechDailyBar();
+
+                // Set default values for custom date inputs to current month
+                const todayDate = new Date();
+                const firstDay = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
+                const lastDay = new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0);
+                
+                const formatDate = (d) => {
+                    const year = d.getFullYear();
+                    const month = String(d.getMonth() + 1).padStart(2, '0');
+                    const day = String(d.getDate()).padStart(2, '0');
+                    return `${year}-${month}-${day}`;
+                };
+                
+                const dateFromEl = document.getElementById('date-from');
+                const dateToEl = document.getElementById('date-to');
+                if (dateFromEl) dateFromEl.value = formatDate(firstDay);
+                if (dateToEl) dateToEl.value = formatDate(lastDay);
+
+                // Initialize tab display inline (avoid calling window.switchTab which may be
+                // overwritten by ticket_list.js when navigating back from that page).
+                const lastTab = window.lastActiveTab || "overview";
+                ['overview','user', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
+                    const panel = document.getElementById('tab-' + t);
+                    if (panel) panel.style.display = t === lastTab ? '' : 'none';
+                });
+                document.querySelectorAll('.report-tabs .rtab').forEach(t => t.classList.remove('active'));
+                const activeTabEl = document.querySelector(`.report-tabs .rtab[data-tab-name="${lastTab}"]`);
+                if (activeTabEl) activeTabEl.classList.add('active');
+                // Show/hide date/period filters based on restored tab
+                if (lastTab === 'tech' || lastTab === 'user') {
+                    $(".quick-filters, .date-range, .fb-label-period").hide();
+                } else {
+                    $(".quick-filters, .date-range, .fb-label-period").show();
+                }
+                // If restoring user tab, refresh its KPIs
+                if (lastTab === 'user' && typeof window.updateUserTabKPIs === 'function') {
+                    window.updateUserTabKPIs();
+                }
+
+                // Load the active filter period dynamically from backend
+                const activeFilter = document.querySelector(".quick-filters .qf.active")?.getAttribute("data-filter-period") || "month";
+                window.setFilter(activeFilter);
+            }
+        });
     }
 
     render_user_filter() {
         const container = $("#user-filter-container");
         if (!container.length) return;
+        container.empty();
 
         this.user_field = frappe.ui.form.make_control({
             parent: container,
@@ -85,8 +150,18 @@ class SupportDashboard {
                 options: 'User',
                 fieldname: 'user_filter',
                 placeholder: __('All Users'),
+                only_select: 1,
+                get_query: () => {
+                    return {
+                        query: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_dashboard_user_filter_list"
+                    };
+                },
                 change: () => {
                     this.selected_user = this.user_field.get_value() || "";
+                    const activeTab = $(".report-tabs .rtab.active").attr("data-tab-name");
+                    if (activeTab === 'user') {
+                        window.updateUserTabKPIs();
+                    }
                     const activeFilter = $(".quick-filters .qf.active").attr("data-filter-period");
                     if (activeFilter) {
                         window.setFilter(activeFilter);
@@ -143,121 +218,50 @@ class SupportDashboard {
             window.syncSupportSidebarArrows();
         }
     }
-
-
-
-    fetch_ticket_counts() {
-        frappe.call({
-            method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_ticket_counts",
-            callback: (r) => {
-                if (!r.message) return;
-
-                const data = r.message;
-                console.log("fetch tickets", data);
-
-                this.is_tech_support = data.is_tech_support;
-                this.is_l1 = data.is_l1;
-                this.is_l2 = data.is_l2;
-                this.is_l3 = data.is_l3;
-                this.is_sales_person = data.is_sales_person;
-                this.current_user = data.current_user;
-
-                this.render_kpis(data);
-            }
-        });
-    }
-
-    render_kpis(data) {
-        const kpiContainer = document.getElementById("kpi-container");
-        kpiContainer.innerHTML = "";
-
-        const STATUS_CONFIG = {
-            "Open": { icon: "🎫", label: "My Tickets" },
-            "Created": { icon: "✏️", label: "Created" },
-            "Resolved": { icon: "✅", label: "Resolved" },
-            "Client Input Pending": { icon: "⏳", label: "Client Input Pending" },
-            "OEM Escalated": { icon: "⏸️", label: "OEM Escalated" },
-            "Closed": { icon: "🔒", label: "Closed" },
-            "Overdue": { icon: "⚠️", label: "Overdue" }
-        };
-
-        Object.keys(STATUS_CONFIG).forEach(status => {
-            const count = data[status];
-            if (count === undefined) return; // skip missing statuses
-
-            const { icon, label } = STATUS_CONFIG[status];
-
-            const kpi = document.createElement("div");
-            kpi.className = "kpi ticket-status-card";
-            kpi.setAttribute("data-status", status);
-
-            kpi.innerHTML = `
-            <div class="kpi-icon">${icon}</div>
-            <div>
-                <div class="kpi-num">${count}</div>
-                <div class="kpi-label">${label}</div>
-            </div>
-        `;
-
-            kpiContainer.appendChild(kpi);
-        });
-
-        this.bindCardClickEvents();
-    }
-
-    bindCardClickEvents() {
-        const wrapper = this.page.wrapper[0] || this.page.wrapper;
-        wrapper.querySelectorAll('.ticket-status-card').forEach(card => {
-            card.addEventListener('click', () => {
-                const status = card.getAttribute('data-status');
-                let url = `/app/ticket-list?status=${encodeURIComponent(status)}`;
-
-                if (!frappe.user_roles.includes("System Manager") && frappe.session.user !== "Administrator") {
-                    if (this.is_l2 || this.is_l3) {
-                        const filters = encodeURIComponent(JSON.stringify([
-                            ["Issue", "_assign", "like", `%"${this.current_user}"%`]
-                        ]));
-                        url = `/app/ticket-list?status=${encodeURIComponent(status)}&filters=${filters}`;
-                    } else if (this.is_sales_person) {
-                        const filters = encodeURIComponent(JSON.stringify([
-                            ["Issue", "sales_person", "=", this.current_user]
-                        ]));
-                        url = `/app/ticket-list?status=${encodeURIComponent(status)}&filters=${filters}`;
-                    } else if (this.is_l1) {
-                        if (status === "Created") {
-                            // For L1, Created status will show tickets they created OR are assigned to (no strict working_agent filter needed as permission query handles it)
-                        } else {
-                            url = `/app/ticket-list?status=${encodeURIComponent(status)}&working_agent=${encodeURIComponent(this.current_user)}`;
-                        }
-                    }
-                }
-
-                window.location.href = url;
-            });
-        });
-    }
-
 }
 
 
+
 /* ══ TAB SWITCHING ══ */
-window.switchTab = function (name, el) {
+// Store a permanent module-level reference so render() can restore window.switchTab
+// even after ticket_list.js (or other pages) overwrite it.
+const _sdSwitchTab = function (name, el) {
     if (name && typeof name !== 'string') {
         const targetEl = name;
         name = targetEl.getAttribute('data-tab-name');
-        const targetSelector = targetEl.getAttribute('data-tab-target');
-        el = targetSelector ? document.querySelector(targetSelector) : targetEl;
     }
-    const is_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
-    if (name === 'tech' && !is_manager) {
+    if (name && (!el || !el.classList || !el.classList.contains('rtab') || el.getAttribute('data-tab-name') !== name)) {
+        el = document.querySelector(`.rtab[data-tab-name="${name}"]`);
+    }
+    const is_sys_manager = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+    const can_manage = is_sys_manager || (frappe.support_dashboard_page && (frappe.support_dashboard_page.is_manager || frappe.support_dashboard_page.is_team_lead));
+    if (name === 'tech' && !can_manage) {
         return;
     }
-    ['overview', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
+    ['overview','user', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
         const el2 = document.getElementById('tab-' + t);
         if (el2) el2.style.display = t === name ? '' : 'none';
     });
     document.querySelectorAll('.rtab').forEach(t => t.classList.remove('active'));
     if (el) el.classList.add('active');
+
+    // Remember the last active tab so page-return can restore it
+    window.lastActiveTab = name;
+
+    // Show/hide date/period filters depending on tab (Hide on Agent tab 'tech' and User tab 'user')
+    if (name === 'tech' || name === 'user') {
+        $(".quick-filters").hide();
+        $(".date-range").hide();
+        $(".fb-label-period").hide();
+    } else {
+        $(".quick-filters").show();
+        $(".date-range").show();
+        $(".fb-label-period").show();
+    }
+
+    if (name === 'user') {
+        window.updateUserTabKPIs();
+    }
 
     // Re-build/re-draw SVGs upon tab switches to ensure proper layout with latest data
     const d = window.lastDashboardData;
@@ -278,6 +282,7 @@ window.switchTab = function (name, el) {
         if (window.updateChannelResolutionTime) window.updateChannelResolutionTime(d?.resolution?.channel_time);
     }
 };
+window.switchTab = _sdSwitchTab;
 
 /* ══ FILTER ══ */
 window.setFilter = function (period, el) {
@@ -379,20 +384,18 @@ window.buildHeatmap = function (data) {
 window.buildWeeklyBar = function (data) {
     const el = document.getElementById('weekly-bar');
     if (!el) return;
-    const default_data = [
-        { lbl: 'W1', new: 62, res: 48 },
-        { lbl: 'W2', new: 58, res: 51 },
-        { lbl: 'W3', new: 71, res: 60 },
-        { lbl: 'W4', new: 56, res: 30 }
-    ];
-    const activeData = data || window.lastDashboardData?.volume?.weekly_bar || default_data;
+    const activeData = data || window.lastDashboardData?.volume?.weekly_bar;
+    if (!activeData || activeData.length === 0 || activeData.every(d => d.new === 0 && d.res === 0)) {
+        el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:120px;width:100%;color:var(--mu);font-size:13.5px;font-weight:500;">No volume data for this period</div>';
+        return;
+    }
     const max = Math.max(...activeData.map(d => d.new), 1);
     el.innerHTML = activeData.map(d => `
     <div class="bar-group">
       <div class="bar-val">${d.new}</div>
       <div class="bar-stack" style="position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;width:100%;height:120px;">
-        <div style="width:100%;height:${Math.round(d.res / max * 100)}%;background:var(--ok);border-radius:4px 4px 0 0;min-height:3px;"></div>
-        <div style="width:100%;height:${Math.round((d.new - d.res) / max * 100)}%;background:var(--ac);opacity:.5;min-height:2px;"></div>
+        ${d.res > 0 ? `<div style="width:100%;height:${Math.round(d.res / max * 100)}%;background:var(--ok);border-radius:4px 4px 0 0;min-height:3px;" title="Resolved: ${d.res}"></div>` : ''}
+        ${(d.new - d.res) > 0 ? `<div style="width:100%;height:${Math.round((d.new - d.res) / max * 100)}%;background:var(--ac);opacity:.5;min-height:2px;" title="Unresolved: ${d.new - d.res}"></div>` : ''}
       </div>
       <div class="bar-lbl">${d.lbl}</div>
     </div>`).join('');
@@ -408,7 +411,19 @@ window.buildMonthlyStack = function (data) {
         {"lbl": "Apr", "vals": [10, 8, 6, 4, 31]},
         {"lbl": "May", "vals": [8, 6, 4, 4, 20]}
     ];
-    const activeData = data || window.lastDashboardData?.volume?.monthly_stack || default_data;
+    
+    let activeData = default_data;
+    let categories = ["Category 1", "Category 2", "Category 3", "Category 4", "Other"];
+    
+    const inputData = data || window.lastDashboardData?.volume?.monthly_stack;
+    if (inputData) {
+        if (inputData.data && inputData.categories) {
+            activeData = inputData.data;
+            categories = inputData.categories;
+        } else if (Array.isArray(inputData)) {
+            activeData = inputData;
+        }
+    }
     
     let maxTotal = 0;
     activeData.forEach(d => {
@@ -424,24 +439,54 @@ window.buildMonthlyStack = function (data) {
         return `<div class="bar-group">
       <div class="bar-val">${total}</div>
       <div class="bar-stack" style="justify-content:flex-end;height:120px;width:100%;gap:1px;">
-        ${segs.map((v, ci) => `<div style="width:100%;height:${Math.round(v / maxTotal * 100)}%;background:${colors[ci % colors.length]};border-radius:${ci === 0 ? '4px 4px 0 0' : '0'};min-height:2px;" title="${v} tickets"></div>`).join('')}
+        ${segs.map((v, ci) => {
+            if (v <= 0) return '';
+            const catName = categories[ci] || 'Other';
+            return `<div style="width:100%;height:${Math.round(v / maxTotal * 100)}%;background:${colors[ci % colors.length]};border-radius:${ci === 0 ? '4px 4px 0 0' : '0'};min-height:2px;" title="${catName}: ${v} tickets"></div>`;
+        }).join('')}
       </div>
       <div class="bar-lbl">${d.lbl}</div>
     </div>`;
     }).join('');
+
+    let legend = document.getElementById('monthly-stack-legend');
+    if (legend) legend.remove();
+
+    legend = document.createElement('div');
+    legend.id = 'monthly-stack-legend';
+    legend.style.display = 'flex';
+    legend.style.flexWrap = 'wrap';
+    legend.style.gap = '15px';
+    legend.style.marginTop = '15px';
+    legend.style.justifyContent = 'center';
+    
+    categories.forEach((cat, idx) => {
+        const color = colors[idx % colors.length];
+        legend.innerHTML += `
+            <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--m2);">
+                <div style="width:10px;height:10px;border-radius:2px;background:${color};"></div>
+                ${cat}
+            </div>
+        `;
+    });
+    
+    el.parentNode.appendChild(legend);
 };
 
 window.buildSLABreachBar = function (data) {
     const el = document.getElementById('sla-breach-bar');
     if (!el) return;
-    const default_data = [{ lbl: 'W1', v: 6 }, { lbl: 'W2', v: 9 }, { lbl: 'W3', v: 14 }, { lbl: 'W4', v: 13 }];
-    const activeData = data || window.lastDashboardData?.sla?.weekly_breach || default_data;
+    const activeData = data || window.lastDashboardData?.sla?.weekly_breach;
+    if (!activeData || activeData.length === 0 || activeData.every(d => d.v === 0)) {
+        el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:120px;width:100%;color:var(--mu);font-size:13.5px;font-weight:500;">No breach data for this period</div>';
+        return;
+    }
     const max = Math.max(...activeData.map(d => d.v), 1);
     el.innerHTML = activeData.map(d => `
     <div class="bar-group">
       <div class="bar-val" style="color:var(--dg);">${d.v}</div>
       <div class="bar-stack" style="height:120px;width:100%;justify-content:flex-end;">
-        <div style="width:100%;height:${Math.round(d.v / max * 100)}%;background:var(--dg);border-radius:4px 4px 0 0;opacity:.8;min-height:3px;"></div>
+        <div title="${d.lbl}: ${d.v} breaches" style="width:100%;height:${Math.round(d.v / max * 100)}%;background:var(--dg);border-radius:4px 4px 0 0;opacity:.8;min-height:3px;"></div>
       </div>
       <div class="bar-lbl">${d.lbl}</div>
     </div>`).join('');
@@ -450,18 +495,29 @@ window.buildSLABreachBar = function (data) {
 window.buildTechDailyBar = function (data) {
     const el = document.getElementById('tech-daily-bar');
     if (!el) return;
-    const default_agents = [
-        { nm: 'SB', col: '#2f4de0', vals: [3, 4, 2, 5, 3, 4, 2] },
-        { nm: 'AS', col: '#7c3aed', vals: [2, 3, 1, 4, 2, 3, 2] },
-        { nm: 'RM', col: '#0b8c78', vals: [2, 2, 2, 3, 2, 2, 2] },
-        { nm: 'DN', col: '#b87800', vals: [1, 2, 1, 2, 1, 2, 1] },
-    ];
-    let agents = default_agents;
-    if (data && data.daily_bar && data.tech_workload) {
+    
+    // Dynamically update the sub-label if date range is available
+    const subLabel = document.getElementById('tech-daily-sub-label');
+    if (subLabel && window.lastDashboardData && window.lastDashboardData.trend && window.lastDashboardData.trend.length > 0) {
+        const trend = window.lastDashboardData.trend;
+        const startD = new Date(trend[0].date);
+        const endD = new Date(trend[trend.length - 1].date);
+        const options = { month: 'short', day: 'numeric', year: 'numeric' };
+        subLabel.textContent = `Per technician — ${startD.toLocaleDateString('en-US', options)} to ${endD.toLocaleDateString('en-US', options)}`;
+    }
+
+    let labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    if (data && data.labels) {
+        labels = data.labels;
+    }
+    const numIntervals = labels.length;
+
+    let agents = [];
+    if (data && data.daily_bar && data.tech_workload && data.tech_workload.length > 0) {
         const colors = ['#2f4de0', '#7c3aed', '#0b8c78', '#b87800'];
         agents = data.tech_workload.slice(0, 4).map((tech, idx) => {
             const vals = [];
-            for (let d = 0; d < 7; d++) {
+            for (let d = 0; d < numIntervals; d++) {
                 const dayVals = data.daily_bar[d] || [];
                 vals.push(dayVals[idx] || 0);
             }
@@ -472,21 +528,37 @@ window.buildTechDailyBar = function (data) {
             };
         });
     }
-    const days2 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
     let max = 0;
-    for (let d = 0; d < 7; d++) {
-        const total = agents.reduce((s, a) => s + (a.vals[d] || 0), 0);
-        if (total > max) max = total;
+    if (agents.length > 0) {
+        for (let d = 0; d < numIntervals; d++) {
+            const total = agents.reduce((s, a) => s + (a.vals[d] || 0), 0);
+            if (total > max) max = total;
+        }
     }
-    if (max === 0) max = 10;
-    el.innerHTML = days2.map((d, di) => {
+    
+    if (max === 0) {
+        el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:120px;width:100%;color:var(--mu);font-size:13.5px;font-weight:500;">No resolution data for this period</div>';
+        return;
+    }
+    
+    el.innerHTML = labels.map((d, di) => {
         const total = agents.reduce((s, a) => s + (a.vals[di] || 0), 0);
+        
+        // Label throttling
+        let showLabel = true;
+        if (numIntervals > 10 && numIntervals <= 15) {
+            showLabel = (di % 2 === 0);
+        } else if (numIntervals > 15) {
+            showLabel = (di % 5 === 0 || di === numIntervals - 1);
+        }
+        
         return `<div class="bar-group">
       <div class="bar-val">${total}</div>
       <div class="bar-stack" style="height:120px;width:100%;justify-content:flex-end;gap:1px;">
         ${agents.map(a => `<div style="width:100%;height:${Math.round((a.vals[di] || 0) / max * 100)}%;background:${a.col};min-height:2px;border-radius:${a === agents[0] ? '4px 4px 0 0' : '0'};" title="${a.nm}: ${a.vals[di]} tickets"></div>`).join('')}
       </div>
-      <div class="bar-lbl">${d}</div>
+      <div class="bar-lbl" style="font-size: 10px; visibility: ${showLabel ? 'visible' : 'hidden'};">${d}</div>
     </div>`;
     }).join('');
 };
@@ -579,6 +651,42 @@ window.updateTrendChart = function (trendData) {
         paths[1].setAttribute('d', areaResolvedStr);
     }
     
+    // Remove existing tooltip circles
+    const existingCircles = svg.querySelectorAll('.tooltip-circle');
+    existingCircles.forEach(el => el.remove());
+
+    // Add new tooltip circles
+    trendData.forEach((d, idx) => {
+        const pTotal = pointsTotal[idx];
+        const pResolved = pointsResolved[idx];
+        
+        // Total tickets circle
+        const circleTotal = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        circleTotal.setAttribute('cx', pTotal.x);
+        circleTotal.setAttribute('cy', pTotal.y);
+        circleTotal.setAttribute('r', '6');
+        circleTotal.setAttribute('fill', 'transparent');
+        circleTotal.setAttribute('class', 'tooltip-circle');
+        circleTotal.style.cursor = 'pointer';
+        const titleTotal = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+        titleTotal.textContent = `Date: ${d.date}\nTotal: ${d.total}`;
+        circleTotal.appendChild(titleTotal);
+        svg.appendChild(circleTotal);
+
+        // Resolved tickets circle
+        const circleResolved = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        circleResolved.setAttribute('cx', pResolved.x);
+        circleResolved.setAttribute('cy', pResolved.y);
+        circleResolved.setAttribute('r', '6');
+        circleResolved.setAttribute('fill', 'transparent');
+        circleResolved.setAttribute('class', 'tooltip-circle');
+        circleResolved.style.cursor = 'pointer';
+        const titleResolved = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+        titleResolved.textContent = `Date: ${d.date}\nResolved: ${d.resolved}`;
+        circleResolved.appendChild(titleResolved);
+        svg.appendChild(circleResolved);
+    });
+    
     const xLabelsGroup = svg.querySelectorAll('text[y="155"]');
     xLabelsGroup.forEach(el => el.remove());
     
@@ -591,7 +699,6 @@ window.updateTrendChart = function (trendData) {
             textEl.setAttribute('y', '155');
             textEl.setAttribute('font-size', '9');
             textEl.setAttribute('fill', '#97a2bf');
-            textEl.setAttribute('font-family', 'DM Sans');
             textEl.setAttribute('text-anchor', 'middle');
             textEl.textContent = d.day;
             svg.appendChild(textEl);
@@ -600,10 +707,35 @@ window.updateTrendChart = function (trendData) {
 };
 
 window.updateStatusDonut = function (statusData) {
-    const resolved = statusData.resolved || 0;
-    const open = statusData.open || 0;
-    const progress = statusData.progress || 0;
-    const total = resolved + open + progress;
+    const statuses = [
+        { key: 'Resolved', label: 'Resolved/Closed', match: ['Resolved', 'Closed'], color: 'var(--ok)' },
+        { key: 'Open', label: 'Open', match: ['Open', 'Created', 'Assigned'], color: 'var(--ac)' },
+        { key: 'OEM Escalated', label: 'OEM Escalated', match: ['OEM Escalated'], color: '#e0a000' },
+        { key: 'Pending', label: 'Pending/On Hold', match: ['Pending', 'Client Input Pending', 'On Hold'], color: 'var(--tl)' }
+    ];
+
+    let segments = [];
+    let total = 0;
+    
+    statuses.forEach(s => {
+        let count = 0;
+        s.match.forEach(m => { count += (statusData[m] || 0); });
+        segments.push({ ...s, count: count });
+        total += count;
+    });
+    
+    // Add any 'Other' statuses
+    let otherCount = 0;
+    Object.keys(statusData).forEach(k => {
+        if (!statuses.find(s => s.match.includes(k))) {
+            otherCount += (statusData[k] || 0);
+        }
+    });
+    
+    if (otherCount > 0) {
+        segments.push({ key: 'Other', label: 'Other', count: otherCount, color: 'var(--pu)' });
+        total += otherCount;
+    }
     
     const svg = document.querySelector('.donut-svg');
     if (!svg) return;
@@ -612,49 +744,54 @@ window.updateStatusDonut = function (statusData) {
     if (totalText) totalText.textContent = total;
     
     const circles = svg.querySelectorAll('circle');
-    if (circles.length >= 4) {
-        const circum = 251.32;
-        
-        const pctResolved = total > 0 ? (resolved / total) : 0;
-        const pctOpen = total > 0 ? (open / total) : 0;
-        const pctProgress = total > 0 ? (progress / total) : 0;
-        
-        const dashResolved = (pctResolved * circum).toFixed(1);
-        const dashOpen = (pctOpen * circum).toFixed(1);
-        const dashProgress = (pctProgress * circum).toFixed(1);
-        
-        circles[1].setAttribute('stroke-dasharray', `${dashResolved} 251.3`);
-        circles[2].setAttribute('stroke-dasharray', `${dashOpen} 251.3`);
-        circles[3].setAttribute('stroke-dasharray', `${dashProgress} 251.3`);
-        
-        const rotResolved = -90;
-        const rotOpen = -90 + (pctResolved * 360);
-        const rotProgress = -90 + (pctResolved * 360) + (pctOpen * 360);
-        
-        circles[1].setAttribute('transform', `rotate(${rotResolved} 55 55)`);
-        circles[1].setAttribute('stroke-dashoffset', '0');
-        
-        circles[2].setAttribute('transform', `rotate(${rotOpen} 55 55)`);
-        circles[2].setAttribute('stroke-dashoffset', '0');
-        
-        circles[3].setAttribute('transform', `rotate(${rotProgress} 55 55)`);
-        circles[3].setAttribute('stroke-dashoffset', '0');
+    for(let i = 1; i < circles.length; i++) {
+        circles[i].remove();
     }
     
-    const legendItems = document.querySelectorAll('.donut-legend .dl-item');
-    if (legendItems.length >= 3) {
-        const pctRes = total > 0 ? Math.round((resolved / total) * 100) : 0;
-        legendItems[0].querySelector('.dl-val').textContent = resolved;
-        legendItems[0].querySelector('.dl-pct').textContent = `${pctRes}%`;
-        
-        const pctOp = total > 0 ? Math.round((open / total) * 100) : 0;
-        legendItems[1].querySelector('.dl-val').textContent = open;
-        legendItems[1].querySelector('.dl-pct').textContent = `${pctOp}%`;
-        
-        const pctProg = total > 0 ? Math.round((progress / total) * 100) : 0;
-        legendItems[2].querySelector('.dl-val').textContent = progress;
-        legendItems[2].querySelector('.dl-pct').textContent = `${pctProg}%`;
+    const legendContainer = document.querySelector('.donut-legend');
+    if (legendContainer) {
+        legendContainer.innerHTML = '';
     }
+    
+    const circum = 251.32;
+    let currentRotation = -90;
+    
+    segments.forEach(seg => {
+        if (seg.count > 0) {
+            const pct = seg.count / total;
+            const dash = (pct * circum).toFixed(1);
+            
+            const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            circle.setAttribute('cx', '55');
+            circle.setAttribute('cy', '55');
+            circle.setAttribute('r', '40');
+            circle.setAttribute('fill', 'none');
+            circle.setAttribute('stroke', seg.color);
+            circle.setAttribute('stroke-width', '14');
+            circle.setAttribute('stroke-dasharray', `${dash} 251.3`);
+            circle.setAttribute('stroke-dashoffset', '0');
+            circle.setAttribute('stroke-linecap', 'round');
+            circle.setAttribute('transform', `rotate(${currentRotation} 55 55)`);
+            circle.style.transition = 'stroke-dasharray 1s ease-out, transform 1s ease-out';
+            
+            svg.insertBefore(circle, svg.querySelector('text'));
+            
+            currentRotation += (pct * 360);
+        }
+        
+        if (legendContainer) {
+            const pctDisp = total > 0 ? Math.round((seg.count / total) * 100) : 0;
+            const itemHtml = `
+                <div class="dl-item">
+                    <div class="dl-dot" style="background:${seg.color};"></div>
+                    <span class="dl-nm">${seg.label}</span>
+                    <span class="dl-val">${seg.count}</span>
+                    <span class="dl-pct">${pctDisp}%</span>
+                </div>
+            `;
+            $(legendContainer).append(itemHtml);
+        }
+    });
 };
 
 window.updateCategoryList = function (categories) {
@@ -749,23 +886,31 @@ window.updateTechWorkloadList = function (techWorkload) {
         const gradient = avatarGradients[idx % avatarGradients.length];
         const pct = Math.round((t.count / maxVal) * 100);
         
-        const itemHtml = `
-            <div class="h-bar-item">
-                <div class="h-bar-meta">
-                    <span class="h-bar-nm" style="display:flex;align-items:center;gap:7px;">
-                        <div style="width:20px;height:20px;border-radius:50%;background:${gradient};display:grid;place-items:center;font-size:9px;font-weight:700;color:#fff;">
-                            ${t.initials}
-                        </div>
-                        ${t.name}
-                    </span>
-                    <span class="h-bar-val" style="color:${color};">${t.count}</span>
-                </div>
-                <div class="h-bar-track">
-                    <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
-                </div>
+        const itemEl = document.createElement('div');
+        itemEl.className = 'h-bar-item';
+        itemEl.style.cursor = 'pointer';
+        itemEl.innerHTML = `
+            <div class="h-bar-meta">
+                <span class="h-bar-nm" style="display:flex;align-items:center;gap:7px;">
+                    <div style="width:20px;height:20px;border-radius:50%;background:${gradient};display:grid;place-items:center;font-size:9px;font-weight:700;color:#fff;">
+                        ${t.initials}
+                    </div>
+                    ${t.name}
+                </span>
+                <span class="h-bar-val" style="color:${color};">${t.count}</span>
+            </div>
+            <div class="h-bar-track">
+                <div class="h-bar-fill" style="width:${pct}%;background:${color};"></div>
             </div>
         `;
-        $(barList).append(itemHtml);
+        
+        itemEl.onclick = function() {
+            if (frappe.support_dashboard_page && frappe.support_dashboard_page.user_field) {
+                frappe.support_dashboard_page.user_field.set_value(t.email);
+            }
+        };
+        
+        barList.appendChild(itemEl);
     });
 };
 
@@ -1275,4 +1420,762 @@ window.updateOverviewDashboard = function (data) {
         if (window.updateResolutionDistributionDonut) window.updateResolutionDistributionDonut(data.resolution.time_dist, data.resolution.kpis.avg + 'h');
         if (window.updateChannelResolutionTime) window.updateChannelResolutionTime(data.resolution.channel_time);
     }
+};
+
+window.updateUserTabKPIs = function () {
+    const user_filter = frappe.support_dashboard_page ? frappe.support_dashboard_page.selected_user : null;
+    
+    // Bind page length buttons
+    const btnContainer = document.getElementById("user-table-page-size-btns");
+    if (btnContainer && !btnContainer.dataset.listenerAttached) {
+        btnContainer.dataset.listenerAttached = "true";
+        btnContainer.querySelectorAll(".btn-paging").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const limit = parseInt(btn.dataset.value, 10);
+                window.userTableLimit = limit;
+                
+                // Update styling
+                btnContainer.querySelectorAll(".btn-paging").forEach(b => {
+                    const isActive = parseInt(b.dataset.value, 10) === limit;
+                    b.classList.toggle("active-pagination", isActive);
+                    b.classList.toggle("btn-info", isActive);
+                    if (isActive) {
+                        b.style.backgroundColor = "#0ea5e9";
+                        b.style.borderColor = "#0284c7";
+                        b.style.color = "#ffffff";
+                        b.style.fontWeight = "700";
+                    } else {
+                        b.style.backgroundColor = "";
+                        b.style.borderColor = "";
+                        b.style.color = "";
+                        b.style.fontWeight = "";
+                    }
+                });
+
+                window.loadUserTabKPITable(window.activeUserKPIType, true);
+            });
+        });
+    }
+
+    // Bind click listener to the load more button once
+    const loadMoreBtn = document.getElementById("user-table-load-more-btn");
+    if (loadMoreBtn && !loadMoreBtn.dataset.listenerAttached) {
+        loadMoreBtn.dataset.listenerAttached = "true";
+        loadMoreBtn.addEventListener("click", () => {
+            window.loadUserTabKPITable(window.activeUserKPIType, false);
+        });
+    }
+
+    frappe.call({
+        method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_user_today_kpis",
+        args: {
+            user_filter: user_filter
+        },
+        callback: function (r) {
+            if (r.message) {
+                window.renderUserTodayKPIs(r.message);
+                // Load default "open" tickets in the table
+                window.loadUserTabKPITable("open", true);
+            }
+        }
+    });
+};
+
+window.renderUserTodayKPIs = function (data) {
+    window.globalSupportData = data;
+    const kpiContainer = document.getElementById("user-kpi-container");
+    if (!kpiContainer) return;
+    
+    kpiContainer.replaceChildren();
+
+    const USER_KPI_CONFIG = {
+        "open": { icon: "🎫", label: "Open Tickets", colorClass: "k-blue", status: "Open" },
+        "critical_open": { icon: "🔥", label: "Critical Open", colorClass: "k-red", status: "Critical Open" },
+        "sla_due_today": { icon: "⏰", label: "SLA Due Today", colorClass: "k-amber", status: "SLA Due Today" },
+        "sla_breached": { icon: "⚠️", label: "SLA Breached", colorClass: "k-red", status: "Failed" },
+        "overdue": { icon: "🚨", label: "Overdue Tickets", colorClass: "k-red", status: "Overdue" },
+        "client_pending": { icon: "⏳", label: "Client Pending", colorClass: "k-amber", status: "Client Pending" },
+        "oem_escalated": { icon: "⏸️", label: "OEM Escalated", colorClass: "k-amber", status: "OEM Escalated" },
+        "created": { icon: "✏️", label: "Created Today", colorClass: "k-purple", status: "Created" },
+        "resolved": { icon: "✅", label: "Resolved Today", colorClass: "k-green", status: "Resolved" },
+        "closed": { icon: "🔒", label: "Closed Tickets", colorClass: "k-green", status: "Closed" },
+        "tasks": { icon: "📋", label: "Tasks Today", colorClass: "k-purple", status: "tasks" },
+        "calls": { icon: "📞", label: "Calls Today", colorClass: "k-blue", status: "calls" },
+        "appointments": { icon: "📅", label: "Appointments Today", colorClass: "k-amber", status: "appointments" }
+    };
+
+    Object.keys(USER_KPI_CONFIG).forEach(key => {
+        const count = data[key] || 0;
+        const config = USER_KPI_CONFIG[key];
+
+        const kpi = document.createElement("div");
+        kpi.className = `kpi ticket-status-card ${config.colorClass}`;
+        kpi.setAttribute("data-status", config.status);
+        kpi.style.animationDelay = ".04s";
+        kpi.style.cursor = "pointer";
+
+        const kpiIco = document.createElement("div");
+        kpiIco.className = "kpi-ico";
+        kpiIco.style.padding = "10px";
+        kpiIco.style.borderRadius = "50%";
+        kpiIco.style.width = "40px";
+        kpiIco.style.height = "40px";
+        kpiIco.style.display = "grid";
+        kpiIco.style.placeItems = "center";
+
+        const iconSpan = document.createElement("span");
+        iconSpan.style.fontSize = "20px";
+        iconSpan.textContent = config.icon;
+        kpiIco.appendChild(iconSpan);
+
+        const kpiVal = document.createElement("div");
+        kpiVal.className = "kpi-val";
+        kpiVal.style.marginTop = "10px";
+        kpiVal.style.fontSize = "24px";
+        kpiVal.style.fontWeight = "800";
+        kpiVal.style.fontFamily = "'Syne'";
+        kpiVal.textContent = count;
+
+        const kpiLabel = document.createElement("div");
+        kpiLabel.className = "kpi-label";
+        kpiLabel.style.fontSize = "13px";
+        kpiLabel.style.color = "var(--m2)";
+        kpiLabel.style.marginTop = "4px";
+        kpiLabel.textContent = config.label;
+
+        kpi.appendChild(kpiIco);
+        kpi.appendChild(kpiVal);
+        kpi.appendChild(kpiLabel);
+
+        kpiContainer.appendChild(kpi);
+    });
+
+    const pageWrapper = frappe.support_dashboard_page ? frappe.support_dashboard_page.page.wrapper : null;
+    if (pageWrapper) {
+        const wrapper = pageWrapper[0] || pageWrapper;
+        
+        // Map of KPI labels to key type identifiers
+        const kpiTypes = {
+            "Open Tickets": "open",
+            "Closed Tickets": "closed",
+            "SLA Breached": "sla_breached",
+            "OEM Escalated": "oem_escalated",
+            "Created Today": "created",
+            "Resolved Today": "resolved",
+            "Overdue Tickets": "overdue",
+            "Client Pending": "client_pending",
+            "Critical Open": "critical_open",
+            "SLA Due Today": "sla_due_today",
+            "Tasks Today": "tasks",
+            "Calls Today": "calls",
+            "Appointments Today": "appointments"
+        };
+
+        const cards = wrapper.querySelectorAll('#user-kpi-container .ticket-status-card');
+        cards.forEach(card => {
+            const labelText = card.querySelector('.kpi-label').textContent.trim();
+            const kpiType = kpiTypes[labelText];
+
+            card.addEventListener('click', () => {
+                // Remove active highlight from all cards
+                cards.forEach(c => {
+                    c.style.border = "1px solid var(--b2)";
+                    c.style.boxShadow = "none";
+                });
+                
+                // Add active highlight to clicked card
+                card.style.border = "1px solid var(--ac)";
+                card.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.08)";
+
+                if (kpiType) {
+                    window.loadUserTabKPITable(kpiType, true);
+                }
+            });
+
+            // Set default active styling on "Open Tickets" card during load
+            if (kpiType === "open") {
+                card.style.border = "1px solid var(--ac)";
+                card.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.08)";
+            } else {
+                card.style.border = "1px solid var(--b2)";
+                card.style.boxShadow = "none";
+            }
+        });
+    }
+};
+
+window.loadUserTabKPITable = function (kpi_type, reset = true) {
+    window.activeUserKPIType = kpi_type;
+    
+    if (reset) {
+        window.userTabTableOffset = 0;
+    }
+
+    window.userTableLimit = window.userTableLimit || 10;
+    const limit = window.userTableLimit;
+    const offset = window.userTabTableOffset;
+
+    const user_filter = frappe.support_dashboard_page ? frappe.support_dashboard_page.selected_user : null;
+    
+    // Update headers based on kpi_type
+    const titles = {
+        "open": { title: "Open Tickets", sub: "Active unresolved support tickets" },
+        "closed": { title: "Closed Tickets", sub: "Tickets closed today" },
+        "sla_breached": { title: "SLA Breached Tickets", sub: "Currently unresolved tickets with SLA breach" },
+        "oem_escalated": { title: "OEM Escalated Tickets", sub: "Tickets currently escalated to OEM" },
+        "created": { title: "Created Today", sub: "Tickets registered today" },
+        "resolved": { title: "Resolved Today", sub: "Tickets resolved today" },
+        "overdue": { title: "Overdue Tickets", sub: "Open tickets with SLA deadline in the past" },
+        "client_pending": { title: "Client Pending Tickets", sub: "Tickets waiting for customer response" },
+        "critical_open": { title: "Critical Open Tickets", sub: "Open tickets with Critical or High priority" },
+        "sla_due_today": { title: "SLA Due Today", sub: "Tickets whose resolution SLA expires today" },
+        "tasks": { title: "Tasks Today", sub: "Tasks due today" },
+        "calls": { title: "Calls Today", sub: "Call list events scheduled today" },
+        "appointments": { title: "Appointments Today", sub: "Appointments scheduled today" }
+    };
+    
+    const config = titles[kpi_type] || { title: "Workspace Items", sub: "Today's items" };
+    const titleEl = document.getElementById("user-table-title");
+    const subEl = document.getElementById("user-table-subtitle");
+    if (titleEl) titleEl.textContent = config.title;
+    if (subEl) subEl.textContent = config.sub;
+
+    const thead = document.getElementById("user-table-head");
+    const tbody = document.getElementById("user-table-body");
+    if (!thead || !tbody) return;
+
+    const isTicketKpi = ["open", "closed", "sla_breached", "oem_escalated", "created", "resolved", "overdue", "client_pending", "critical_open", "sla_due_today"].includes(kpi_type);
+    
+    if (reset) {
+        thead.replaceChildren();
+        const trHead = document.createElement("tr");
+        trHead.style.background = "var(--bg2)";
+        trHead.style.borderBottom = "2px solid var(--b2)";
+
+        let columns = [];
+        if (isTicketKpi) {
+            columns = [
+                { label: "TICKET", width: "12%" },
+                { label: "SUBJECT", width: "28%" },
+                { label: "QUERY TYPE", width: "14%" },
+                { label: "PRIORITY", width: "10%" },
+                { label: "STATUS", width: "12%" },
+                { label: "SLA", width: "14%" },
+                { label: "WORKING AGENT", width: "10%" }
+            ];
+        } else if (kpi_type === "tasks") {
+            columns = [
+                { label: "TASK", width: "15%" },
+                { label: "SUBJECT", width: "30%" },
+                { label: "STATUS", width: "12%" },
+                { label: "PRIORITY", width: "12%" },
+                { label: "DUE DATE", width: "14%" },
+                { label: "ASSIGNED TO", width: "17%" }
+            ];
+        } else if (kpi_type === "calls") {
+            columns = [
+                { label: "CALL LIST", width: "15%" },
+                { label: "SUBJECT", width: "22%" },
+                { label: "CUSTOMER", width: "20%" },
+                { label: "STATUS", width: "12%" },
+                { label: "START DATE & TIME", width: "18%" },
+                { label: "CREATED BY", width: "13%" }
+            ];
+        } else if (kpi_type === "appointments") {
+            columns = [
+                { label: "APPOINTMENT", width: "13%" },
+                { label: "CUSTOMER", width: "25%" },
+                { label: "STATUS", width: "12%" },
+                { label: "SCHEDULED TIME", width: "18%" },
+                { label: "PARTICIPANTS", width: "17%" },
+                { label: "ORGANISER", width: "15%" }
+            ];
+        }
+
+        columns.forEach(col => {
+            const th = document.createElement("th");
+            th.style.padding = "12px 10px";
+            th.style.fontWeight = "600";
+            th.style.color = "var(--m2)";
+            th.style.borderBottom = "2px solid var(--b2)";
+            if (col.width) th.style.width = col.width;
+            th.textContent = col.label;
+            trHead.appendChild(th);
+        });
+        thead.appendChild(trHead);
+
+        const totalColSpan = columns.length;
+        tbody.innerHTML = `<tr><td colspan="${totalColSpan}" style="text-align:center; padding:20px; color:var(--m2);">Loading ${config.title}...</td></tr>`;
+    }
+
+    const loadMoreBtn = document.getElementById("user-table-load-more-btn");
+    if (loadMoreBtn) loadMoreBtn.style.display = "none";
+
+    frappe.call({
+        method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_user_today_kpi_list",
+        args: {
+            user_filter: user_filter,
+            kpi_type: kpi_type,
+            offset: offset,
+            limit: limit
+        },
+        callback: function (r) {
+            if (reset) {
+                tbody.replaceChildren();
+            }
+
+            const data = r.message || [];
+            const totalColSpan = thead.querySelectorAll("th").length || 8;
+
+            if (reset && data.length === 0) {
+                const tr = document.createElement("tr");
+                tr.innerHTML = `<td colspan="${totalColSpan}" style="text-align:center; padding:20px; color:var(--m2);">No ${config.title.toLowerCase()} found.</td>`;
+                tbody.appendChild(tr);
+                return;
+            }
+
+            data.forEach(item => {
+                const tr = document.createElement("tr");
+                tr.style.borderBottom = "1px solid var(--b2)";
+                tr.style.cursor = "pointer";
+                tr.style.transition = "background-color 0.15s ease";
+
+                tr.addEventListener("mouseenter", () => {
+                    tr.style.backgroundColor = "var(--bg2)";
+                });
+                tr.addEventListener("mouseleave", () => {
+                    tr.style.backgroundColor = "transparent";
+                });
+
+                // Determine custom page route path based on doctype
+                let routeName = "";
+                if (item.doctype === "Issue") routeName = "ticket-list";
+                else if (item.doctype === "Appointment") routeName = "appointments";
+                else if (item.doctype === "Call List") routeName = "call-lists";
+                else if (item.doctype === "Task") routeName = "tasks";
+                else routeName = item.doctype.toLowerCase().replace(" ", "-");
+
+                const detailUrl = `/app/${routeName}/${item.name}`;
+                const standardEditUrl = `/app/${item.doctype.toLowerCase().replace(" ", "-")}/${item.name}`;
+
+                if (isTicketKpi) {
+                    // ID Column
+                    const tdId = document.createElement("td");
+                    tdId.style.padding = "12px 10px";
+                    tdId.style.verticalAlign = "middle";
+                    const aId = document.createElement("a");
+                    aId.href = detailUrl;
+                    aId.textContent = item.name;
+                    aId.style.color = "var(--ac)";
+                    aId.style.textDecoration = "none";
+                    aId.style.fontWeight = "700";
+                    tdId.appendChild(aId);
+
+                    // Subject / Title Column (Displays Subject + Customer name underneath)
+                    const tdSubject = document.createElement("td");
+                    tdSubject.style.padding = "12px 10px";
+                    tdSubject.style.verticalAlign = "middle";
+                    const titleDiv = document.createElement("div");
+                    titleDiv.style.fontWeight = "600";
+                    titleDiv.style.color = "var(--m1)";
+                    titleDiv.style.fontSize = "13.5px";
+                    titleDiv.style.marginBottom = "2px";
+                    titleDiv.style.overflow = "hidden";
+                    titleDiv.style.textOverflow = "ellipsis";
+                    titleDiv.style.whiteSpace = "nowrap";
+                    titleDiv.title = item.title || "";
+                    titleDiv.textContent = item.title;
+                    const custDiv = document.createElement("div");
+                    custDiv.style.fontSize = "12px";
+                    custDiv.style.color = "var(--m2)";
+                    custDiv.style.overflow = "hidden";
+                    custDiv.style.textOverflow = "ellipsis";
+                    custDiv.style.whiteSpace = "nowrap";
+                    custDiv.title = item.customer || "";
+                    custDiv.textContent = item.customer || "—";
+                    tdSubject.appendChild(titleDiv);
+                    tdSubject.appendChild(custDiv);
+
+                    // Query Type Column
+                    const tdQueryType = document.createElement("td");
+                    tdQueryType.style.padding = "12px 10px";
+                    tdQueryType.style.verticalAlign = "middle";
+                    if (item.query_type) {
+                        const spanQ = document.createElement("span");
+                        spanQ.style.background = "var(--bg2)";
+                        spanQ.style.border = "1px solid var(--b2)";
+                        spanQ.style.padding = "4px 8px";
+                        spanQ.style.borderRadius = "6px";
+                        spanQ.style.fontSize = "12px";
+                        spanQ.style.color = "var(--m1)";
+                        spanQ.style.display = "inline-flex";
+                        spanQ.style.alignItems = "center";
+                        spanQ.style.gap = "4px";
+                        spanQ.innerHTML = `<i class="fa fa-folder-open" style="color:var(--ac);"></i> ${item.query_type}`;
+                        tdQueryType.appendChild(spanQ);
+                    } else {
+                        tdQueryType.textContent = "—";
+                    }
+
+                    // Priority Column
+                    const tdPriority = document.createElement("td");
+                    tdPriority.style.padding = "12px 10px";
+                    tdPriority.style.verticalAlign = "middle";
+                    if (item.priority) {
+                        const prio = item.priority.toLowerCase();
+                        const prioColor = prio === 'high' || prio === 'urgent' ? 'red' : prio === 'medium' ? 'orange' : 'blue';
+                        const spanP = document.createElement("span");
+                        spanP.className = `indicator ${prioColor}`;
+                        spanP.textContent = item.priority;
+                        tdPriority.appendChild(spanP);
+                    } else {
+                        tdPriority.textContent = "—";
+                    }
+
+                    // Status Column
+                    const tdStatus = document.createElement("td");
+                    tdStatus.style.padding = "12px 10px";
+                    tdStatus.style.verticalAlign = "middle";
+                    const spanSt = document.createElement("span");
+                    const st = (item.status || "").toLowerCase();
+                    let stColor = "gray";
+                    if (st === "open" || st === "assigned") stColor = "blue";
+                    else if (st === "closed" || st === "resolved") stColor = "green";
+                    else if (st === "oem escalated") stColor = "purple";
+                    else if (st === "on hold" || st === "client input pending") stColor = "orange";
+                    spanSt.className = `indicator ${stColor}`;
+                    spanSt.textContent = item.status;
+                    tdStatus.appendChild(spanSt);
+
+                    // SLA Column
+                    const tdSla = document.createElement("td");
+                    tdSla.style.padding = "12px 10px";
+                    tdSla.style.verticalAlign = "middle";
+                    if (item.sla_resolution_by) {
+                        const deadline = new Date(item.sla_resolution_by);
+                        const now = new Date();
+                        const diffMs = deadline - now;
+                        const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+                        const diffHours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                        const isBreached = item.sla === 'Failed' || diffMs < 0;
+
+                        let statusLabel = "";
+                        if (isBreached) {
+                            const absDays = Math.abs(diffDays);
+                            statusLabel = `Breached (-${absDays}d)`;
+                        } else {
+                            statusLabel = `Remaining (${diffDays}d ${diffHours}h)`;
+                        }
+
+                        tdSla.innerHTML = `
+                            <div style="font-size:12px; color:${isBreached ? '#b91c1c' : '#059669'}; font-weight:600; display:flex; align-items:center; gap:4px;">
+                                ${frappe.datetime.global_date_format(item.sla_resolution_by)} ${isBreached ? '<span style="font-size:13px;">⚠️</span>' : ''}
+                            </div>
+                            <div style="height: 4px; width: 100px; background: ${isBreached ? '#ef4444' : '#10b981'}; border-radius: 2px; margin: 4px 0;"></div>
+                            <div style="font-size:11px; color:var(--m2); font-weight:500;">${statusLabel}</div>
+                        `;
+                    } else {
+                        tdSla.textContent = "—";
+                    }
+
+                    // Assign Agent (Working Agent Only) Column
+                    const tdAgent = document.createElement("td");
+                    tdAgent.style.padding = "12px 10px";
+                    tdAgent.style.verticalAlign = "middle";
+                    const agentVal = item.working_agent || "";
+                    if (agentVal) {
+                        const initials = agentVal.split("@")[0].substring(0, 2).toUpperCase();
+                        const wrapDiv = document.createElement("div");
+                        wrapDiv.style.display = "flex";
+                        wrapDiv.style.alignItems = "center";
+                        wrapDiv.style.gap = "8px";
+                        wrapDiv.title = agentVal;
+                        wrapDiv.innerHTML = `
+                            <div style="width: 28px; height: 28px; border-radius: 50%; background: #4b5563; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink:0;" title="${agentVal}">${initials}</div>
+                            <span style="font-size: 12.5px; color: var(--m1); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${agentVal}">${agentVal}</span>
+                        `;
+                        tdAgent.appendChild(wrapDiv);
+                    } else {
+                        tdAgent.textContent = "—";
+                    }
+
+                    tr.appendChild(tdId);
+                    tr.appendChild(tdSubject);
+                    tr.appendChild(tdQueryType);
+                    tr.appendChild(tdPriority);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdSla);
+                    tr.appendChild(tdAgent);
+
+                } else if (kpi_type === "tasks") {
+                    // Columns: TASK, SUBJECT, STATUS, PRIORITY, DUE DATE, ASSIGNED TO (avatar stack)
+                    const tdId = document.createElement("td");
+                    tdId.style.padding = "12px 10px";
+                    const aId = document.createElement("a");
+                    aId.href = detailUrl;
+                    aId.textContent = item.name;
+                    aId.style.color = "var(--ac)";
+                    aId.style.textDecoration = "none";
+                    aId.style.fontWeight = "700";
+                    tdId.appendChild(aId);
+
+                    const tdSubject = document.createElement("td");
+                    tdSubject.style.padding = "12px 10px";
+                    tdSubject.style.overflow = "hidden";
+                    tdSubject.style.textOverflow = "ellipsis";
+                    tdSubject.style.whiteSpace = "nowrap";
+                    tdSubject.style.maxWidth = "200px";
+                    tdSubject.title = item.title || "";
+                    tdSubject.textContent = item.title;
+
+                    const tdStatus = document.createElement("td");
+                    tdStatus.style.padding = "12px 10px";
+                    const spanSt = document.createElement("span");
+                    spanSt.className = `indicator blue`;
+                    spanSt.textContent = item.status;
+                    tdStatus.appendChild(spanSt);
+
+                    const tdPriority = document.createElement("td");
+                    tdPriority.style.padding = "12px 10px";
+                    const spanP = document.createElement("span");
+                    const prio = (item.priority || "").toLowerCase();
+                    const prioColor = prio === 'high' || prio === 'urgent' ? 'red' : prio === 'medium' ? 'orange' : 'blue';
+                    spanP.className = `indicator ${prioColor}`;
+                    spanP.textContent = item.priority || "—";
+                    tdPriority.appendChild(spanP);
+
+                    const tdDate = document.createElement("td");
+                    tdDate.style.padding = "12px 10px";
+                    tdDate.textContent = item.date ? frappe.datetime.global_date_format(item.date) : "—";
+
+                    // ASSIGNED TO — stacked avatars from assigned_users list
+                    const tdAssigned = document.createElement("td");
+                    tdAssigned.style.padding = "12px 10px";
+                    const taskAssignees = Array.isArray(item.assigned_users) ? item.assigned_users.filter(Boolean) : [];
+                    if (taskAssignees.length > 0) {
+                        const stackDiv = document.createElement("div");
+                        stackDiv.style.display = "flex";
+                        stackDiv.style.alignItems = "center";
+                        taskAssignees.slice(0, 4).forEach((email, idx) => {
+                            const initials = email.split("@")[0].substring(0, 2).toUpperCase() || "?";
+                            const circle = document.createElement("div");
+                            circle.title = email;
+                            circle.style.cssText = `width:26px;height:26px;border-radius:50%;background:#4f46e5;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;border:2px solid #fff;margin-left:${idx > 0 ? '-7px' : '0'};z-index:${10 - idx};flex-shrink:0;`;
+                            circle.textContent = initials;
+                            stackDiv.appendChild(circle);
+                        });
+                        if (taskAssignees.length > 4) {
+                            const more = document.createElement("div");
+                            more.style.cssText = `width:26px;height:26px;border-radius:50%;background:#e5e7eb;color:#374151;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;border:2px solid #fff;margin-left:-7px;z-index:0;flex-shrink:0;`;
+                            more.textContent = `+${taskAssignees.length - 4}`;
+                            stackDiv.appendChild(more);
+                        }
+                        tdAssigned.appendChild(stackDiv);
+                    } else {
+                        tdAssigned.textContent = "—";
+                    }
+
+                    tr.appendChild(tdId);
+                    tr.appendChild(tdSubject);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdPriority);
+                    tr.appendChild(tdDate);
+                    tr.appendChild(tdAssigned);
+
+                } else if (kpi_type === "calls") {
+                    // Columns: CALL LIST, SUBJECT, CUSTOMER, STATUS, START DATE & TIME, CREATED BY
+                    const tdId = document.createElement("td");
+                    tdId.style.padding = "12px 10px";
+                    const aId = document.createElement("a");
+                    aId.href = detailUrl;
+                    aId.textContent = item.name;
+                    aId.style.color = "var(--ac)";
+                    aId.style.textDecoration = "none";
+                    aId.style.fontWeight = "700";
+                    tdId.appendChild(aId);
+
+                    const tdSubject = document.createElement("td");
+                    tdSubject.style.padding = "12px 10px";
+                    tdSubject.style.overflow = "hidden";
+                    tdSubject.style.textOverflow = "ellipsis";
+                    tdSubject.style.whiteSpace = "nowrap";
+                    tdSubject.style.maxWidth = "160px";
+                    tdSubject.title = item.title || "";
+                    tdSubject.textContent = item.title;
+
+                    const tdCustomer = document.createElement("td");
+                    tdCustomer.style.padding = "12px 10px";
+                    tdCustomer.style.overflow = "hidden";
+                    tdCustomer.style.textOverflow = "ellipsis";
+                    tdCustomer.style.whiteSpace = "nowrap";
+                    tdCustomer.style.maxWidth = "140px";
+                    tdCustomer.title = item.customer || "";
+                    tdCustomer.textContent = item.customer || "—";
+
+                    const tdStatus = document.createElement("td");
+                    tdStatus.style.padding = "12px 10px";
+                    const spanSt = document.createElement("span");
+                    spanSt.className = `indicator blue`;
+                    spanSt.textContent = item.status;
+                    tdStatus.appendChild(spanSt);
+
+                    const tdDate = document.createElement("td");
+                    tdDate.style.padding = "12px 10px";
+                    tdDate.textContent = item.date || "—";
+
+                    // CREATED BY (owner)
+                    const tdOwner = document.createElement("td");
+                    tdOwner.style.padding = "12px 10px";
+                    const ownerVal = item.owner || "";
+                    if (ownerVal) {
+                        const initials = ownerVal.split("@")[0].substring(0, 2).toUpperCase();
+                        const wrapDiv = document.createElement("div");
+                        wrapDiv.style.display = "flex";
+                        wrapDiv.style.alignItems = "center";
+                        wrapDiv.style.gap = "8px";
+                        wrapDiv.title = ownerVal;
+                        wrapDiv.innerHTML = `
+                            <div style="width:26px;height:26px;border-radius:50%;background:#0369a1;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;" title="${ownerVal}">${initials}</div>
+                            <span style="font-size:12px;color:var(--m1);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${ownerVal}">${ownerVal}</span>
+                        `;
+                        tdOwner.appendChild(wrapDiv);
+                    } else {
+                        tdOwner.textContent = "—";
+                    }
+
+                    tr.appendChild(tdId);
+                    tr.appendChild(tdSubject);
+                    tr.appendChild(tdCustomer);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdDate);
+                    tr.appendChild(tdOwner);
+
+                } else if (kpi_type === "appointments") {
+                    // Columns: APPOINTMENT, CUSTOMER, STATUS, SCHEDULED TIME, PARTICIPANTS, ORGANISER
+                    const tdId = document.createElement("td");
+                    tdId.style.padding = "12px 10px";
+                    const aId = document.createElement("a");
+                    aId.href = detailUrl;
+                    aId.textContent = item.name;
+                    aId.style.color = "var(--ac)";
+                    aId.style.textDecoration = "none";
+                    aId.style.fontWeight = "700";
+                    tdId.appendChild(aId);
+
+                    const tdCustomer = document.createElement("td");
+                    tdCustomer.style.padding = "12px 10px";
+                    tdCustomer.style.overflow = "hidden";
+                    tdCustomer.style.textOverflow = "ellipsis";
+                    tdCustomer.style.whiteSpace = "nowrap";
+                    tdCustomer.style.maxWidth = "160px";
+                    tdCustomer.title = item.customer || "";
+                    tdCustomer.textContent = item.customer || "—";
+
+                    const tdStatus = document.createElement("td");
+                    tdStatus.style.padding = "12px 10px";
+                    const spanSt = document.createElement("span");
+                    const apptSt = (item.status || "").toLowerCase();
+                    spanSt.className = `indicator ${apptSt === 'closed' || apptSt === 'completed' ? 'green' : 'blue'}`;
+                    spanSt.textContent = item.status;
+                    tdStatus.appendChild(spanSt);
+
+                    // Scheduled Time
+                    const tdDate = document.createElement("td");
+                    tdDate.style.padding = "12px 10px";
+                    if (item.date) {
+                        try {
+                            const dt = new Date(item.date);
+                            tdDate.textContent = dt.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+                        } catch(e) {
+                            tdDate.textContent = item.date;
+                        }
+                    } else {
+                        tdDate.textContent = "—";
+                    }
+
+                    // PARTICIPANTS — stacked avatars from participants list
+                    const tdParticipants = document.createElement("td");
+                    tdParticipants.style.padding = "12px 10px";
+                    const participants = Array.isArray(item.participants) ? item.participants.filter(Boolean) : [];
+                    if (participants.length > 0) {
+                        const stackDiv = document.createElement("div");
+                        stackDiv.style.display = "flex";
+                        stackDiv.style.alignItems = "center";
+                        participants.slice(0, 4).forEach((email, idx) => {
+                            const initials = email.split("@")[0].substring(0, 2).toUpperCase() || "?";
+                            const circle = document.createElement("div");
+                            circle.title = email;
+                            circle.style.cssText = `width:26px;height:26px;border-radius:50%;background:#7c3aed;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;border:2px solid #fff;margin-left:${idx > 0 ? '-7px' : '0'};z-index:${10-idx};flex-shrink:0;`;
+                            circle.textContent = initials;
+                            stackDiv.appendChild(circle);
+                        });
+                        if (participants.length > 4) {
+                            const more = document.createElement("div");
+                            more.style.cssText = `width:26px;height:26px;border-radius:50%;background:#e5e7eb;color:#374151;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;border:2px solid #fff;margin-left:-7px;z-index:0;flex-shrink:0;`;
+                            more.textContent = `+${participants.length - 4}`;
+                            stackDiv.appendChild(more);
+                        }
+                        tdParticipants.appendChild(stackDiv);
+                    } else {
+                        tdParticipants.textContent = "—";
+                    }
+
+                    // ORGANISER (owner)
+                    const tdOwner = document.createElement("td");
+                    tdOwner.style.padding = "12px 10px";
+                    const orgVal = item.owner || "";
+                    if (orgVal) {
+                        const initials = orgVal.split("@")[0].substring(0, 2).toUpperCase();
+                        const wrapDiv = document.createElement("div");
+                        wrapDiv.style.display = "flex";
+                        wrapDiv.style.alignItems = "center";
+                        wrapDiv.style.gap = "6px";
+                        wrapDiv.title = orgVal;
+                        wrapDiv.innerHTML = `
+                            <div style="width:26px;height:26px;border-radius:50%;background:#059669;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;" title="${orgVal}">${initials}</div>
+                            <span style="font-size:12px;color:var(--m1);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${orgVal}">${orgVal}</span>
+                        `;
+                        tdOwner.appendChild(wrapDiv);
+                    } else {
+                        tdOwner.textContent = "—";
+                    }
+
+                    tr.appendChild(tdId);
+                    tr.appendChild(tdCustomer);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdDate);
+                    tr.appendChild(tdParticipants);
+                    tr.appendChild(tdOwner);
+                }
+
+                // Generic row click navigates to custom page detail view
+                tr.addEventListener("click", (e) => {
+                    if (e.target.tagName !== "A" && e.target.tagName !== "BUTTON" && !e.target.closest("button")) {
+                        window.location.href = detailUrl;
+                    }
+                });
+
+                tbody.appendChild(tr);
+            });
+
+            window.userTabTableOffset = offset + data.length;
+            
+            // Determine total records for this KPI
+            let totalCount = window.userTabTableOffset;
+            if (window.globalSupportData && window.globalSupportData[kpi_type] !== undefined) {
+                totalCount = window.globalSupportData[kpi_type];
+            }
+
+            const info = document.getElementById("user-table-pagination-info");
+            if (info) {
+                info.textContent = `${window.userTabTableOffset} of ${totalCount}`;
+            }
+
+            if (data.length === limit && window.userTabTableOffset < totalCount) {
+                if (loadMoreBtn) loadMoreBtn.style.display = "block";
+            } else {
+                if (loadMoreBtn) loadMoreBtn.style.display = "none";
+            }
+        }
+    });
 };			

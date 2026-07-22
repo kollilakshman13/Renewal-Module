@@ -1791,3 +1791,55 @@ def get_page_and_report_permissions():
     except Exception as e:
         frappe.logger().error(f"Error fetching page/report permissions: {str(e)}")
         return {"pages": {}, "reports": {}}
+
+
+
+import frappe
+
+@frappe.whitelist()
+def get_issue_fieldnames():
+    return [d.fieldname for d in frappe.get_meta("Issue").fields]
+
+
+import frappe
+
+@frappe.whitelist()
+def get_issue_model():
+    meta = frappe.get_meta("Issue")
+    result = []
+
+    for df in meta.fields:
+        field_data = {
+            "fieldname": df.fieldname,
+            "label": df.label,
+            "fieldtype": df.fieldtype,
+            "options": df.options,
+            "reqd": df.reqd,
+            "hidden": df.hidden,
+            "read_only": df.read_only,
+        }
+
+        # If the field is a Child Table, fetch its fields
+        if df.fieldtype == "Table" and df.options:
+            child_meta = frappe.get_meta(df.options)
+
+            child_fields = []
+            for child_df in child_meta.fields:
+                child_fields.append({
+                    "fieldname": child_df.fieldname,
+                    "label": child_df.label,
+                    "fieldtype": child_df.fieldtype,
+                    "options": child_df.options,
+                    "reqd": child_df.reqd,
+                    "hidden": child_df.hidden,
+                    "read_only": child_df.read_only,
+                })
+
+            field_data["child_table"] = {
+                "doctype": df.options,
+                "fields": child_fields
+            }
+
+        result.append(field_data)
+
+    return result

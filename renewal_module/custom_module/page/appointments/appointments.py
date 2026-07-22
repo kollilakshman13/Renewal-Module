@@ -151,9 +151,19 @@ def get_list_data(start=0, page_length=20, status=None, id=None, filters=None):
         operator = str(f[2]).lower().strip()
         field_value = f[3]
 
-        if doctype and doctype != "Appointment":
-            continue
         if not field_name:
+            continue
+
+        # if field_name == "custom_participants":
+        #     key = f"param_{param_counter}"
+        #     param_counter += 1
+        #     conditions.append(
+        #         f"EXISTS (SELECT 1 FROM `tabMultiselect Users` child WHERE child.parent = `tabAppointment`.name AND child.parenttype = 'Appointment' AND child.parentfield = 'custom_participants' AND child.user = %({key})s)"
+        #     )
+        #     values[key] = field_value
+        #     continue
+
+        if doctype and doctype != "Appointment":
             continue
 
         if "." in field_name:

@@ -1,0 +1,448 @@
+<!-- Custom Topbar -->
+<div class=" hidden">
+  <span class="tb-title">Reports</span>
+  <div class="tb-sep"></div>
+  <span class="tb-cur" id="tb-cur">Ticket Summary</span>
+
+</div>
+
+<!-- Report Navigation -->
+<div class="report-nav mb-2">
+  <div class="rnav-item active" data-report="summary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2">
+      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+    </svg>Ticket Summary</div>
+  <div class="rnav-item" data-report="sla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </svg>SLA Compliance</div>
+  <div class="rnav-item" data-report="tech"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+    </svg>Technician Performance</div>
+  <div class="rnav-item" data-report="resolution"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2">
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+    </svg>Resolution Time</div>
+  <div class="rnav-item" data-report="customer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2">
+      <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </svg>Customer-wise</div>
+</div>
+
+
+<!-- Consolidated Filter Card -->
+<div class="filter-card" style="margin-bottom: 15px;">
+  <div class="fc-row">
+    <div class="fc-filters">
+      <div class="fg" data-filter="from_date"><label class="fl">From Date</label><input class="fi filter-from-date" type="date" /></div>
+      <div class="fg" data-filter="to_date"><label class="fl">To Date</label><input class="fi filter-to-date" type="date" /></div>
+      <div class="fg" data-filter="status"><label class="fl">Status</label>
+        <div class="sw"><select class="si filter-status">
+            <option>All Statuses</option>
+            <option>Created</option>
+            <option>Open</option>
+            <option>Assigned</option>
+            <option>In Progress</option>
+            <option>Pending</option>
+            <option>On Hold</option>
+            <option>OEM Escalated</option>
+            <option>Client Input Pending</option>
+            <option>Overdue</option>
+            <option>Resolved</option>
+            <option>Duplicate</option>
+            <option>Closed</option>
+          </select></div>
+      </div>
+      <div class="fg" data-filter="sla_status"><label class="fl">SLA Status</label>
+        <div class="sw"><select class="si" id="filter-sla-status"><option>All</option><option>Met</option><option>Breached</option></select></div>
+      </div>
+      <div class="fg" data-filter="priority"><label class="fl">Priority</label>
+        <div class="sw"><select class="si filter-priority">
+            <option>All Priorities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option>
+          </select></div>
+      </div>
+      <div class="fg" data-filter="assigned"><label class="fl" id="lbl-assigned">Assigned To</label>
+        <div class="sw"><select class="si filter-assigned"><option>All Agents</option></select></div>
+      </div>
+      <div class="fg" data-filter="salesperson"><label class="fl">Salesperson</label>
+        <div class="sw"><select class="si filter-salesperson"><option>All Salespersons</option></select></div>
+      </div>
+    </div>
+    <div class="fc-sep"></div>
+    <div class="fc-right">
+      <div class="qchips">
+        <div class="qc" data-period="Today">Today</div>
+        <div class="qc" data-period="This Week">This Week</div>
+        <div class="qc sel" data-period="This Month">This Month</div>
+        <div class="qc" data-period="Quarter">Quarter</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- Content Container -->
+<div class="report-content-container">
+
+  <!-- ═══════════ R1: TICKET SUMMARY ═══════════ -->
+  <div class="report-panel on" id="rpt-summary">
+    <!-- Summary Strip -->
+    <div class="ss-grid ss-5">
+      <div class="ss-card c-blue">
+        <div class="ss-val" id="summary-total">0</div>
+        <div class="ss-label">Total Tickets</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-amber">
+        <div class="ss-val" id="summary-open">0</div>
+        <div class="ss-label">Open / Active</div>
+        <div class="ss-trend t-wn" id="summary-open-rate">0% open</div>
+      </div>
+      <div class="ss-card c-purple">
+        <div class="ss-val" id="summary-progress">0</div>
+        <div class="ss-label">OEM / Client Pend.</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-green">
+        <div class="ss-val" id="summary-resolved">0</div>
+        <div class="ss-label">Resolved</div>
+        <div class="ss-trend t-ok" id="summary-res-rate">0% rate</div>
+      </div>
+      <div class="ss-card c-red">
+        <div class="ss-val" id="summary-breached">0</div>
+        <div class="ss-label">SLA Breached</div>
+        <div class="ss-trend t-dg" id="summary-breached-trend">0 vs target</div>
+      </div>
+      
+    </div>
+
+    <!-- Table Card -->
+    <div class="table-card">
+      <div class="tc-head">
+        <div>
+          <div class="tc-title">All Tickets</div>
+          <div class="tc-meta" id="summary-records-count">0 records</div>
+        </div>
+        <div class="tc-right"><input class="search-fi table-search" type="text"
+            placeholder="Search ticket, customer…" /></div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="tbl" id="tbl-summary">
+          <thead>
+            <tr>
+              <th>Ticket ID<span class="sort-ico">⇅</span></th>
+              <th>Customer<span class="sort-ico">⇅</span></th>
+              <th>Priority<span class="sort-ico">⇅</span></th>
+              <th>Status<span class="sort-ico">⇅</span></th>
+              <th>Assigned To<span class="sort-ico">⇅</span></th>
+              <th>Created<span class="sort-ico">⇅</span></th>
+              <th>Resolved On<span class="sort-ico">⇅</span></th>
+              <th>Res. Time<span class="sort-ico">⇅</span></th>
+              <th>SLA<span class="sort-ico">⇅</span></th>
+            </tr>
+          </thead>
+          <tbody id="body-summary"></tbody>
+          <tfoot>
+            <tr>
+              <td class="tot">TOTALS</td>
+              <td colspan="2" style="font-weight:600;" id="foot-summary-desc">0 tickets</td>
+              <td style="font-weight:600;" id="foot-summary-breakdown">Open:0 · InProg:0 · Resolved:0</td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="font-weight:700;" id="foot-summary-avg">Avg: 0h</td>
+              <td id="foot-summary-sla"><span class="bdg b-ok">100% Met</span></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="pg" id="pg-summary"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ R2: SLA COMPLIANCE ═══════════ -->
+  <div class="report-panel" id="rpt-sla">
+    <!-- Summary Strip -->
+    <div class="ss-grid ss-4">
+      <div class="ss-card c-green">
+        <div class="ss-val" id="sla-card-compliance">0%</div>
+        <div class="ss-label">Overall SLA Compliance</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-red">
+        <div class="ss-val" id="sla-card-breaches">0</div>
+        <div class="ss-label">SLA Breaches</div>
+        <div class="ss-trend t-dg" id="sla-card-breaches-trend">Breached tickets</div>
+      </div>
+      <div class="ss-card c-amber">
+        <div class="ss-val" id="sla-card-duration">0h</div>
+        <div class="ss-label">Avg Breach Duration</div>
+        <div class="ss-trend t-mu"></div>
+      </div>
+      <div class="ss-card c-teal">
+        <div class="ss-val" id="sla-card-risk">0</div>
+        <div class="ss-label">At-Risk (High/Critical Active)</div>
+        <div class="ss-trend t-dg"></div>
+      </div>
+    </div>
+
+    <!-- Table Card -->
+    <div class="table-card">
+      <div class="tc-head">
+        <div>
+          <div class="tc-title">SLA Compliance Detail</div>
+          <div class="tc-meta" id="sla-records-count">0 records</div>
+        </div>
+        <div class="tc-right"><input class="search-fi table-search" type="text" placeholder="Search…" /></div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="tbl" id="tbl-sla">
+          <thead>
+            <tr>
+              <th>Ticket ID<span class="sort-ico">⇅</span></th>
+              <th>Customer<span class="sort-ico">⇅</span></th>
+              <th>Priority<span class="sort-ico">⇅</span></th>
+              <th>SLA Target<span class="sort-ico">⇅</span></th>
+              <th>Resolved At<span class="sort-ico">⇅</span></th>
+              <th>Breach By<span class="sort-ico">⇅</span></th>
+              <th>Assigned To<span class="sort-ico">⇅</span></th>
+              <th>SLA Status<span class="sort-ico">⇅</span></th>
+            </tr>
+          </thead>
+          <tbody id="body-sla"></tbody>
+          <tfoot>
+            <tr>
+              <td class="tot">TOTALS</td>
+              <td colspan="2" style="font-weight:600;" id="foot-sla-desc">0 tickets</td>
+              <td></td>
+              <td></td>
+              <td style="color:var(--dg);font-weight:700;" id="foot-sla-breaches">0 breached</td>
+              <td style="font-weight:600;" id="foot-sla-agents">0 agents</td>
+              <td id="foot-sla-status"><span class="bdg b-ok">100% Met</span></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="pg" id="pg-sla"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ R3: TECHNICIAN PERFORMANCE ═══════════ -->
+  <div class="report-panel" id="rpt-tech">
+    <!-- Summary Strip -->
+    <div class="ss-grid ss-4">
+      <div class="ss-card c-purple">
+        <div class="ss-val" id="tech-card-active">0</div>
+        <div class="ss-label">Active Technicians</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-blue">
+        <div class="ss-val" id="tech-card-assigned">0</div>
+        <div class="ss-label">Total Assigned</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-green">
+        <div class="ss-val" id="tech-card-resolution">0%</div>
+        <div class="ss-label">Team Avg Resolution Rate</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-amber">
+        <div class="ss-val" id="tech-card-csat">0 ★</div>
+        <div class="ss-label">Team Avg CSAT</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+    </div>
+
+    <!-- Table Card -->
+    <div class="table-card">
+      <div class="tc-head">
+        <div>
+          <div class="tc-title">Technician Scorecard</div>
+          <div class="tc-meta" id="tech-records-count">0 technicians</div>
+        </div>
+        <div class="tc-right"><input class="search-fi table-search" type="text" placeholder="Search technician…" />
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="tbl" id="tbl-tech">
+          <thead>
+            <tr>
+              <th>Technician<span class="sort-ico">⇅</span></th>
+              <th>Role<span class="sort-ico">⇅</span></th>
+              <th>Assigned<span class="sort-ico">⇅</span></th>
+              <th>Resolved<span class="sort-ico">⇅</span></th>
+              <th>Res. Rate<span class="sort-ico">⇅</span></th>
+              <th>Avg Time<span class="sort-ico">⇅</span></th>
+              <th>SLA Met %<span class="sort-ico">⇅</span></th>
+              <th>Breaches<span class="sort-ico">⇅</span></th>
+              <th>CSAT<span class="sort-ico">⇅</span></th>
+              <th>Score<span class="sort-ico">⇅</span></th>
+            </tr>
+          </thead>
+          <tbody id="body-tech"></tbody>
+          <tfoot>
+            <tr>
+              <td class="tot" colspan="2">TEAM TOTAL</td>
+              <td style="font-weight:700;" id="foot-tech-assigned">0</td>
+              <td style="font-weight:700;color:var(--ok);" id="foot-tech-resolved">0</td>
+              <td id="foot-tech-rate"><span class="bdg b-ok">0%</span></td>
+              <td style="font-weight:700;" id="foot-tech-avg">0h avg</td>
+              <td id="foot-tech-sla-bar"></td>
+              <td style="color:var(--wn);font-weight:700;" id="foot-tech-breaches">0 total</td>
+              <td style="font-weight:700;" id="foot-tech-csat">0 ★ avg</td>
+              <td id="foot-tech-score"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ R4: RESOLUTION TIME ═══════════ -->
+  <div class="report-panel" id="rpt-resolution">
+    <!-- Summary Strip -->
+    <div class="ss-grid ss-4">
+      <div class="ss-card c-teal">
+        <div class="ss-val" id="res-card-avg">0h</div>
+        <div class="ss-label">Avg Resolution Time</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-green">
+        <div class="ss-val" id="res-card-median">0h</div>
+        <div class="ss-label">Median Resolution</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-amber">
+        <div class="ss-val" id="res-card-longest">0h</div>
+        <div class="ss-label">Longest Resolution</div>
+        <div class="ss-trend t-wn" id="res-card-longest-ticket">No ticket</div>
+      </div>
+      <div class="ss-card c-blue">
+        <div class="ss-val" id="res-card-fcr">0%</div>
+        <div class="ss-label">1st Contact Resolution</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+    </div>
+
+    <!-- Table Card -->
+    <div class="table-card">
+      <div class="tc-head">
+        <div>
+          <div class="tc-title">Resolution Time Detail</div>
+          <div class="tc-meta" id="res-records-count">0 resolved tickets</div>
+        </div>
+        <div class="tc-right"><input class="search-fi table-search" type="text" placeholder="Search…" /></div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="tbl" id="tbl-res">
+          <thead>
+            <tr>
+              <th>Ticket ID<span class="sort-ico">⇅</span></th>
+              <th>Customer<span class="sort-ico">⇅</span></th>
+              <th>Priority<span class="sort-ico">⇅</span></th>
+              <th>Channel<span class="sort-ico">⇅</span></th>
+              <th>Created<span class="sort-ico">⇅</span></th>
+              <th>Resolved At<span class="sort-ico">⇅</span></th>
+              <th>Res. Time<span class="sort-ico">⇅</span></th>
+              <th>Assigned To<span class="sort-ico">⇅</span></th>
+              <th>SLA<span class="sort-ico">⇅</span></th>
+              <th>1st Contact<span class="sort-ico">⇅</span></th>
+            </tr>
+          </thead>
+          <tbody id="body-res"></tbody>
+          <tfoot>
+            <tr>
+              <td class="tot">TOTALS</td>
+              <td colspan="4" style="font-weight:600;" id="foot-res-desc">0 resolved tickets</td>
+              <td></td>
+              <td style="font-weight:700;" id="foot-res-times">Avg:0h · Med:0h</td>
+              <td style="font-weight:600;" id="foot-res-agents">0 agents</td>
+              <td id="foot-res-sla"><span class="bdg b-ok">100% Met</span></td>
+              <td id="foot-res-fcr"><span class="bdg b-ac">0% FCR</span></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="pg" id="pg-res"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ R5: CUSTOMER-WISE ═══════════ -->
+  <div class="report-panel" id="rpt-customer">
+    <!-- Summary Strip -->
+    <div class="ss-grid ss-4">
+      <div class="ss-card c-blue">
+        <div class="ss-val" id="cust-card-active">0</div>
+        <div class="ss-label">Active Customers</div>
+        <div class="ss-trend t-ok"></div>
+      </div>
+      <div class="ss-card c-amber">
+        <div class="ss-val" id="cust-card-top">-</div>
+        <div class="ss-label">Top Ticket Source</div>
+        <div class="ss-trend t-wn" id="cust-card-top-tickets">0 tickets</div>
+      </div>
+      <div class="ss-card c-green">
+        <div class="ss-val" id="cust-card-best">-</div>
+        <div class="ss-label">Best SLA Compliance</div>
+        <div class="ss-trend t-ok" id="cust-card-best-pct">0% met</div>
+      </div>
+      <div class="ss-card c-red">
+        <div class="ss-val" id="cust-card-worst">-</div>
+        <div class="ss-label">Most SLA Breaches</div>
+        <div class="ss-trend t-dg" id="cust-card-worst-breaches">0 breaches</div>
+      </div>
+    </div>
+
+    <!-- Table Card -->
+    <div class="table-card">
+      <div class="tc-head">
+        <div>
+          <div class="tc-title">Customer-wise Summary</div>
+          <div class="tc-meta" id="cust-records-count">0 customers · sorted by total tickets</div>
+        </div>
+        <div class="tc-right"><input class="search-fi table-search" type="text" placeholder="Search customer…" /></div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="tbl" id="tbl-cust">
+          <thead>
+            <tr>
+              <th>Customer<span class="sort-ico">⇅</span></th>
+              <th>Total Tickets<span class="sort-ico">⇅</span></th>
+              <th>Open<span class="sort-ico">⇅</span></th>
+              <th>Resolved<span class="sort-ico">⇅</span></th>
+              <th>Res. Rate<span class="sort-ico">⇅</span></th>
+              <th>SLA Met %<span class="sort-ico">⇅</span></th>
+              <th>SLA Breaches<span class="sort-ico">⇅</span></th>
+              <th>Avg Res. Time<span class="sort-ico">⇅</span></th>
+              <th>CSAT<span class="sort-ico">⇅</span></th>
+            </tr>
+          </thead>
+          <tbody id="body-cust"></tbody>
+          <tfoot>
+            <tr>
+              <td class="tot" id="foot-cust-count">0 customers</td>
+              <td style="font-weight:700;" id="foot-cust-total">0</td>
+              <td style="font-weight:700;color:var(--wn);" id="foot-cust-open">0</td>
+              <td style="font-weight:700;color:var(--ok);" id="foot-cust-resolved">0</td>
+              <td id="foot-cust-rate"><span class="bdg b-ok">0%</span></td>
+              <td id="foot-cust-sla"><span class="bdg b-wn">0% avg</span></td>
+              <td style="color:var(--dg);font-weight:700;" id="foot-cust-breaches">0</td>
+              <td style="font-weight:700;" id="foot-cust-avg">0h avg</td>
+              <td style="font-weight:700;" id="foot-cust-csat">0 ★ avg</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="pg" id="pg-cust"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Toast Container -->
+<div class="toast-box h" id="toast-el"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+    <polyline points="20 6 9 17 4 12" />
+  </svg><span id="toast-msg">Done</span></div>
