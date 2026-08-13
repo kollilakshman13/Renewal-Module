@@ -343,7 +343,7 @@
               </div>
 
             </div>
-            <div class="desc-body collapsed" id="d-scope-body-wrap" style="padding:16px 20px;">
+            <div class="desc-body collapsed" id="d-scope-body-wrap">
               <div id="d-scope-editor-container" class="resolution-editor-container">
                 <div id="d-scope-editor-field"></div>
                 <div id="d-scope-buttons" class="mt-2 gap-2 d-none">
@@ -1213,7 +1213,7 @@
     <div class="sr esc-step-indicator" data-step="4">
       <div class="sr-num esc-step-num">4</div>
       <div>
-        <div class="sr-lbl">Status & notes</div>
+        <div class="sr-lbl">Status & Description</div>
         <div class="sr-sub">State & comm. log</div>
       </div>
       <div class="sr-bar"></div>
@@ -1222,7 +1222,7 @@
     <div class="sr esc-step-indicator" data-step="5">
       <div class="sr-num esc-step-num">5</div>
       <div>
-        <div class="sr-lbl">Review & submit</div>
+        <div class="sr-lbl">Notes & submit</div>
         <div class="sr-sub">Confirm & raise</div>
       </div>
       <div class="sr-bar"></div>

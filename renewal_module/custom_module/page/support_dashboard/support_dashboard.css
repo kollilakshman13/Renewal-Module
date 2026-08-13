@@ -399,7 +399,6 @@ body[data-route^="support-dashboard"] {
 }
 
 [data-route="support-dashboard"] .db-te1-wrap .kpi-val {
-    font-family: var(--fh);
     font-size: 26px;
     font-weight: 800;
     color: var(--tx);

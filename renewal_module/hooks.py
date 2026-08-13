@@ -104,9 +104,10 @@ page_js = {
 # }
 
 role_home_page = {
-    "Customer": "/me",
-    # Redirect users with the "Customer" role to the /me page
+    "Customer": "customer-portal"
 }
+
+get_website_user_home_page = "customer_portal.api.get_website_user_home_page"
 
 #when the custom pages to redirect after login
 #auth_hooks = ["renewal_module.api.redirect_after_login"]

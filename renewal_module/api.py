@@ -1417,36 +1417,36 @@ import frappe
 #         frappe.local.response["home_page"] = "/app/support-dashboard-te-1"
 
 def redirect_after_login(login_manager=None):
-    """Redirect after login based on user roles — works reliably on Desk."""
-    
+    """Redirect after login based on user roles — works reliably on Desk and Portal."""
     user = frappe.session.user
-    roles = frappe.get_roles(user)
+    if not user or user == "Guest":
+        return
 
-    # Debug Log
+    roles = frappe.get_roles(user)
     frappe.logger().info(f"[redirect_after_login] user={user} roles={roles}")
 
-    # List of roles allowed to redirect
+    skip_redirect_roles = ["System Manager", "Administrator"]
+    if user == "Administrator" or any(role in roles for role in skip_redirect_roles):
+        return
+
+    if "Customer" in roles:
+        frappe.local.flags.redirect_location = "/customer-portal"
+        frappe.response["location"] = "/customer-portal"
+        frappe.local.response["home_page"] = "/customer-portal"
+        frappe.cache.hset("home_page", user, "customer-portal")
+        return
+
     tech_support_roles = [
         "L1 - Tech Support",
         "Tech Support",
         "L2 - Tech Support",
         "L3 - Tech Support"
     ]
-
     sales_roles = [
         "Sales User",
         "Sales Manager"
     ]
 
-    # Roles/users that should keep default Desk home page
-    skip_redirect_roles = [
-        "System Manager",
-    ]
-
-    if user == "Administrator" or "Administrator" in roles or any(role in roles for role in skip_redirect_roles):
-        return
-
-    # If user has any of these roles → redirect
     if any(role in roles for role in tech_support_roles):
         frappe.local.response["home_page"] = "/app/support-dashboard-te-1"
     elif any(role in roles for role in sales_roles):
@@ -1467,6 +1467,9 @@ def _get_role_based_home_page_slug(user=None):
     if user == "Administrator" or "Administrator" in roles or "System Manager" in roles:
         return None
 
+    if "Customer" in roles:
+        return "customer-portal"
+
     tech_support_roles = {
         "L1 - Tech Support",
         "Tech Support",
@@ -1485,15 +1488,13 @@ def _get_role_based_home_route(user=None):
     slug = _get_role_based_home_page_slug(user)
     if not slug:
         return None
+    if slug == "customer-portal":
+        return "/customer-portal"
     # Frappe v16 desk pages are served under /app/<route>.
     return "/app/" + slug.strip("/")
 
 def apply_role_home_page_in_boot(bootinfo):
-    """Boot hook: set role-specific home page only for targeted roles.
-
-    For all other users, preserve Frappe's native desk home_page behavior.
-    Frappe v16 boot flow still treats "desktop" as the safe fallback token.
-    """
+    """Boot hook: set role-specific home page only for targeted roles."""
     user = frappe.session.user
     roles = frappe.get_roles(user) if user and user != "Guest" else []
 
@@ -1505,9 +1506,9 @@ def apply_role_home_page_in_boot(bootinfo):
     target_slug = _get_role_based_home_page_slug()
     if target_slug:
         bootinfo.home_page = target_slug
-        # Expose the full route on bootinfo so very-early client scripts
-        # (before localStorage or user roles are ready) can redirect reliably.
         bootinfo.role_home_route = _get_role_based_home_route(user)
+        if target_slug == "customer-portal" and hasattr(bootinfo, "user"):
+            bootinfo.user.home_page = "/customer-portal"
     # elif bootinfo.get("home_page") == "Workspaces":
     #     # Normalize legacy custom value to Frappe-safe default token.
     #     bootinfo.home_page = "desktop"

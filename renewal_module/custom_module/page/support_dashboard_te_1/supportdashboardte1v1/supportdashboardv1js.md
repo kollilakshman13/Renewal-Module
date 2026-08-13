@@ -41,7 +41,7 @@ class SupportDashboard {
 			console.error("❌ support-page-content not found");
 			return;
 		}
-		$content.empty().append(frappe.support_dashboard_page_template.body);
+		$content.empty().append(frappe.render_template("support_dashboard_te_1", {}));
 		this.setActiveSidebar();
 		this.fetch_ticket_counts();
 		this.loadIssue();

@@ -49,9 +49,9 @@
   color: var(--ct-ink);
   -webkit-font-smoothing: antialiased;
   line-height: 1.45;
-  background: var(--ct-bg);
+  /* background: var(--ct-bg); */
   min-height: 100vh;
-  padding: 28px 32px;
+  /* padding: 28px 32px; */
 }
 
 .ct-root * {
@@ -145,7 +145,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  align-items: center;
+  /* align-items: center; */
 }
 
 /* Left controls */
@@ -1177,9 +1177,9 @@
    RESPONSIVE
    ============================================================ */
 @media (max-width: 1024px) {
-  .ct-root {
+  /* .ct-root {
     padding: 20px 18px;
-  }
+  } */
 
   .ct-stats {
     grid-template-columns: repeat(2, 1fr);
@@ -1201,9 +1201,9 @@
 }
 
 @media (max-width: 640px) {
-  .ct-root {
+  /* .ct-root {
     padding: 14px 12px;
-  }
+  } */
 
   .ct-stats {
     grid-template-columns: 1fr 1fr;

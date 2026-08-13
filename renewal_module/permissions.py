@@ -48,12 +48,35 @@ def _get_docshare_condition(doctype: str, user: str) -> str:
     )
 
 
-def issue_has_permission(doc, ptype, user):
+def issue_has_permission(doc, ptype="read", user=None):
+    if not user:
+        user = frappe.session.user
 
-    # System Manager → full access
-    # Check if user has at least one of these roles
-    user_roles = frappe.get_roles(user)
-    if any(role in user_roles for role in ["System Manager", "Arya - Accounts Manager", "Renewal Manager"]):
+    if isinstance(doc, str):
+        try:
+            doc = frappe.get_doc("Issue", doc)
+        except Exception:
+            return False
+
+    user_roles = set(frappe.get_roles(user))
+
+    # 1. Skip check: System Manager, Arya - Accounts Manager, Renewal Manager get full access
+    # (Kept first so if a user has both System Manager and Sales User, they get full access)
+    skip_roles = {"System Manager", "Arya - Accounts Manager", "Renewal Manager"}
+    if user_roles & skip_roles:
+        return True
+
+    # 2. Target check: Only apply restrictions if user has one of the target roles.
+    # All remaining roles skip this restriction logic.
+    target_roles = {
+        "L1 - Tech Support",
+        "L2 - Tech Support",
+        "L3 - Tech Support",
+        "Tech Support",
+        "Sales User",
+        "Sales Manager",
+    }
+    if not (user_roles & target_roles):
         return True
 
     # Direct user match on key fields
@@ -144,11 +167,24 @@ def issue_permission_query(user):
     Uses safe parameterization with frappe.db.escape().
     """
 
-    # System Manager → no restriction
-    # if "System Manager" in frappe.get_roles(user):
-    #     return ""
-    user_roles = frappe.get_roles(user)
-    if any(role in user_roles for role in ["System Manager", "Arya - Accounts Manager", "Renewal Manager"]):
+    user_roles = set(frappe.get_roles(user))
+
+    # 1. Skip check: System Manager, Arya - Accounts Manager, Renewal Manager get no SQL restriction
+    skip_roles = {"System Manager", "Arya - Accounts Manager", "Renewal Manager"}
+    if user_roles & skip_roles:
+        return ""
+
+    # 2. Target check: Only apply SQL restriction if user has one of the target roles.
+    # All remaining roles skip this restriction query.
+    target_roles = {
+        "L1 - Tech Support",
+        "L2 - Tech Support",
+        "L3 - Tech Support",
+        "Tech Support",
+        "Sales User",
+        "Sales Manager",
+    }
+    if not (user_roles & target_roles):
         return ""
 
     # Get employee from user
@@ -266,8 +302,21 @@ def issue_permission_query_legacy(user):
     Use issue_permission_query() for new code instead.
     """
 
-    # System Manager → no restriction
-    if "System Manager" in frappe.get_roles(user):
+    user_roles = set(frappe.get_roles(user))
+
+    skip_roles = {"System Manager", "Arya - Accounts Manager", "Renewal Manager"}
+    if user_roles & skip_roles:
+        return ""
+
+    target_roles = {
+        "L1 - Tech Support",
+        "L2 - Tech Support",
+        "L3 - Tech Support",
+        "Tech Support",
+        "Sales User",
+        "Sales Manager",
+    }
+    if not (user_roles & target_roles):
         return ""
 
     # Get employee from user

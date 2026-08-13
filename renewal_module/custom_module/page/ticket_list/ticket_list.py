@@ -6,11 +6,11 @@ from frappe.utils import now_datetime, flt, getdate, get_datetime
 # pyrefly: ignore [missing-import]
 from renewal_module.renewal_module.report.sales_based_on_timespan.test_timespan import add_to_date, get_timespan_date_range
 # pyrefly: ignore [missing-import]
-from renewal_module.permissions import issue_permission_query
+from renewal_module.permissions import issue_permission_query, issue_has_permission
 
 
 @frappe.whitelist()
-def get_dashboard_tickets(start=0, page_length=200, status=None, priority=None, working_agent=None, search=None, filters=None):
+def get_dashboard_tickets(start=0, page_length=200, status=None, priority=None, working_agent=None, search=None, filters=None, ticket_type=None):
 	"""Dashboard list data for ticket_list page."""
 	return get_list_data(
 		start=start,
@@ -20,11 +20,12 @@ def get_dashboard_tickets(start=0, page_length=200, status=None, priority=None, 
 		working_agent=working_agent,
 		search=search,
 		filters=filters,
+		ticket_type=ticket_type,
 	)
 
 
 @frappe.whitelist()
-def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, filters=None):
+def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, filters=None, ticket_type=None):
 	"""
 	Returns accurate KPI counts for the ticket_list dashboard,
 	fully constrained by user permissions and the exact role metrics:
@@ -40,7 +41,8 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 		priority=priority,
 		working_agent=working_agent,
 		search=search,
-		filters=filters
+		filters=filters,
+		ticket_type=ticket_type
 	)
 
 	# Statuses that count as "open / active"
@@ -240,12 +242,23 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 			call_owner_condition = "owner = %(call_agent_single)s"
 			call_values["call_agent_single"] = agent_list
 
+	call_type_join = ""
+	call_type_where = ""
+	if ticket_type == "Internal":
+		call_type_join = " JOIN `tabIssue` ON `tabIssue`.`name` = `tabCall List`.`reference_to` AND `tabCall List`.`reference` = 'Issue' "
+		call_type_where = " AND `tabIssue`.`ticket_type` = 'Internal' "
+	elif ticket_type == "External":
+		call_type_join = " JOIN `tabIssue` ON `tabIssue`.`name` = `tabCall List`.`reference_to` AND `tabCall List`.`reference` = 'Issue' "
+		call_type_where = " AND (`tabIssue`.`ticket_type` = 'External' OR `tabIssue`.`ticket_type` IS NULL OR `tabIssue`.`ticket_type` = '') "
+
 	pending_calls_vals = dict(call_values)
 	pending_calls = frappe.db.sql(
 		f"""
 		SELECT COUNT(*) FROM `tabCall List`
-		WHERE status = 'Scheduled'
-		  AND {call_owner_condition}
+		{call_type_join}
+		WHERE `tabCall List`.`status` = 'Scheduled'
+		  AND `tabCall List`.{call_owner_condition}
+		  {call_type_where}
 		""",
 		pending_calls_vals
 	)[0][0]
@@ -254,9 +267,11 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 	calls_today = frappe.db.sql(
 		f"""
 		SELECT COUNT(*) FROM `tabCall List`
-		WHERE status = 'Scheduled'
-		  AND {call_owner_condition}
-		  AND DATE(start_date) = CURDATE()
+		{call_type_join}
+		WHERE `tabCall List`.`status` = 'Scheduled'
+		  AND `tabCall List`.{call_owner_condition}
+		  AND DATE(`tabCall List`.`start_date`) = CURDATE()
+		  {call_type_where}
 		""",
 		calls_today_vals
 	)[0][0]
@@ -314,7 +329,7 @@ def get_ticket_detail(issue_name):
 	if not issue_name:
 		frappe.throw("Issue name is required")
 
-	if not frappe.has_permission("Issue", "read", issue_name):
+	if not (issue_has_permission(issue_name, "read", frappe.session.user) or frappe.has_permission("Issue", "read", issue_name)):
 		frappe.throw("Not permitted", frappe.PermissionError)
 
 	ensure_technician_visit_doctype()
@@ -827,6 +842,7 @@ def get_ticket_detail(issue_name):
 		"has_l3_assigned": has_l3_assigned,
 		"active_renewals": active_renewals,
 		"name": issue.name,
+		"ticket_type": issue.get("ticket_type") or "External",
 		"subject": issue.subject,
 		"status": issue.status,
 		"priority": issue.priority,
@@ -846,6 +862,15 @@ def get_ticket_detail(issue_name):
 		"raised_by_details": raised_by_details,
 		"sales_person_details": sales_person_details,
 		"custom_query_type": issue.get("custom_query_type") or issue.get("issue_type"),
+		"category": issue.get("category") or issue.get("custom_query_type"),
+		"sub_category": issue.get("sub_category"),
+		"impact": issue.get("impact"),
+		"employee_id": issue.get("employee_id"),
+		"person_name": issue.get("person_name"),
+		"location": issue.get("location") or issue.get("custom_location"),
+		"contact_email": issue.get("contact_email"),
+		"contact_number": issue.get("contact_number"),
+		"department": issue.get("department"),
 		"custom_support_type": issue.get("custom_support_type"),
 		"description": issue.description or "",
 		"creation": issue.creation,
@@ -1030,9 +1055,17 @@ def is_task_shared_with_user(task_name, user):
 
     return False
 
-def build_ticket_query_conditions(status=None, priority=None, working_agent=None, search=None, filters=None):
+def build_ticket_query_conditions(status=None, priority=None, working_agent=None, search=None, filters=None, ticket_type=None):
 	conditions = ["1=1"]
 	values = {}
+
+	# ── Ticket Type filter ────────────────────────────────────────────────────
+	# "External" (or no selection) shows tickets where ticket_type is 'External' OR blank/NULL
+	# "Internal" shows only explicitly Internal tickets
+	if ticket_type == "Internal":
+		conditions.append("ticket_type = 'Internal'")
+	elif ticket_type == "External":
+		conditions.append("(ticket_type = 'External' OR ticket_type IS NULL OR ticket_type = '')")
 
 	current_user = frappe.session.user
 	permission_filter = issue_permission_query(current_user)
@@ -1174,13 +1207,13 @@ def build_ticket_query_conditions(status=None, priority=None, working_agent=None
 				for k, v in kwargs.items():
 					values[k] = v
 
-			if operator in ("=", "=="):
+			if operator in ("=", "==", "equals", "is"):
 				if field == "sales_person" and val == current_user:
 					conditions.append(f"(`sales_person` = %({key})s OR `owner` = %({key})s)")
 					values[key] = val
 				else:
 					field_condition(f"`{field}` = %({key})s", **{key: val})
-			elif operator in ("!=", "<>", "not equals"):
+			elif operator in ("!=", "<>", "not equals", "not equal", "is not"):
 				field_condition(f"`{field}` != %({key})s", **{key: val})
 			elif operator in ("like", "contains"):
 				if field == "_assign" and current_user in val:
@@ -1266,7 +1299,7 @@ def build_ticket_query_conditions(status=None, priority=None, working_agent=None
 
 
 @frappe.whitelist()
-def get_list_data(start=0, page_length=20, status=None, priority=None, working_agent=None, search=None, filters=None):
+def get_list_data(start=0, page_length=20, status=None, priority=None, working_agent=None, search=None, filters=None, ticket_type=None):
 	start = int(start or 0)
 	page_length = int(page_length or 20)
 
@@ -1275,7 +1308,8 @@ def get_list_data(start=0, page_length=20, status=None, priority=None, working_a
 		priority=priority,
 		working_agent=working_agent,
 		search=search,
-		filters=filters
+		filters=filters,
+		ticket_type=ticket_type,
 	)
 
 	where_clause = " AND ".join(conditions)
@@ -1299,7 +1333,8 @@ def get_list_data(start=0, page_length=20, status=None, priority=None, working_a
 	issues = frappe.db.sql(
 		f"""
 		SELECT name, subject, priority, status, customer, custom_query_type,
-		       working_agent, creation, sla_resolution_by, agreement_status, modified, _comments, _assign
+		       working_agent, creation, sla_resolution_by, agreement_status, modified, _comments, _assign,
+		       ticket_type
 		FROM `tabIssue`
 		WHERE {where_clause}
 		ORDER BY modified DESC
@@ -1758,7 +1793,8 @@ def update_working_agent(issue_name, working_agent):
     if not issue_name:
         frappe.throw("Issue Name is required")
 
-    frappe.has_permission("Issue", "write", throw=True)
+    if not (issue_has_permission(issue_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", issue_name)):
+        frappe.throw("Not permitted", frappe.PermissionError)
 
     # Read the current working_agent AND status BEFORE overwriting
     current_data = frappe.db.get_value(
@@ -1964,7 +2000,24 @@ def get_cc_emails(issue):
         cc_emails.append(get_user_email(user_id))
         cc_emails.extend(get_user_chain_emails(user_id))
 
-    # De-duplicate, preserve order
+    # Fetch emails of employees with MD / Managing Director designation to exclude them
+    md_employees = frappe.db.get_all(
+        "Employee",
+        filters={"designation": ["in", ["Director", "MD"]]},
+        fields=["company_email", "personal_email", "user_id"],
+    )
+    excluded_emails = set()
+    for emp in md_employees:
+        if emp.get("company_email"):
+            excluded_emails.add(emp["company_email"].strip().lower())
+        if emp.get("personal_email"):
+            excluded_emails.add(emp["personal_email"].strip().lower())
+        if emp.get("user_id"):
+            u_email = get_user_email(emp["user_id"])
+            if u_email:
+                excluded_emails.add(u_email.strip().lower())
+
+    # De-duplicate, preserve order, and exclude MD emails
     seen = set()
     cleaned = []
     for email in cc_emails:
@@ -1972,7 +2025,7 @@ def get_cc_emails(issue):
         if not email:
             continue
         key = email.lower()
-        if key in seen:
+        if key in excluded_emails or key in seen:
             continue
         seen.add(key)
         cleaned.append(email)
@@ -2181,6 +2234,70 @@ def search_supplier_ignore_permissions(doctype, txt, searchfield, start, page_le
 
 
 @frappe.whitelist()
+def create_issue_ticket(doc_data):
+	"""
+	Create an Issue document from the new ticket wizard.
+	Handles Internal tickets where 'customer' field is mandatory on Issue doctype but not required for internal operations.
+	"""
+	import json
+	if isinstance(doc_data, str):
+		doc_data = json.loads(doc_data)
+
+	ticket_type = doc_data.get("ticket_type") or "External"
+	contacts = doc_data.pop("issue_contact_list", None) or []
+	renewals = doc_data.pop("active_renewals", None) or []
+
+	doc = frappe.new_doc("Issue")
+	doc.update(doc_data)
+	doc.ticket_type = ticket_type
+
+	if contacts:
+		for c in contacts:
+			doc.append("issue_contact_list", c)
+
+	if renewals:
+		for r in renewals:
+			doc.append("active_renewals", r)
+
+	ignore_mand = False
+	if ticket_type == "Internal":
+		ignore_mand = True
+		if not doc.customer:
+			internal_cust = frappe.db.get_value("Customer", {"customer_name": "Internal"}, "name") or frappe.db.get_value("Customer", {"name": "Internal"}, "name")
+			if internal_cust:
+				doc.customer = internal_cust
+
+	doc.insert(ignore_mandatory=ignore_mand, ignore_permissions=True)
+
+	# Explicitly sync category, sub_category, and internal fields to tabIssue
+	fields_to_sync = {
+		"ticket_type": ticket_type,
+		"employee_id": doc_data.get("employee_id"),
+		"person_name": doc_data.get("person_name"),
+		"location": doc_data.get("location"),
+		"contact_email": doc_data.get("contact_email"),
+		"contact_number": doc_data.get("contact_number"),
+		"category": doc_data.get("category"),
+		"sub_category": doc_data.get("sub_category"),
+		"impact": doc_data.get("impact"),
+		"custom_query_type": doc_data.get("category") or doc_data.get("custom_query_type"),
+		"issue_type": doc_data.get("category") or doc_data.get("issue_type"),
+	}
+
+	for field_name, val in fields_to_sync.items():
+		if val is not None and str(val).strip():
+			try:
+				frappe.db.set_value("Issue", doc.name, field_name, str(val).strip())
+				setattr(doc, field_name, str(val).strip())
+			except Exception as e:
+				frappe.log_error(f"Error setting field {field_name}: {e}", "Issue Creation")
+
+	frappe.db.commit()
+
+	return doc.as_dict()
+
+
+@frappe.whitelist()
 def create_vendor_escalation(doc_data):
 	"""Create a Vendor Escalation document ignoring user permissions."""
 	import json
@@ -2375,7 +2492,7 @@ def save_ticket_checklist_state(ticket_name, checklist_state):
 	if not ticket_name or not checklist_state:
 		frappe.throw("Ticket name and checklist state are required")
 	
-	if not frappe.has_permission("Issue", "write", doc=ticket_name):
+	if not (issue_has_permission(ticket_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", doc=ticket_name)):
 		frappe.throw("Not permitted to write to this Issue", frappe.PermissionError)
 		
 	frappe.db.set_value("Issue", ticket_name, "custom_checklist_state", checklist_state, update_modified=True)
@@ -2437,6 +2554,80 @@ def get_customer_contacts(customer):
 	)
 
 
+def format_custom_time_slot(val):
+	if not val:
+		return ""
+	val_str = str(val).strip()
+	if not val_str:
+		return ""
+	import re
+	if re.search(r'am|pm', val_str, re.IGNORECASE):
+		return re.sub(r'\s*(am|pm)', lambda m: " " + m.group(1).upper(), val_str, flags=re.IGNORECASE)
+	match = re.match(r'^(\d{1,2})(?::(\d{2}))?$', val_str)
+	if match:
+		hrs = int(match.group(1))
+		mins = match.group(2) if match.group(2) else "00"
+		if 0 <= hrs <= 23:
+			period = "AM"
+			display_hrs = hrs
+			if hrs >= 12:
+				period = "PM"
+				if hrs > 12:
+					display_hrs = hrs - 12
+			elif hrs == 0:
+				display_hrs = 12
+			elif 1 <= hrs <= 7:
+				period = "PM"
+			return f"{display_hrs}:{mins} {period}"
+	return val_str
+
+
+def format_custom_duration(val):
+	if not val:
+		return ""
+	val_str = str(val).strip()
+	if not val_str:
+		return ""
+	import re
+	if re.search(r'[-/]|half|full', val_str, re.IGNORECASE):
+		return val_str
+
+	if re.match(r'^\d+(\.\d+)?$', val_str):
+		num = float(val_str)
+		if num == 1:
+			return "1 hour"
+		elif 0 < num <= 12:
+			num_str = str(int(num)) if num.is_integer() else str(num)
+			return f"{num_str} hours"
+		elif num > 12:
+			num_str = str(int(num)) if num.is_integer() else str(num)
+			return f"{num_str} mins"
+
+	lower = val_str.lower()
+	d_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:days?|d)(?=\d|\s|$)', lower)
+	h_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?=\d|\s|$)', lower)
+	m_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)(?=\d|\s|$)', lower)
+
+	parts = []
+	if d_match:
+		d = float(d_match.group(1))
+		d_str = str(int(d)) if d.is_integer() else str(d)
+		parts.append("1 day" if d == 1 else f"{d_str} days")
+	if h_match:
+		h = float(h_match.group(1))
+		h_str = str(int(h)) if h.is_integer() else str(h)
+		parts.append("1 hour" if h == 1 else f"{h_str} hours")
+	if m_match:
+		m = float(m_match.group(1))
+		m_str = str(int(m)) if m.is_integer() else str(m)
+		parts.append("1 min" if m == 1 else f"{m_str} mins")
+
+	if parts:
+		return " ".join(parts)
+
+	return val_str
+
+
 @frappe.whitelist()
 def create_technician_visit(doc_data, name=None):
 	"""Creates or updates a Technician Visit document, enforcing write permission on the linked Issue."""
@@ -2448,11 +2639,16 @@ def create_technician_visit(doc_data, name=None):
 	if not issue_name:
 		frappe.throw(frappe._("Issue reference is required"))
 
-	# Enforce authorization: user must have write permission on the Issue
-	frappe.has_permission("Issue", "write", doc=issue_name, throw=True)
+	if not (issue_has_permission(issue_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", doc=issue_name)):
+		frappe.throw("Not permitted", frappe.PermissionError)
 
 	# Ensure the DocType and database schema are synchronized
 	ensure_technician_visit_doctype()
+
+	if doc_data.get("time_slot"):
+		doc_data["time_slot"] = format_custom_time_slot(doc_data["time_slot"])
+	if doc_data.get("estimated_duration"):
+		doc_data["estimated_duration"] = format_custom_duration(doc_data["estimated_duration"])
 
 	tech_fullname = frappe.db.get_value("User", doc_data.get("assigned_technician"), "full_name") or doc_data.get("assigned_technician")
 

@@ -67,39 +67,46 @@ def get_contact_list(start=0, page_length=20, search_txt=None, filter_type="All"
 					field = f.get("fieldname") or f.get("field") or ""
 					operator = (f.get("operator") or "=").lower()
 					val = f.get("value")
-				elif isinstance(f, (list, tuple)) and len(f) >= 3:
-					# Standard operator candidates to locate index dynamically
-					op_candidates = ["=", "!=", "like", "not like", "in", "not in", "between", "is", ">", "<", ">=", "<=", "==", "<>", "contains", "not like", "does not contain", "after", "before", "on or after", "on or before", "timespan"]
-					
-					op_idx = -1
-					for i, val_item in enumerate(f):
-						if isinstance(val_item, str) and val_item.lower() in op_candidates:
-							op_idx = i
-							break
-					
-					if op_idx != -1:
-						field = f[op_idx - 1]
-						operator = f[op_idx].lower()
-						first_val = f[op_idx + 1]
-						if operator == "between":
-							if isinstance(first_val, (list, tuple)):
-								val = first_val
-							elif isinstance(first_val, str) and "," in first_val:
-								val = [v.strip() for v in first_val.split(",")]
-							elif op_idx + 2 < len(f):
-								val = [first_val, f[op_idx + 2]]
+				elif isinstance(f, (list, tuple)):
+					if len(f) == 4:
+						_, field, operator, val = f
+					elif len(f) == 3:
+						field, operator, val = f[0], f[1], f[2]
+					else:
+						# Standard operator candidates to locate index dynamically
+						op_candidates = ["=", "!=", "like", "not like", "in", "not in", "between", "is", ">", "<", ">=", "<=", "==", "<>", "contains", "does not contain", "after", "before", "on or after", "on or before", "timespan", "fiscal year", "equals", "not equals", "nin"]
+						op_idx = -1
+						for i, val_item in enumerate(f):
+							if isinstance(val_item, str) and val_item.lower() in op_candidates:
+								op_idx = i
+								break
+						
+						if op_idx != -1:
+							field = f[op_idx - 1]
+							operator = f[op_idx]
+							first_val = f[op_idx + 1]
+							if str(operator).lower() == "between":
+								if isinstance(first_val, (list, tuple)):
+									val = first_val
+								elif isinstance(first_val, str) and "," in first_val:
+									val = [v.strip() for v in first_val.split(",")]
+								elif op_idx + 2 < len(f):
+									val = [first_val, f[op_idx + 2]]
+								else:
+									val = first_val
 							else:
 								val = first_val
 						else:
-							val = first_val
-					else:
-						field = f[-3]
-						operator = (f[-2] or "=").lower()
-						val = f[-1]
+							field = f[-3]
+							operator = (f[-2] or "=")
+							val = f[-1]
 				else:
 					continue
 			except Exception as e:
 				frappe.log_error(f"Error processing filter {f}: {str(e)}")
+				continue
+
+			if not field:
 				continue
 
 			if "." in field:
@@ -112,6 +119,7 @@ def get_contact_list(start=0, page_length=20, search_txt=None, filter_type="All"
 			}
 			field = field_mapping.get(field.lower(), field)
 
+			operator = (operator or "=").lower()
 			key = f"f_{field}_{len(values)}"
 			child_table = get_child_table_for_field(parent_doctype, field)
 
@@ -194,13 +202,25 @@ def get_contact_list(start=0, page_length=20, search_txt=None, filter_type="All"
 
 				elif operator == "fiscal year":
 					if val:
-						fy = frappe.db.get_value("Fiscal Year", val, ["year_start_date", "year_end_date"], as_dict=True)
-						if fy:
+						fy_start, fy_end = None, None
+						if isinstance(val, (list, tuple)) and len(val) == 2:
+							fy_start, fy_end = val[0], val[1]
+						elif isinstance(val, str) and "," in val:
+							parts = [v.strip() for v in val.split(",")]
+							if len(parts) == 2:
+								fy_start, fy_end = parts[0], parts[1]
+						
+						if not fy_start or not fy_end:
+							fy = frappe.db.get_value("Fiscal Year", str(val), ["year_start_date", "year_end_date"], as_dict=True)
+							if fy:
+								fy_start, fy_end = fy.year_start_date, fy.year_end_date
+
+						if fy_start and fy_end:
 							start_key = f"{key}_start"
 							end_key = f"{key}_end"
 							add_condition(
 								f"`{field}` BETWEEN %({start_key})s AND %({end_key})s",
-								**{start_key: fy.year_start_date, end_key: fy.year_end_date}
+								**{start_key: fy_start, end_key: fy_end}
 							)
 
 				elif operator == "is":
@@ -310,45 +330,79 @@ def get_contact_details(contact_name):
 			return ""
 
 	address_display = ""
-	address_links = frappe.get_all(
-		"Dynamic Link",
-		filters={
-			"link_doctype": "Contact",
-			"link_name": contact_name,
-			"parenttype": "Address",
-		},
-		fields=["parent"],
-	)
-	if address_links:
-		address_display = format_addr(address_links[0].parent)
-	else:
-		for link in links:
-			cust_addr_links = frappe.get_all(
-				"Dynamic Link",
-				filters={
-					"link_doctype": link["link_doctype"],
-					"link_name": link["link_name"],
-					"parenttype": "Address",
-				},
-				fields=["parent"],
-			)
-			if cust_addr_links:
-				address_display = format_addr(cust_addr_links[0].parent)
-				break
+	address_title = doc.address or ""
+	address_name = doc.address
 
-	# Opportunities count, Renewals count for linked Customer/Supplier
+	if not address_name:
+		address_links = frappe.get_all(
+			"Dynamic Link",
+			filters={
+				"link_doctype": "Contact",
+				"link_name": contact_name,
+				"parenttype": "Address",
+			},
+			fields=["parent"],
+		)
+		if address_links:
+			address_name = address_links[0].parent
+		else:
+			for link in links:
+				cust_addr_links = frappe.get_all(
+					"Dynamic Link",
+					filters={
+						"link_doctype": link["link_doctype"],
+						"link_name": link["link_name"],
+						"parenttype": "Address",
+					},
+					fields=["parent"],
+				)
+				if cust_addr_links:
+					address_name = cust_addr_links[0].parent
+					break
+
+	if address_name:
+		address_display = format_addr(address_name)
+		if not address_title:
+			try:
+				addr_doc = frappe.get_doc("Address", address_name)
+				address_title = addr_doc.address_title or address_name
+			except Exception:
+				address_title = address_name
+
+	# Opportunities count, Renewals count where this contact person is directly involved
 	open_opportunities = 0
 	linked_renewals = 0
-	for link in links:
-		if link["link_doctype"] == "Customer":
-			try:
-				open_opportunities += frappe.db.count("Opportunity", filters={"party_name": link["link_name"], "status": "Open"})
-			except Exception:
-				pass
-			try:
-				linked_renewals += frappe.db.count("Renewal List", filters={"customer_name": link["link_name"]})
-			except Exception:
-				pass
+
+	try:
+		open_opportunities = frappe.db.sql("""
+			SELECT COUNT(DISTINCT name)
+			FROM `tabOpportunity`
+			WHERE status = 'Open'
+			AND (
+				contact_person = %(contact_name)s
+				OR name IN (
+					SELECT parent FROM `tabRenewal Contacts`
+					WHERE parenttype = 'Opportunity' AND user_name = %(contact_name)s
+				)
+			)
+		""", {"contact_name": contact_name})[0][0] or 0
+	except Exception as e:
+		frappe.log_error(f"Error fetching open opportunities for contact {contact_name}: {str(e)}")
+		open_opportunities = 0
+
+	try:
+		linked_renewals = frappe.db.sql("""
+			SELECT COUNT(DISTINCT name)
+			FROM `tabRenewal List`
+			WHERE name IN (
+				SELECT parent FROM `tabRenewal Contacts`
+				WHERE parenttype = 'Renewal List' AND user_name = %(contact_name)s
+			)
+		""", {"contact_name": contact_name})[0][0] or 0
+	except Exception as e:
+		frappe.log_error(f"Error fetching linked renewals for contact {contact_name}: {str(e)}")
+		linked_renewals = 0
+
 
 	return {
 		"name": doc.name,
@@ -365,12 +419,14 @@ def get_contact_details(contact_name):
 		"is_billing_contact": doc.is_billing_contact,
 		"creation": doc.creation,
 		"status": doc.status,
+		"user": doc.user,
 		"custom_linked_in": doc.custom_linked_in,
 		"date_of_birth": doc.date_of_birth,
 		"phones": phones,
 		"emails": emails,
 		"links": links,
-		"address": address_display,
+		"address": address_title,
+		"address_display": address_display,
 		"open_opportunities": open_opportunities,
 		"linked_renewals": linked_renewals
 	}
@@ -392,6 +448,8 @@ def create_contact(contact_data):
 	doc.department = contact_data.get("department")
 	doc.company_name = contact_data.get("company_name")
 	doc.status = contact_data.get("status")
+	doc.user = contact_data.get("user")
+	doc.address = contact_data.get("address")
 	doc.custom_linked_in = contact_data.get("custom_linked_in")
 	doc.location = contact_data.get("location")
 	doc.date_of_birth = contact_data.get("date_of_birth")

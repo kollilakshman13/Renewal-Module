@@ -5,10 +5,10 @@ frappe.pages['opp-list'].on_page_load = function (wrapper) {
 frappe.pages['opp-list'].on_page_show = function (wrapper) {
 
 	if (!frappe._olFilterPopoverCleanup) {
-	frappe._olFilterPopoverCleanup = true;
+		frappe._olFilterPopoverCleanup = true;
 		const sweep = () => {
 			$("body > .popover.filter-popover, body > .popover.show").remove();
-			try { $("#olOpenFilters, #qlOpenFilters, #sqOpenFilters").popover("dispose"); } catch (e) {}
+			try { $("#olOpenFilters, #qlOpenFilters, #sqOpenFilters").popover("dispose"); } catch (e) { }
 		};
 		if (frappe.router && frappe.router.on) frappe.router.on("change", sweep);
 		$(window).on("popstate.filterSweep", sweep);

@@ -14703,7 +14703,7 @@
         function isDatepickerNode(node) {
           if (!node) return false;
           return !!node.closest && !!node.closest(
-            '.flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker'
+            '.flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .datepickers-container, .datepicker--cell, .datepicker--nav, .datepicker--nav-title, .datepicker--nav-action, .datepicker--buttons, .datepicker--button'
           );
         }
 
@@ -14718,7 +14718,14 @@
               n.classList.contains('datepicker') ||
               n.classList.contains('bootstrap-datetimepicker-widget') ||
               n.classList.contains('pika-single') ||
-              n.classList.contains('daterangepicker')
+              n.classList.contains('daterangepicker') ||
+              n.classList.contains('datepickers-container') ||
+              n.classList.contains('datepicker--cell') ||
+              n.classList.contains('datepicker--nav') ||
+              n.classList.contains('datepicker--nav-title') ||
+              n.classList.contains('datepicker--nav-action') ||
+              n.classList.contains('datepicker--buttons') ||
+              n.classList.contains('datepicker--button')
             )));
           lastDownInsidePopover = inside || clickedDatepicker;
           lastDownOnRemove = onRemove;
@@ -14813,7 +14820,14 @@
               node.classList.contains('datepicker') ||
               node.classList.contains('bootstrap-datetimepicker-widget') ||
               node.classList.contains('pika-single') ||
-              node.classList.contains('daterangepicker')
+              node.classList.contains('daterangepicker') ||
+              node.classList.contains('datepickers-container') ||
+              node.classList.contains('datepicker--cell') ||
+              node.classList.contains('datepicker--nav') ||
+              node.classList.contains('datepicker--nav-title') ||
+              node.classList.contains('datepicker--nav-action') ||
+              node.classList.contains('datepicker--buttons') ||
+              node.classList.contains('datepicker--button')
             ))) return true;
           }
           if (isDatepickerNode(event.target)) return true;

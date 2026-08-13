@@ -150,7 +150,7 @@ var customerlistpage = class customerlistpage {
 		this.wrapper = wrapper;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
-			title: "",
+			title: "Customer List",
 			single_column: true,
 		});
 		this.init_mock_data();
@@ -236,7 +236,15 @@ var customerlistpage = class customerlistpage {
 		this.showDetailView(route[1]);
 	}
 
+	setPageTitle(title) {
+		document.title = title;
+		if (this.page && typeof this.page.set_title === "function") {
+			this.page.set_title(title);
+		}
+	}
+
 	async showListView() {
+		this.setPageTitle("Customer List");
 		document.getElementById("cust-detail-view").classList.remove("is-on");
 		document.getElementById("cust-list-view").style.display = "block";
 		this.closeWiz();
@@ -249,6 +257,7 @@ var customerlistpage = class customerlistpage {
 	}
 
 	showNewView() {
+		this.setPageTitle("New Customer");
 		document.getElementById("cust-detail-view").classList.remove("is-on");
 		document.getElementById("cust-list-view").style.display = "none";
 		this.openWiz();
@@ -256,6 +265,7 @@ var customerlistpage = class customerlistpage {
 
 	showDetailView(id) {
 		this.closeWiz();
+		this.setPageTitle(id);
 		this.openDetail(id);
 	}
 
@@ -477,7 +487,7 @@ var customerlistpage = class customerlistpage {
 
 		document.getElementById("cust-tbody").innerHTML = slice.length
 			? slice.map(c => this.rowHTML(this.enrich(c))).join("")
-			: `<tr><td colspan="8" style="padding:34px;text-align:center;color:var(--cust-ink-faint)">No customers match your search.</td></tr>`;
+			: `<tr><td colspan="8" style="padding:48px 24px;text-align:center;"><div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#64748b;"><i class="ti ti-search-off" style="font-size:36px;color:#94a3b8;"></i><div style="font-size:15px;font-weight:600;color:#334155;">No customers match your search filters</div><div style="font-size:13px;color:#64748b;">Try adjusting your search query or clearing active filters.</div></div></td></tr>`;
 		this.renderPager(total, slice.length);
 	}
 
@@ -523,16 +533,49 @@ var customerlistpage = class customerlistpage {
 	}
 
 	openDetail(id) {
-		const loadDetail = () => {
-			document.getElementById("cust-list-view").style.display = "none";
-			document.getElementById("cust-detail-view").classList.add("is-on");
-			window.scrollTo(0, 0);
+		// 1. Instant UI view switch (0ms delay)
+		document.getElementById("cust-list-view").style.display = "none";
+		document.getElementById("cust-detail-view").classList.add("is-on");
+		window.scrollTo(0, 0);
 
-			document.getElementById("cd-mono").textContent = initials(this.active.customer_name);
-			document.getElementById("cd-mono").style.background = monoColor(this.active.customer_name);
-			document.getElementById("cd-name").innerHTML = this.ed(this.active.customer_name || "None", "customer_name");
+		// Find in memory customer if available for instant header rendering
+		const cachedCust = (this.all_customers || []).find(c => c.name === id || c.customer_name === id);
+		if (cachedCust) {
+			this.active = this.enrich(cachedCust);
+		} else if (!this.active || this.active.name !== id) {
+			this.active = this.enrich({ name: id, customer_name: id });
+		}
+
+		if (this.active && this.active.customer_name) {
+			this.setPageTitle(this.active.customer_name);
+		}
+
+		const renderHeader = () => {
+			const cdMonoEl = document.getElementById("cd-mono");
+			if (cdMonoEl) {
+				const custImg = this.active && (this.active.image || this.active.customer_logo);
+				const custName = (this.active && this.active.customer_name) || "";
+				if (custImg && custImg.trim()) {
+					cdMonoEl.style.background = "transparent";
+					cdMonoEl.innerHTML = `<img src="${escapeHTML(custImg.trim())}" alt="${escapeHTML(custName)}" style="width:100%; height:100%; object-fit:cover; border-radius:16px;" onerror="this.remove(); const m = document.getElementById('cd-mono'); if(m) { m.textContent = initials('${escapeHTML(custName)}'); m.style.background = monoColor('${escapeHTML(custName)}'); }">`;
+				} else {
+					cdMonoEl.textContent = initials(custName);
+					cdMonoEl.style.background = monoColor(custName);
+				}
+			}
+			document.getElementById("cd-name").innerHTML = this.ed(this.active.customer_name || id, "customer_name");
 			document.getElementById("cd-meta").innerHTML =
 				`<span><i class="ti ti-user-star"></i>${this.ed(this.active.account_manager || "None", "account_manager")}</span><span><i class="ti ti-building"></i>${this.ed(this.active.customer_type || "None", "customer_type")}</span><span><i class="ti ti-map-pin"></i>${this.ed(this.active.territory || "None", "territory")}</span><span><i class="ti ti-receipt-tax"></i>${this.ed(this.active.gstin || "None", "gstin")}</span>`;
+		};
+
+		renderHeader();
+
+		const loadFullDetail = () => {
+			if (this.active && this.active.customer_name) {
+				this.setPageTitle(this.active.customer_name);
+			}
+
+			renderHeader();
 
 			this.renderOverviewGrid();
 			this.setupOverviewFilters();
@@ -573,7 +616,7 @@ var customerlistpage = class customerlistpage {
 			document.querySelectorAll(".cust-pane").forEach(p => p.classList.toggle("is-on", p.dataset.pane === "overview"));
 		};
 
-		// Fetch details from Server
+		// 2. Fetch full details from Server asynchronously
 		const defaultFY = this._last5FYOptions()[0];
 		frappe.call({
 			method: "renewal_module.custom_module.page.customer_list.customer_list.get_customer_details",
@@ -589,9 +632,6 @@ var customerlistpage = class customerlistpage {
 					frappe.set_route("customer-list");
 					return;
 				}
-				// Spread customer_data first, then override with mapped/normalized keys
-				// so contacts/addresses use the renderer-friendly {n,e,p} / {t,l} format
-				// and NOT the raw server arrays that would be overwritten by ...customer_data
 				this.active = this.enrich({
 					...customer_data,
 					name: id,
@@ -608,13 +648,18 @@ var customerlistpage = class customerlistpage {
 					contacts: (customer_data.contacts || []).map(c => ({
 						id: c.name,
 						n: c.full_name || c.name || "Contact",
-						role: c.is_primary_contact ? "Primary" : null,
+						role: c.is_primary_contact ? "Primary" : (c.is_billing_contact ? "Billing" : null),
 						designation: c.designation || "",
+						department: c.department || "",
+						custom_linked_in: c.custom_linked_in || "",
+						emails: c.emails || [],
+						phones: c.phones || [],
 						e: (c.emails && c.emails[0]) ? c.emails[0].email_id : "—",
 						p: (c.phones && c.phones[0]) ? c.phones[0].phone : "—",
 						status: c.status || "",
 						company_name: c.company_name || "",
-						address: c.address || ""
+						address: c.address || "",
+						linked_counts: c.linked_counts || {}
 					})),
 					addresses: (customer_data.addresses || []).map(a => ({
 						id: a.name,
@@ -649,7 +694,7 @@ var customerlistpage = class customerlistpage {
 					active_renewals: customer_data.renewals || [],
 					new_renewals: customer_data.new_renewals || []
 				}, true);
-				loadDetail();
+				loadFullDetail();
 			},
 			error: (err) => {
 				frappe.msgprint("Error loading customer details.");
@@ -827,6 +872,113 @@ var customerlistpage = class customerlistpage {
 		});
 	}
 
+	triggerCustomerLogoUpload() {
+		const input = document.getElementById("cd-logo-input");
+		if (input) input.click();
+	}
+
+	uploadCustomerLogo(input) {
+		if (!input || !input.files || !input.files[0] || !this.active || !this.active.name) return;
+		const file = input.files[0];
+		const customerName = this.active.name;
+
+		const monoEl = document.getElementById("cd-mono");
+		let origHtml = "";
+		if (monoEl) {
+			origHtml = monoEl.innerHTML;
+			monoEl.innerHTML = '<i class="ti ti-loader spin" style="font-size:24px; color:#fff;"></i>';
+		}
+
+		const updateLogoUI = (fileUrl) => {
+			frappe.call({
+				method: "renewal_module.custom_module.page.customer_list.customer_list.upload_customer_logo",
+				args: {
+					customer_name: customerName,
+					file_url: fileUrl
+				},
+				callback: (r) => {
+					if (r.message && r.message.status === "success") {
+						frappe.show_alert({ message: __("Customer logo updated!"), indicator: "green" });
+						this.active.image = fileUrl;
+						this.active.customer_logo = fileUrl;
+						if (monoEl) {
+							monoEl.style.background = "transparent";
+							monoEl.innerHTML = `<img src="${escapeHTML(fileUrl)}" alt="${escapeHTML(this.active.customer_name || '')}" style="width:100%; height:100%; object-fit:cover; border-radius:16px;">`;
+						}
+					} else {
+						const msg = (r.message && r.message.message) || __("Failed to update logo");
+						frappe.show_alert({ message: msg, indicator: "red" });
+						if (monoEl) monoEl.innerHTML = origHtml;
+					}
+				},
+				error: () => {
+					frappe.show_alert({ message: __("Error updating customer logo"), indicator: "red" });
+					if (monoEl) monoEl.innerHTML = origHtml;
+				}
+			});
+		};
+
+		if (window.frappe && typeof window.frappe.upload_doc === "function") {
+			frappe.upload_doc({
+				file: file,
+				doctype: "Customer",
+				docname: customerName,
+				is_private: 0,
+				callback: (attachment) => {
+					const url = attachment && (attachment.file_url || (attachment.message && attachment.message.file_url));
+					if (url) {
+						updateLogoUI(url);
+					} else {
+						this._fallbackUploadLogo(file, customerName, monoEl, origHtml);
+					}
+				},
+				error: () => {
+					this._fallbackUploadLogo(file, customerName, monoEl, origHtml);
+				}
+			});
+		} else {
+			this._fallbackUploadLogo(file, customerName, monoEl, origHtml);
+		}
+	}
+
+	_fallbackUploadLogo(file, customerName, monoEl, origHtml) {
+		const formData = new FormData();
+		formData.append("file", file);
+		formData.append("customer_name", customerName);
+		formData.append("cmd", "renewal_module.custom_module.page.customer_list.customer_list.upload_customer_logo");
+
+		const xhr = new XMLHttpRequest();
+		xhr.open("POST", "/api/method/renewal_module.custom_module.page.customer_list.customer_list.upload_customer_logo", true);
+		xhr.setRequestHeader("X-Frappe-CSRF-Token", frappe.csrf_token || "");
+		xhr.onload = () => {
+			try {
+				const res = JSON.parse(xhr.responseText);
+				const dataMsg = res.message;
+				if (dataMsg && dataMsg.status === "success") {
+					const fileUrl = dataMsg.file_url;
+					frappe.show_alert({ message: __("Customer logo updated!"), indicator: "green" });
+					this.active.image = fileUrl;
+					this.active.customer_logo = fileUrl;
+					if (monoEl) {
+						monoEl.style.background = "transparent";
+						monoEl.innerHTML = `<img src="${escapeHTML(fileUrl)}" alt="${escapeHTML(this.active.customer_name || '')}" style="width:100%; height:100%; object-fit:cover; border-radius:16px;">`;
+					}
+				} else {
+					const msg = (dataMsg && dataMsg.message) || __("Failed to upload logo");
+					frappe.show_alert({ message: msg, indicator: "red" });
+					if (monoEl) monoEl.innerHTML = origHtml;
+				}
+			} catch (e) {
+				frappe.show_alert({ message: __("Error uploading logo"), indicator: "red" });
+				if (monoEl) monoEl.innerHTML = origHtml;
+			}
+		};
+		xhr.onerror = () => {
+			frappe.show_alert({ message: __("Network error uploading logo"), indicator: "red" });
+			if (monoEl) monoEl.innerHTML = origHtml;
+		};
+		xhr.send(formData);
+	}
 
 	/**
 	 * Check if the current user has READ permission on a doctype.
@@ -1441,7 +1593,7 @@ var customerlistpage = class customerlistpage {
 		const fEl = document.getElementById("cd-five-year-billing-chart");
 		const statsEl = document.getElementById("cd-five-year-stats");
 		if (!fEl) return;
-		
+
 		const loadingHTML = `<div class="cust-insights-loading"><i class="ti ti-loader-2 spin"></i> Loading…</div>`;
 		fEl.innerHTML = loadingHTML;
 		if (statsEl) statsEl.innerHTML = loadingHTML;
@@ -1456,18 +1608,18 @@ var customerlistpage = class customerlistpage {
 				const statsElNow = document.getElementById("cd-five-year-stats");
 				if (!fElNow) return;
 				const rows = (res && res.message) ? res.message : [];
-				
+
 				fElNow.innerHTML = this.fiveYearBarChart(rows);
-				
+
 				if (statsElNow) {
 					if (!rows || !rows.length) {
 						statsElNow.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-alert-circle"></i><span>No summary stats</span></div>`;
 						return;
 					}
-					
+
 					const total = rows.reduce((sum, r) => sum + r.amount, 0);
 					const avg = total / rows.length;
-					
+
 					let peakFY = "—";
 					let peakAmt = 0;
 					rows.forEach(r => {
@@ -1476,7 +1628,7 @@ var customerlistpage = class customerlistpage {
 							peakFY = r.fy;
 						}
 					});
-					
+
 					statsElNow.innerHTML = `
 						<div class="cust-five-year-stat-item">
 							<span class="cust-five-year-stat-label">Total Billed (5 Yrs)</span>
@@ -4882,7 +5034,7 @@ var customerlistpage = class customerlistpage {
 				const phone = (c.p || "").toLowerCase();
 				const company = (c.company_name || "").toLowerCase();
 				const designation = (c.designation || "").toLowerCase();
-				
+
 				let city = "";
 				if (c.address) {
 					const selectedAddr = (this.active.addresses || []).find(a => a.id === c.address);
@@ -4890,7 +5042,7 @@ var customerlistpage = class customerlistpage {
 						city = selectedAddr.city.toLowerCase();
 					}
 				}
-				
+
 				return name.includes(query) ||
 					email.includes(query) ||
 					phone.includes(query) ||
@@ -4942,12 +5094,11 @@ var customerlistpage = class customerlistpage {
 				const isEnabled = pUser && pUser.on;
 
 				let subItems = [];
-				// if (c.company_name) {
-				// 	subItems.push(`<span class="cust-contact-sub-item"><i class="ti ti-building" style="font-size:13px; color: #4f46e5; margin-right: 3px;"></i> ${escapeHTML(c.company_name)}</span>`);
-				// }
-				
 				if (c.designation) {
 					subItems.push(`<span class="cust-contact-sub-item"><i class="ti ti-briefcase" style="font-size:13px; color: #059669; margin-right: 3px;"></i> ${escapeHTML(c.designation)}</span>`);
+				}
+				if (c.department) {
+					subItems.push(`<span class="cust-contact-sub-item"><i class="ti ti-building-community" style="font-size:13px; color: #7c3aed; margin-right: 3px;"></i> ${escapeHTML(c.department)}</span>`);
 				}
 				if (c.e && c.e !== "—") {
 					subItems.push(`<span class="cust-contact-sub-item cust-contact-copy-row" data-copy-text="${escapeHTML(c.e)}" title="Click to copy email"><i class="ti ti-mail" style="font-size:13px; color: #ea580c; margin-right: 3px;"></i> ${escapeHTML(c.e)}</span>`);
@@ -4955,11 +5106,6 @@ var customerlistpage = class customerlistpage {
 				if (c.p && c.p !== "—") {
 					subItems.push(`<span class="cust-contact-sub-item cust-contact-copy-row" data-copy-text="${escapeHTML(c.p)}" title="Click to copy phone number"><i class="ti ti-phone" style="font-size:13px; color: #2563eb; margin-right: 3px;"></i> ${escapeHTML(c.p)}</span>`);
 				}
-				// if (c.address) {
-				// 	const selectedAddr = (this.active.addresses || []).find(a => a.id === c.address);
-				// 	const addressDisp = selectedAddr ? `${selectedAddr.address_title || selectedAddr.id} (${selectedAddr.address_type})` : c.address;
-				// 	subItems.push(`<span class="cust-contact-sub-item"><i class="ti ti-map-pin" style="font-size:13px; color: #db2777; margin-right: 3px;"></i> ${escapeHTML(addressDisp)}</span>`);
-				// }
 
 				const subHTML = subItems.length ? `<div class="cust-contact-flex-sub">${subItems.join('<span class="cust-contact-separator">|</span>')}</div>` : "";
 
@@ -5016,7 +5162,8 @@ var customerlistpage = class customerlistpage {
 								<span class="cust-contact-name" style="cursor: pointer; font-weight: 600;" data-id="${escapeHTML(c.id || "")}">${escapeHTML(c.n)}</span>
 								${c.role ? `<span class="cust-tag">${escapeHTML(c.role)}</span>` : ""}
 								${statusBadgeHTML}
-								<button class="btn btn-link p-0 ms-2 edit-contact-btn" data-action="edit-contact" data-id="${escapeHTML(c.id || "")}" title="Edit Contact" style=" border: none; background: none; cursor: pointer;"><i class="ti ti-pencil" style="font-size:12px"></i></button>
+								<button class="btn btn-link p-0 ms-2 view-contact-detail-btn" data-action="view-contact-detail" data-id="${escapeHTML(c.id || "")}" title="View Contact Detail" style="border: none; background: none; cursor: pointer; color: #6366f1;"><i class="ti ti-eye" style="font-size:13px"></i></button>
+								<button class="btn btn-link p-0 ms-1 edit-contact-btn" data-action="edit-contact" data-id="${escapeHTML(c.id || "")}" title="Edit Contact" style="border: none; background: none; cursor: pointer;"><i class="ti ti-pencil" style="font-size:12px"></i></button>
 							</div>
 							${subHTML}
 						</div>
@@ -5039,6 +5186,160 @@ var customerlistpage = class customerlistpage {
 		this.bindCopyEvents();
 		this.bindContactToggleEvents();
 	}
+
+	openContactDetailSidePanel(contactId) {
+		const wrapper = document.getElementById("cust-contacts-split-wrapper");
+		const rightCol = document.getElementById("cust-contacts-right-col");
+		if (!wrapper || !rightCol) return;
+
+		this._activeDetailContactId = contactId;
+		this._activeDetailDoctype = "opportunity";
+
+		wrapper.classList.add("split-layout-active");
+		rightCol.style.display = "block";
+
+		// Highlight selected contact row in left list
+		document.querySelectorAll("#cd-contacts .cust-contact-row").forEach(row => {
+			row.classList.toggle("is-selected", row.dataset.id === contactId);
+		});
+
+		// Bind close side panel button
+		const closeSideBtn = document.getElementById("cust-side-detail-close");
+		if (closeSideBtn && !closeSideBtn._hasBoundClose) {
+			closeSideBtn._hasBoundClose = true;
+			closeSideBtn.addEventListener("click", () => {
+				wrapper.classList.remove("split-layout-active");
+				rightCol.style.display = "none";
+				document.querySelectorAll("#cd-contacts .cust-contact-row").forEach(row => row.classList.remove("is-selected"));
+			});
+		
+		}
+
+		// Loading state
+		const nameEl = document.getElementById("side-cdm-full-name");
+		if (nameEl) nameEl.textContent = "Loading...";
+		const avatarEl = document.getElementById("side-cdm-avatar");
+		if (avatarEl) avatarEl.innerHTML = `<i class="ti ti-loader spin"></i>`;
+		const quickBar = document.getElementById("side-cdm-quick-bar");
+		if (quickBar) quickBar.innerHTML = `<div class="cust-spinner" style="padding: 8px; font-size: 13px; color: var(--cust-ink-soft);"><i class="ti ti-loader spin"></i> Fetching contact profile...</div>`;
+
+		frappe.call({
+			method: "renewal_module.custom_module.page.customer_list.customer_list.get_contact_person_linked_data",
+			args: { contact_name: contactId },
+			callback: (r) => {
+				if (!r.message) {
+					frappe.msgprint(__("Could not fetch contact details."));
+					wrapper.classList.remove("split-layout-active");
+					rightCol.style.display = "none";
+					return;
+				}
+				this._contactDetailData = r.message;
+				this.renderContactDetailSidePanelContent();
+			},
+			error: () => {
+				wrapper.classList.remove("split-layout-active");
+				rightCol.style.display = "none";
+			}
+		});
+	}
+
+	openKpiCardRoute(dt) {
+		const customerId = this.active ? (this.active.name || "") : "";
+		const contactId = this._activeDetailContactId || (this._contactDetailData && this._contactDetailData.info ? (this._contactDetailData.info.name || "") : "");
+
+		// Two navigation strategies based on how each custom page reads its filters:
+		//   "json_filters"  → ?filters=[[doctype, field, "=", value, false], ...]
+		//   "query_params"  → ?customerField=X&contactField=Y  (plain key=value)
+		const doctypeMap = {
+			"opportunity":         { strategy: "json_filters",  page: "opp-list",      doctype: "Opportunity",         customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"quotation":           { strategy: "json_filters",  page: "quote-list",    doctype: "Quotation",           customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"customer_order_form": { strategy: "json_filters",  page: "cof-list",      doctype: "Customer Order Form", customerField: "customer",     contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"sales_order":         { strategy: "query_params",  page: "sales-order",   doctype: "Sales Order",         customerField: "customer",     contactField: "user_name" },
+			"sales_invoice":       { strategy: "query_params",  page: "sales-invoice", doctype: "Sales Invoice",       customerField: "customer",     contactField: "user_name" },
+			"renewal_list":        { strategy: "query_params",  page: "renewal-list",  doctype: "Renewal List",        customerField: "customer_name",contactField: "user_name" },
+			"issue":               { strategy: "json_filters",  page: "ticket-list",   doctype: "Issue",               customerField: "customer",     contactField: "user_name", contactDoctype: "Issue Contact List" }
+		};
+
+		const config = doctypeMap[dt];
+		if (!config) {
+			frappe.msgprint(__("No navigation configured for {0}", [dt]));
+			return;
+		}
+
+		if (config.strategy === "json_filters") {
+			// ----------------------------------------------------------------
+			// Pages that accept ?filters=[[doctype, field, "=", value, false]]
+			// e.g. opp-list, quote-list, cof-list, ticket-list
+			// ----------------------------------------------------------------
+			const filterArray = [];
+			if (customerId) {
+				filterArray.push([config.doctype, config.customerField, "=", customerId, false]);
+			}
+			if (contactId && config.contactField) {
+				const contactDoctype = config.contactDoctype || config.doctype;
+				filterArray.push([contactDoctype, config.contactField, "=", contactId, false]);
+			}
+			const encodedFilters = encodeURIComponent(encodeURIComponent(JSON.stringify(filterArray)));
+			window.location.assign(`/app/${config.page}?filters=${encodedFilters}`);
+
+		} else {
+			// ----------------------------------------------------------------
+			// Pages that accept plain ?customerField=X&contactField=Y params
+			// e.g. sales-order, sales-invoice, renewal-list
+			// Contact person is passed as "user_name" on these pages
+			// ----------------------------------------------------------------
+			const params = new URLSearchParams();
+			if (customerId && config.customerField) {
+				params.set(config.customerField, customerId);
+			}
+			if (contactId && config.contactField) {
+				params.set(config.contactField, contactId);
+			}
+			window.location.assign(`/app/${config.page}?${params.toString()}`);
+		}
+	}
+
+	renderContactDetailSidePanelContent() {
+		const data = this._contactDetailData;
+		if (!data) return;
+
+		const info = data.info || {};
+		const counts = data.counts || {};
+
+		// Avatar & Header
+		const fullName = info.full_name || info.name || "--";
+		const initials = fullName ? fullName.split(/\s+/).filter(Boolean).map(w => w[0]).join("").slice(0, 2).toUpperCase() : "";
+		const avatarEl = document.getElementById("side-cdm-avatar");
+		if (avatarEl) avatarEl.textContent = initials || "CN";
+
+		const nameEl = document.getElementById("side-cdm-full-name");
+		if (nameEl) nameEl.textContent = fullName;
+
+		// Update 7 KPI Cards
+		const doctypes = ["opportunity", "quotation", "customer_order_form", "sales_order", "sales_invoice", "renewal_list", "issue"];
+		doctypes.forEach(dt => {
+			const count = counts[dt] || 0;
+			const kpiEl = document.getElementById(`side-cdm-count-${dt}`);
+			if (kpiEl) kpiEl.textContent = count;
+		});
+
+		// Bind KPI cards click to open custom page or standard list view with filters
+		document.querySelectorAll(".side-kpi-grid .cust-kpi-card").forEach(card => {
+			card.onclick = () => {
+				const dt = card.dataset.sideDoctype;
+				if (dt) {
+					this._activeDetailDoctype = dt;
+					this.openKpiCardRoute(dt);
+				}
+			};
+		});
+	}
+
+	renderContactDetailSidePanelLinkedRecordsList() {
+		// Removed side panel linked records list as requested
+	}
+
+
 
 	bindContactToggleEvents() {
 		const container = document.getElementById("cd-contacts");
@@ -6696,6 +6997,15 @@ var customerlistpage = class customerlistpage {
 		});
 
 		document.getElementById("cust-detail-view").addEventListener("click", e => {
+			const viewContactDetailBtn = e.target.closest('[data-action="view-contact-detail"]') || e.target.closest(".cust-contact-name") || e.target.closest(".cust-contact-row");
+			if (viewContactDetailBtn && !e.target.closest('[data-action="edit-contact"]') && !e.target.closest('.cust-toggle') && !e.target.closest('.cust-contact-copy-row')) {
+				const docId = viewContactDetailBtn.dataset.id || viewContactDetailBtn.closest(".cust-contact-row")?.dataset.id;
+				if (docId) {
+					this.openContactDetailSidePanel(docId);
+				}
+				return;
+			}
+
 			const editContactBtn = e.target.closest('[data-action="edit-contact"]');
 			if (editContactBtn) {
 				const docId = editContactBtn.dataset.id;
@@ -8428,7 +8738,7 @@ var customerlistpage = class customerlistpage {
 		const $saveBtn = $(wrapper).find("#btn-save-current-filter");
 		const $nameInput = $(wrapper).find("#new-saved-filter-name");
 
-		$saveBtn.off("click").on("click", function(e) {
+		$saveBtn.off("click").on("click", function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			const filterName = ($nameInput.val() || "").trim();
@@ -8439,7 +8749,7 @@ var customerlistpage = class customerlistpage {
 			me.saveCurrentFilter(filterName);
 		});
 
-		$nameInput.off("keydown").on("keydown", function(e) {
+		$nameInput.off("keydown").on("keydown", function (e) {
 			if (e.which === 13) { // Enter key
 				e.preventDefault();
 				e.stopPropagation();
@@ -8454,7 +8764,7 @@ var customerlistpage = class customerlistpage {
 
 		// Bind click to apply filter
 		const $listContainer = $(wrapper).find("#saved-filters-list");
-		$listContainer.off("click", ".filter-name-link").on("click", ".filter-name-link", function(e) {
+		$listContainer.off("click", ".filter-name-link").on("click", ".filter-name-link", function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			const filterId = $(this).closest(".saved-filter-item").data("name");
@@ -8465,7 +8775,7 @@ var customerlistpage = class customerlistpage {
 		});
 
 		// Bind click to delete filter
-		$listContainer.off("click", ".delete-saved-filter").on("click", ".delete-saved-filter", function(e) {
+		$listContainer.off("click", ".delete-saved-filter").on("click", ".delete-saved-filter", function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			const filterId = $(this).data("name");

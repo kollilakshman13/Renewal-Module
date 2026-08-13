@@ -33,7 +33,25 @@ frappe.ui.form.on('Issue', {
 			
 			let hasItems = false;
 			if (checkedStates && typeof checkedStates === 'object') {
-				let keys = Object.keys(checkedStates);
+				// Collect valid item keys from _selected_items array and top-level object keys,
+				// excluding internal metadata keys starting with '_' (e.g. _selected_items, _unlocked).
+				let itemKeysSet = new Set();
+
+				if (Array.isArray(checkedStates._selected_items)) {
+					checkedStates._selected_items.forEach(k => {
+						if (k && typeof k === 'string' && !k.startsWith('_')) {
+							itemKeysSet.add(k);
+						}
+					});
+				}
+
+				Object.keys(checkedStates).forEach(k => {
+					if (!k.startsWith('_')) {
+						itemKeysSet.add(k);
+					}
+				});
+
+				let keys = Array.from(itemKeysSet);
 				if (keys.length > 0) {
 					hasItems = true;
 					keys.forEach(key => {

@@ -1,0 +1,445 @@
+<div class="adr-wrap">
+  <div class="adr-app">
+
+    <!-- View Mode 1: Main Address List Screen (Split List & Detail) -->
+    <div class="adr-view-screen" id="adr-list-view">
+
+      <!-- Top Bar -->
+      <div class="adr-top">
+        <div class="adr-brand"><i class="ti ti-map-pin"></i>Addresses</div>
+        <div class="grow"></div>
+        <div class="btn-group filter-actions" style="display: inline-flex;">
+          <button class="adr-btn ghost filter-button" id="adr-btn-filter-toggle" title="Filters">
+            <i class="ti ti-filter"></i>
+            <span class="button-label">Filters</span>
+          </button>
+          <button class="adr-btn ghost filter-x-button" id="adr-btn-filter-clear" title="Clear filters">
+            <i class="ti ti-x"></i>
+          </button>
+        </div>
+        <button class="adr-btn pri" id="adr-btn-new-address"><i class="ti ti-plus"></i>New Address</button>
+      </div>
+
+      <!-- Body Layout (Split View) -->
+      <div class="adr-body">
+
+        <!-- Left Rail: Grouped List & Search -->
+        <div class="adr-rail">
+          <div class="adr-rail-head">
+            <div class="adr-search">
+              <i class="ti ti-search"></i>
+              <input type="text" id="adr-search-input" placeholder="Search addresses..." />
+            </div>
+            <div class="adr-filters" id="adr-filter-chips">
+              <div class="adr-chip active" data-filter="All">All</div>
+              <div class="adr-chip" data-filter="Billing">Billing</div>
+              <div class="adr-chip" data-filter="Shipping">Shipping</div>
+              <div class="adr-chip" data-filter="Office">Office</div>
+              <div class="adr-chip" data-filter="Primary">Primary</div>
+            </div>
+          </div>
+
+          <div class="adr-groups" id="adr-groups">
+            <div class="adr-empty" style="padding: 30px 0;">
+              <i class="ti ti-loader spin" style="font-size:24px"></i>
+              <p>Loading addresses...</p>
+            </div>
+          </div>
+
+          <div class="adr-rail-foot">
+            <div class="adr-pagination-info">
+              <span id="adr-count-info">0 records</span>
+              <select id="adr-page-length-select">
+                <option value="20" selected>20 / page</option>
+                <option value="100">100 / page</option>
+                <option value="500">500 / page</option>
+                <option value="2000">2000 / page</option>
+              </select>
+            </div>
+            <button class="adr-btn ghost" id="adr-btn-load-more" style="width:100%; justify-content:center; margin-top:6px; display:none;">
+              <i class="ti ti-chevron-down"></i>Load More
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Detail Panel -->
+        <div class="adr-detail" id="adr-detail-panel">
+          <div class="adr-cover">
+            <div class="adr-cover-actions">
+              <button class="adr-btn" id="adr-btn-edit-address"><i class="ti ti-pencil"></i>Edit</button>
+              <button class="adr-btn" id="adr-btn-delete-address"><i class="ti ti-trash"></i>Delete</button>
+            </div>
+          </div>
+
+          <div class="adr-identity">
+            <div class="adr-identity-avatar" id="adr-detail-avatar">--</div>
+            <div class="adr-identity-info">
+              <div class="adr-identity-title" id="adr-detail-title">
+                Select an Address
+                <span class="adr-badge primary" id="adr-detail-primary-badge" style="display:none">Primary</span>
+                <span class="adr-badge disabled" id="adr-detail-disabled-badge" style="display:none">Disabled</span>
+              </div>
+              <div class="adr-identity-sub" id="adr-detail-sub">
+                <i class="ti ti-building" style="font-size:13px"></i>
+                <span id="adr-detail-link-sub">No address selected</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="adr-quick">
+            <div class="adr-qtile">
+              <i class="ti ti-map-pin"></i>
+              <div>
+                <div class="adr-qtile-label">City</div>
+                <div class="adr-qtile-val" id="adr-qtile-city">--</div>
+              </div>
+            </div>
+            <div class="adr-qtile">
+              <i class="ti ti-flag"></i>
+              <div>
+                <div class="adr-qtile-label">State</div>
+                <div class="adr-qtile-val" id="adr-qtile-state">--</div>
+              </div>
+            </div>
+            <div class="adr-qtile">
+              <i class="ti ti-link"></i>
+              <div>
+                <div class="adr-qtile-label">Linked to</div>
+                <div class="adr-qtile-val" id="adr-qtile-linked">0 records</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Navigation Tabs -->
+          <div class="adr-tabs">
+            <div class="adr-tab active" data-tab="overview">Overview</div>
+            <div class="adr-tab" data-tab="linked">Linked Documents</div>
+            <div class="adr-tab" data-tab="activity">Activity</div>
+          </div>
+
+          <!-- Overview Panel -->
+          <div class="adr-panel active" id="panel-overview">
+            
+            <!-- Floating Inline Edit Actions Bar (shows when Edit mode is toggled) -->
+            <div class="adr-inline-bar" id="adr-inline-global-bar" style="display:none;">
+              <div class="adr-inline-bar-info"><i class="ti ti-edit"></i> <span>Editing Address Fields</span></div>
+              <div class="adr-inline-bar-actions">
+                <button class="adr-btn ghost" id="adr-btn-inline-cancel"><i class="ti ti-x"></i>Cancel</button>
+                <button class="adr-btn pri" id="adr-btn-inline-save"><i class="ti ti-check"></i>Save Changes</button>
+              </div>
+            </div>
+
+            <div class="adr-card">
+              <div class="adr-card-head">
+                <div class="adr-card-title">Address Details</div>
+              </div>
+              <div class="adr-grid">
+                <div class="adr-field full" data-fieldname="address_line1" data-fieldtype="text" data-label="Address Line 1">
+                  <div class="adr-field-label">Address Line 1</div>
+                  <div class="adr-field-val" id="adr-val-line1">--</div>
+                </div>
+                <div class="adr-field full" id="adr-field-line2" data-fieldname="address_line2" data-fieldtype="text" data-label="Address Line 2">
+                  <div class="adr-field-label">Address Line 2</div>
+                  <div class="adr-field-val" id="adr-val-line2">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="city" data-fieldtype="text" data-label="City">
+                  <div class="adr-field-label">City</div>
+                  <div class="adr-field-val" id="adr-val-city">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="state" data-fieldtype="text" data-label="State">
+                  <div class="adr-field-label">State</div>
+                  <div class="adr-field-val" id="adr-val-state">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="country" data-fieldtype="text" data-label="Country">
+                  <div class="adr-field-label">Country</div>
+                  <div class="adr-field-val" id="adr-val-country">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="pincode" data-fieldtype="text" data-label="Pincode">
+                  <div class="adr-field-label">Pincode</div>
+                  <div class="adr-field-val" id="adr-val-pincode">--</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="adr-card" id="adr-tax-card">
+              <div class="adr-card-head">
+                <div class="adr-card-title"><i class="ti ti-receipt" style="margin-right: 6px; color: var(--ind);"></i>Tax & GST Details</div>
+              </div>
+              <div class="adr-grid">
+                <div class="adr-field" data-fieldname="gstin" data-fieldtype="text" data-label="GSTIN">
+                  <div class="adr-field-label">GSTIN</div>
+                  <div class="adr-field-val" id="adr-val-gstin">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="gst_category" data-fieldtype="select" data-label="GST Category">
+                  <div class="adr-field-label">GST Category</div>
+                  <div class="adr-field-val" id="adr-val-gst-category">--</div>
+                </div>
+                <div class="adr-field" data-fieldname="tax_category" data-fieldtype="select" data-label="Tax Category">
+                  <div class="adr-field-label">Tax Category</div>
+                  <div class="adr-field-val" id="adr-val-tax-category">--</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="adr-card">
+              <div class="adr-card-head">
+                <div class="adr-card-title">Flags</div>
+              </div>
+              <div class="adr-flag-row">
+                <div class="adr-flag" id="adr-flag-primary" data-fieldname="is_primary_address"><span class="adr-dot"></span><span class="adr-flag-text">Primary Address</span></div>
+                <div class="adr-flag" id="adr-flag-shipping" data-fieldname="is_shipping_address"><span class="adr-dot"></span><span class="adr-flag-text">Shipping Address</span></div>
+                <div class="adr-flag" id="adr-flag-disabled" data-fieldname="disabled"><span class="adr-dot"></span><span class="adr-flag-text">Disabled</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Linked Documents Panel -->
+          <div class="adr-panel" id="panel-linked">
+            <div class="adr-card">
+              <div class="adr-card-head">
+                <div class="adr-card-title">Linked via Dynamic Link</div>
+                <button class="adr-btn" id="adr-btn-manage-links" style="font-size:12px; padding: 4px 10px;"><i class="ti ti-pencil"></i>Manage Links</button>
+              </div>
+              <div id="adr-linked-items-container">
+                <div class="adr-empty">
+                  <i class="ti ti-link-off"></i>
+                  <p>No linked documents found</p>
+                </div>
+              </div>
+
+              <!-- Editable Link Rows Builder Area -->
+              <div id="adr-detail-link-edit-area" style="display:none; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line);">
+                <div class="adr-section-label" style="margin-bottom: 10px;"><i class="ti ti-link"></i> Add or Edit Dynamic Links</div>
+                <div id="adr-detail-link-rows">
+                  <!-- Dynamic link rows inserted here -->
+                </div>
+                <div class="adr-add-link" id="adr-btn-add-detail-link-row" style="margin-top: 10px; cursor: pointer;"><i class="ti ti-plus"></i>Add another link</div>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+                  <button class="adr-btn ghost" id="adr-btn-cancel-detail-links"><i class="ti ti-x"></i>Cancel</button>
+                  <button class="adr-btn pri" id="adr-btn-save-detail-links"><i class="ti ti-check"></i>Save Links</button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Activity Panel -->
+          <div class="adr-panel" id="panel-activity">
+            <div class="adr-card" id="adr-activity-container">
+              <div class="adr-empty">
+                <i class="ti ti-history"></i>
+                <p>No activity recorded yet</p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+
+    <!-- View Mode 2: In-Screen Full Form Screen (5-Step Wizard) -->
+    <div class="adr-view-screen" id="adr-form-view" style="display:none;">
+      
+      <!-- Top Form View Header Bar -->
+      <div class="adr-form-view-head">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="adr-title-icon-badge"><i class="ti ti-map-pin"></i></div>
+          <div>
+            <h3 id="adr-drawer-title">New Address</h3>
+            <div class="adr-drawer-subtitle">Follow the wizard steps to complete address setup</div>
+          </div>
+        </div>
+        <div class="grow"></div>
+        <div class="adr-drawer-close" id="adr-drawer-close" title="Close"><i class="ti ti-x"></i></div>
+      </div>
+
+      <!-- 5-Step Wizard Indicator Bar -->
+      <div class="adr-wiz-steps-bar">
+        <div class="adr-wiz-step-item active" data-step="1">
+          <div class="step-circle">1</div>
+          <span>Type</span>
+        </div>
+        <div class="step-line" data-line="1"></div>
+        <div class="adr-wiz-step-item" data-step="2">
+          <div class="step-circle">2</div>
+          <span>Address Lines</span>
+        </div>
+        <div class="step-line" data-line="2"></div>
+        <div class="adr-wiz-step-item" data-step="3">
+          <div class="step-circle">3</div>
+          <span>Taxes</span>
+        </div>
+        <div class="step-line" data-line="3"></div>
+        <div class="adr-wiz-step-item" data-step="4">
+          <div class="step-circle">4</div>
+          <span>Prefs</span>
+        </div>
+        <div class="step-line" data-line="4"></div>
+        <div class="adr-wiz-step-item" data-step="5">
+          <div class="step-circle">5</div>
+          <span>Review</span>
+        </div>
+      </div>
+
+      <!-- Form Body Container -->
+      <div class="adr-form-view-body">
+        <div class="adr-form-card">
+          <form id="adr-drawer-form">
+            <input type="hidden" id="adr-form-name" value="" />
+
+            <!-- Step 1: Type -->
+            <div class="adr-wiz-panel" data-panel="1">
+              <div class="adr-section-label"><i class="ti ti-building"></i> Identity & Type</div>
+              <div class="adr-form-row single">
+                <div class="adr-form-field">
+                  <label>Address Title <span class="req">*</span></label>
+                  <input type="text" id="adr-form-title" placeholder="e.g. Registered Office" required />
+                </div>
+              </div>
+              <div class="adr-form-row single">
+                <div class="adr-form-field">
+                  <label>Address Type <span class="req">*</span></label>
+                  <select id="adr-form-type">
+                    <option value="Billing">Billing</option>
+                    <option value="Shipping">Shipping</option>
+                    <option value="Office">Office</option>
+                    <option value="Personal">Personal</option>
+                    <option value="Plant">Plant</option>
+                    <option value="Postal">Postal</option>
+                    <option value="Warehouse">Warehouse</option>
+                    <option value="Current">Current</option>
+                    <option value="Permanent">Permanent</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 2: Address Lines -->
+            <div class="adr-wiz-panel" data-panel="2" style="display:none;">
+              <div class="adr-section-label"><i class="ti ti-map-pin"></i> Postal Address Details</div>
+              <div class="adr-form-row single">
+                <div class="adr-form-field">
+                  <label>Address Line 1 <span class="req">*</span></label>
+                  <input type="text" id="adr-form-line1" placeholder="Building, street" required />
+                </div>
+              </div>
+              <div class="adr-form-row single">
+                <div class="adr-form-field">
+                  <label>Address Line 2</label>
+                  <input type="text" id="adr-form-line2" placeholder="Area, landmark" />
+                </div>
+              </div>
+              <div class="adr-form-row">
+                <div class="adr-form-field">
+                  <label>City</label>
+                  <input type="text" id="adr-form-city" placeholder="City" />
+                </div>
+                <div class="adr-form-field">
+                  <label>State</label>
+                  <input type="text" id="adr-form-state" placeholder="State" />
+                </div>
+              </div>
+              <div class="adr-form-row">
+                <div class="adr-form-field">
+                  <label>Pincode</label>
+                  <input type="text" id="adr-form-pincode" placeholder="Postal code" />
+                </div>
+                <div class="adr-form-field">
+                  <label>Country</label>
+                  <input type="text" id="adr-form-country" placeholder="e.g. India" value="India" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 3: Taxes -->
+            <div class="adr-wiz-panel" data-panel="3" style="display:none;">
+              <div class="adr-section-label"><i class="ti ti-receipt"></i> Tax & GST Information</div>
+              <div class="adr-form-row">
+                <div class="adr-form-field">
+                  <label>GSTIN</label>
+                  <input type="text" id="adr-form-gstin" placeholder="GST Identification No" />
+                </div>
+                <div class="adr-form-field">
+                  <label>GST Category</label>
+                  <select id="adr-form-gst-category">
+                    <option value="">-- Select GST Category --</option>
+                    <option value="Registered Regular">Registered Regular</option>
+                    <option value="Registered Composition">Registered Composition</option>
+                    <option value="Unregistered">Unregistered</option>
+                    <option value="SEZ">SEZ</option>
+                    <option value="Overseas">Overseas</option>
+                    <option value="Deemed Export">Deemed Export</option>
+                    <option value="UIN Holders">UIN Holders</option>
+                  </select>
+                </div>
+              </div>
+              <div class="adr-form-row single">
+                <div class="adr-form-field">
+                  <label>Tax Category</label>
+                  <select id="adr-form-tax-category">
+                    <option value="">-- Select Tax Category --</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 4: Prefs & Dynamic Links -->
+            <div class="adr-wiz-panel" data-panel="4" style="display:none;">
+              <div class="adr-section-label"><i class="ti ti-link"></i> Linked To (Dynamic Link)</div>
+              <div id="adr-link-rows">
+                <!-- Dynamic link rows inserted here -->
+              </div>
+              <div class="adr-add-link" id="adr-btn-add-link"><i class="ti ti-plus"></i>Add another link</div>
+
+              <div class="adr-section-label" style="margin-top: 24px;"><i class="ti ti-adjustments"></i> Flags & Preferences</div>
+              <div class="adr-toggle-row">
+                <div>
+                  <div class="adr-toggle-label">Primary Address</div>
+                  <div class="adr-toggle-desc">Default address for linked records</div>
+                </div>
+                <div class="adr-switch" id="adr-switch-primary"></div>
+              </div>
+              <div class="adr-toggle-row">
+                <div>
+                  <div class="adr-toggle-label">Shipping Address</div>
+                  <div class="adr-toggle-desc">Use for shipment and delivery</div>
+                </div>
+                <div class="adr-switch" id="adr-switch-shipping"></div>
+              </div>
+              <div class="adr-toggle-row">
+                <div>
+                  <div class="adr-toggle-label">Disabled</div>
+                  <div class="adr-toggle-desc">Hide from selection lists</div>
+                </div>
+                <div class="adr-switch" id="adr-switch-disabled"></div>
+              </div>
+            </div>
+
+            <!-- Step 5: Review -->
+            <div class="adr-wiz-panel" data-panel="5" style="display:none;">
+              <div id="adr-review-summary"></div>
+            </div>
+
+          </form>
+        </div>
+      </div>
+
+      <!-- Form View Bottom Footer -->
+      <div class="adr-form-view-foot">
+        <div style="margin: 0 auto; width: 100%; display: flex; align-items: center; justify-content: space-between;">
+          <button class="adr-btn ghost" id="adr-btn-drawer-cancel">Cancel</button>
+          <span class="adr-step-counter" id="adr-wiz-step-counter">Step 1 of 5</span>
+          <div style="display: flex; gap: 10px;">
+            <button class="adr-btn" id="adr-btn-wiz-back" style="display:none;"><i class="ti ti-arrow-left"></i>Back</button>
+            <button class="adr-btn pri" id="adr-btn-wiz-next">Continue <i class="ti ti-chevron-right"></i></button>
+            <button class="adr-btn pri" id="adr-btn-drawer-save" style="display:none;"><i class="ti ti-check"></i>Save Address</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>

@@ -158,7 +158,13 @@
       <button class="cust-back" id="cust-back"><i class="ti ti-arrow-left"></i>All customers</button>
       <div class="cust-profile">
         <div class="cust-profile-head">
-          <div class="cust-mono-lg" id="cd-mono"></div>
+          <div class="cust-mono-lg-wrapper" onclick="if(frappe.customer_list_page) frappe.customer_list_page.triggerCustomerLogoUpload()" title="Click to upload/change logo">
+            <div class="cust-mono-lg" id="cd-mono"></div>
+            <div class="cust-mono-lg-overlay">
+              <i class="ti ti-camera"></i>
+            </div>
+            <input type="file" id="cd-logo-input" accept="image/*" style="display:none;" onchange="if(frappe.customer_list_page) frappe.customer_list_page.uploadCustomerLogo(this)">
+          </div>
           <div class="cust-profile-id">
             <h2 id="cd-name"></h2>
             <div class="cust-profile-meta" id="cd-meta"></div>
@@ -261,11 +267,89 @@
             <h3><i class="ti ti-users"></i>Contacts</h3><button class="cust-add" id="cd-add-contact"
               title="New Contact"><i class="ti ti-plus"></i></button>
           </div>
-          <div class="cust-search-filter" style="margin-bottom: 12px; width: 100%;">
-            <i class="ti ti-search"></i>
-            <input type="text" id="cd-contacts-search" placeholder="Search contacts..." />
+          <div class="cust-contacts-split-wrapper" id="cust-contacts-split-wrapper">
+            <div class="cust-contacts-left-col">
+              <div class="cust-search-filter" style="margin-bottom: 12px; width: 100%;">
+                <i class="ti ti-search"></i>
+                <input type="text" id="cd-contacts-search" placeholder="Search contacts..." />
+              </div>
+              <div id="cd-contacts"></div>
+            </div>
+
+            <!-- RIGHT COLUMN: Contact Person Detail Side Panel -->
+            <div class="cust-contacts-right-col" id="cust-contacts-right-col" style="display: none;">
+              <div class="cust-side-detail-card">
+                <div class="cust-side-detail-header">
+                  <div class="cust-side-profile">
+                    <div class="cust-side-avatar" id="side-cdm-avatar"></div>
+                    <div class="cust-side-title-group">
+                      <h3 class="cust-side-name" id="side-cdm-full-name">--</h3>
+                    </div>
+                  </div>
+                  <div class="cust-side-actions">
+                    <button class="cust-x" id="cust-side-detail-close" title="Close Panel"><i class="ti ti-x"></i></button>
+                  </div>
+                </div>
+
+                <div class="cust-side-detail-body">
+                  <!-- 7 Linked Doctypes KPI Grid -->
+                  <div class="cust-contact-kpi-grid side-kpi-grid">
+                    <div class="cust-kpi-card kpi-opp" data-side-doctype="opportunity">
+                      <div class="kpi-icon"><i class="ti ti-target-arrow"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-opportunity">0</span>
+                        <span class="kpi-label">Opportunity</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-quo" data-side-doctype="quotation">
+                      <div class="kpi-icon"><i class="ti ti-file-text"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-quotation">0</span>
+                        <span class="kpi-label">Quotation</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-cof" data-side-doctype="customer_order_form">
+                      <div class="kpi-icon"><i class="ti ti-file-spreadsheet"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-customer_order_form">0</span>
+                        <span class="kpi-label">Order Form</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-so" data-side-doctype="sales_order">
+                      <div class="kpi-icon"><i class="ti ti-shopping-cart"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-sales_order">0</span>
+                        <span class="kpi-label">Sales Order</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-si" data-side-doctype="sales_invoice">
+                      <div class="kpi-icon"><i class="ti ti-receipt-2"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-sales_invoice">0</span>
+                        <span class="kpi-label">Invoice</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-rl" data-side-doctype="renewal_list">
+                      <div class="kpi-icon"><i class="ti ti-rotate-clockwise"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-renewal_list">0</span>
+                        <span class="kpi-label">Renewal</span>
+                      </div>
+                    </div>
+                    <div class="cust-kpi-card kpi-issue" data-side-doctype="issue">
+                      <div class="kpi-icon"><i class="ti ti-alert-circle"></i></div>
+                      <div class="kpi-info">
+                        <span class="kpi-count" id="side-cdm-count-issue">0</span>
+                        <span class="kpi-label">Issue</span>
+                      </div>
+                    </div>
+                  </div>
+
+
+                </div>
+              </div>
+            </div>
           </div>
-          <div id="cd-contacts"></div>
         </div>
       </div>
 

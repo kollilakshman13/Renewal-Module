@@ -945,7 +945,24 @@ def get_cc_emails(issue):
         cc_emails.append(get_user_email(user_id))
         cc_emails.extend(get_user_chain_emails(user_id))
 
-    # De-duplicate, preserve order
+    # Fetch emails of employees with MD / Managing Director designation to exclude them
+    md_employees = frappe.db.get_all(
+        "Employee",
+        filters={"designation": ["in", ["Managing Director", "MD"]]},
+        fields=["company_email", "personal_email", "user_id"],
+    )
+    excluded_emails = set()
+    for emp in md_employees:
+        if emp.get("company_email"):
+            excluded_emails.add(emp["company_email"].strip().lower())
+        if emp.get("personal_email"):
+            excluded_emails.add(emp["personal_email"].strip().lower())
+        if emp.get("user_id"):
+            u_email = get_user_email(emp["user_id"])
+            if u_email:
+                excluded_emails.add(u_email.strip().lower())
+
+    # De-duplicate, preserve order, and exclude MD emails
     seen = set()
     cleaned = []
     for email in cc_emails:
@@ -953,7 +970,7 @@ def get_cc_emails(issue):
         if not email:
             continue
         key = email.lower()
-        if key in seen:
+        if key in excluded_emails or key in seen:
             continue
         seen.add(key)
         cleaned.append(email)

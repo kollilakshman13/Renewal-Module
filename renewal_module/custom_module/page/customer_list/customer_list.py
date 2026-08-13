@@ -334,6 +334,7 @@ def get_customer_details(name, start_date=None, end_date=None):
 	if contact_links:
 		for cl in contact_links:
 			contact = frappe.get_doc("Contact", cl.parent)
+			c_emails = [e.email_id for e in contact.email_ids if e.email_id]
 
 			contacts.append({
 				"name": contact.name,
@@ -346,6 +347,7 @@ def get_customer_details(name, start_date=None, end_date=None):
 				"is_billing_contact": contact.is_billing_contact,
 				"custom_linked_in": contact.custom_linked_in,
 				"department": contact.department,
+				"linked_counts": get_contact_linked_counts_internal(contact.name, c_emails),
 
 				"phones": [
 					{
@@ -655,6 +657,7 @@ def get_customer_details(name, start_date=None, end_date=None):
 		"call_list_count": call_list_count,
 		"renewals_db": renewals_db,
 		"customer_name": customer.customer_name,
+		"image": getattr(customer, "image", "") or getattr(customer, "customer_logo", "") or "",
 		"industry": customer.industry,
 		"tax_id": customer.tax_id,
 		"gstin": getattr(customer, "gstin", ""),
@@ -2016,6 +2019,380 @@ def get_customer_emails(customer):
         order_by="creation desc",
         limit=100
     )
+
+
+def get_contact_linked_counts_internal(contact_name, contact_emails=None):
+	if contact_emails is None:
+		try:
+			c_doc = frappe.get_doc("Contact", contact_name)
+			contact_emails = [e.email_id for e in c_doc.email_ids if e.email_id]
+		except Exception:
+			contact_emails = []
+
+	email_tuple = tuple(contact_emails) or ('',)
+	has_emails = 1 if contact_emails else 0
+
+	counts = {
+		"opportunity": 0,
+		"quotation": 0,
+		"customer_order_form": 0,
+		"sales_order": 0,
+		"sales_invoice": 0,
+		"renewal_list": 0,
+		"issue": 0
+	}
+
+	# 1. Opportunity
+	try:
+		counts["opportunity"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT o.name) FROM `tabOpportunity` o
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = o.name AND rc.parenttype = 'Opportunity'
+			WHERE o.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND o.contact_email IN %(emails)s)
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["opportunity"] = frappe.db.count("Opportunity", filters={"contact_person": contact_name})
+		except Exception:
+			counts["opportunity"] = 0
+
+	# 2. Quotation
+	try:
+		counts["quotation"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT q.name) FROM `tabQuotation` q
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = q.name AND rc.parenttype = 'Quotation'
+			WHERE q.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND q.contact_email IN %(emails)s)
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["quotation"] = frappe.db.count("Quotation", filters={"contact_person": contact_name})
+		except Exception:
+			counts["quotation"] = 0
+
+	# 3. Customer Order Form
+	try:
+		counts["customer_order_form"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT co.name) FROM `tabCustomer Order Form` co
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = co.name AND rc.parenttype = 'Customer Order Form'
+			WHERE co.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND co.contact_email IN %(emails)s)
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["customer_order_form"] = frappe.db.count("Customer Order Form", filters={"contact_person": contact_name})
+		except Exception:
+			counts["customer_order_form"] = 0
+
+	# 4. Sales Order
+	try:
+		counts["sales_order"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT so.name) FROM `tabSales Order` so
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = so.name AND rc.parenttype = 'Sales Order'
+			WHERE so.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (so.contact_email IN %(emails)s OR rc.email_id IN %(emails)s))
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["sales_order"] = frappe.db.count("Sales Order", filters={"contact_person": contact_name})
+		except Exception:
+			counts["sales_order"] = 0
+
+	# 5. Sales Invoice
+	try:
+		counts["sales_invoice"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT si.name) FROM `tabSales Invoice` si
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = si.name AND rc.parenttype = 'Sales Invoice'
+			WHERE si.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (si.contact_email IN %(emails)s OR rc.email_id IN %(emails)s))
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["sales_invoice"] = frappe.db.count("Sales Invoice", filters={"contact_person": contact_name})
+		except Exception:
+			counts["sales_invoice"] = 0
+
+	# 6. Renewal List
+	try:
+		counts["renewal_list"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT rl.name) FROM `tabRenewal List` rl
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = rl.name AND rc.parenttype = 'Renewal List'
+			WHERE rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND rc.email_id IN %(emails)s)
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["renewal_list"] = frappe.db.count("Renewal List", filters={"customer_name": info.get("company_name")}) if info.get("company_name") else 0
+		except Exception:
+			counts["renewal_list"] = 0
+
+	# 7. Issue
+	try:
+		counts["issue"] = frappe.db.sql("""
+			SELECT COUNT(DISTINCT i.name) FROM `tabIssue` i
+			LEFT JOIN `tabIssue Contact List` ic ON ic.parent = i.name AND ic.parenttype = 'Issue'
+			WHERE i.contact = %(c)s
+			OR ic.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (i.raised_by IN %(emails)s OR i.contact_email IN %(emails)s OR ic.email_id IN %(emails)s))
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails})[0][0] or 0
+	except Exception:
+		try:
+			counts["issue"] = frappe.db.count("Issue", filters={"raised_by": ["in", contact_emails]}) if contact_emails else 0
+		except Exception:
+			counts["issue"] = 0
+
+	return counts
+
+
+@frappe.whitelist()
+def get_contact_person_linked_data(contact_name):
+	if not frappe.has_permission("Contact", "read", contact_name):
+		frappe.throw("You do not have permission to access this Contact.", frappe.PermissionError)
+
+	if not frappe.db.exists("Contact", contact_name):
+		frappe.throw(f"Contact {contact_name} does not exist.")
+
+	contact_doc = frappe.get_doc("Contact", contact_name)
+	contact_emails = [e.email_id for e in contact_doc.email_ids if e.email_id]
+
+	phones = [{"phone": p.phone, "is_primary_phone": p.is_primary_phone, "is_primary_mobile_no": p.is_primary_mobile_no} for p in contact_doc.phone_nos]
+	emails = [{"email_id": e.email_id, "is_primary": e.is_primary} for e in contact_doc.email_ids]
+
+	address_display = ""
+	if contact_doc.address:
+		try:
+			addr = frappe.get_doc("Address", contact_doc.address)
+			parts = [addr.address_title, addr.address_line1, addr.address_line2, addr.city, addr.state, addr.pincode, addr.country]
+			address_display = ", ".join([p for p in parts if p])
+		except Exception:
+			address_display = contact_doc.address or ""
+
+	info = {
+		"name": contact_doc.name,
+		"full_name": contact_doc.full_name,
+		"first_name": contact_doc.first_name,
+		"last_name": contact_doc.last_name,
+		"salutation": contact_doc.salutation,
+		"designation": contact_doc.designation,
+		"department": contact_doc.department,
+		"company_name": contact_doc.company_name,
+		"status": contact_doc.status,
+		"gender": contact_doc.gender,
+		"custom_linked_in": contact_doc.custom_linked_in,
+		"date_of_birth": contact_doc.date_of_birth,
+		"is_primary_contact": contact_doc.is_primary_contact,
+		"is_billing_contact": contact_doc.is_billing_contact,
+		"phones": phones,
+		"emails": emails,
+		"address_display": address_display
+	}
+
+	counts = get_contact_linked_counts_internal(contact_name, contact_emails)
+
+	email_tuple = tuple(contact_emails) or ('',)
+	has_emails = 1 if contact_emails else 0
+
+	linked_records = {
+		"opportunity": [],
+		"quotation": [],
+		"customer_order_form": [],
+		"sales_order": [],
+		"sales_invoice": [],
+		"renewal_list": [],
+		"issue": []
+	}
+
+	# 1. Opportunity
+	try:
+		opps = frappe.db.sql("""
+			SELECT DISTINCT
+				o.name, o.status, COALESCE(o.opportunity_amount, 0) as amount,
+				o.transaction_date as date, o.customer_name as title
+			FROM `tabOpportunity` o
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = o.name AND rc.parenttype = 'Opportunity'
+			WHERE o.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND o.contact_email IN %(emails)s)
+			ORDER BY o.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["opportunity"] = opps
+	except Exception:
+		pass
+
+	# 2. Quotation
+	try:
+		quos = frappe.db.sql("""
+			SELECT DISTINCT
+				q.name, q.status, COALESCE(q.grand_total, 0) as amount,
+				q.transaction_date as date, q.customer_name as title
+			FROM `tabQuotation` q
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = q.name AND rc.parenttype = 'Quotation'
+			WHERE q.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND q.contact_email IN %(emails)s)
+			ORDER BY q.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["quotation"] = quos
+	except Exception:
+		pass
+
+	# 3. Customer Order Form
+	try:
+		cofs = frappe.db.sql("""
+			SELECT DISTINCT
+				c.name, COALESCE(c.workflow_state, c.status, 'Open') as status,
+				COALESCE(c.total, c.grand_total, 0) as amount,
+				c.creation as date, c.customer_name as title
+			FROM `tabCustomer Order Form` c
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = c.name AND rc.parenttype = 'Customer Order Form'
+			WHERE c.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND c.contact_email IN %(emails)s)
+			ORDER BY c.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["customer_order_form"] = cofs
+	except Exception:
+		pass
+
+	# 4. Sales Order
+	try:
+		sos = frappe.db.sql("""
+			SELECT DISTINCT
+				so.name, so.status, COALESCE(so.grand_total, 0) as amount,
+				so.transaction_date as date, so.customer_name as title
+			FROM `tabSales Order` so
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = so.name AND rc.parenttype = 'Sales Order'
+			WHERE so.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (so.contact_email IN %(emails)s OR rc.email_id IN %(emails)s))
+			ORDER BY so.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["sales_order"] = sos
+	except Exception:
+		pass
+
+	# 5. Sales Invoice
+	try:
+		sis = frappe.db.sql("""
+			SELECT DISTINCT
+				si.name, si.status, COALESCE(si.grand_total, 0) as amount,
+				si.posting_date as date, si.customer_name as title
+			FROM `tabSales Invoice` si
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = si.name AND rc.parenttype = 'Sales Invoice'
+			WHERE si.contact_person = %(c)s
+			OR rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (si.contact_email IN %(emails)s OR rc.email_id IN %(emails)s))
+			ORDER BY si.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["sales_invoice"] = sis
+	except Exception:
+		pass
+
+	# 6. Renewal List
+	try:
+		rls = frappe.db.sql("""
+			SELECT DISTINCT
+				rl.name, rl.status, rl.product_name as title,
+				rl.start_date as date, rl.end_date
+			FROM `tabRenewal List` rl
+			LEFT JOIN `tabRenewal Contacts` rc ON rc.parent = rl.name AND rc.parenttype = 'Renewal List'
+			WHERE rc.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND rc.email_id IN %(emails)s)
+			ORDER BY rl.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["renewal_list"] = rls
+	except Exception:
+		pass
+
+	# 7. Issue
+	try:
+		issues = frappe.db.sql("""
+			SELECT DISTINCT
+				i.name, i.status, i.subject as title,
+				i.opening_date as date, i.priority
+			FROM `tabIssue` i
+			LEFT JOIN `tabIssue Contact List` ic ON ic.parent = i.name AND ic.parenttype = 'Issue'
+			WHERE i.contact = %(c)s
+			OR ic.user_name = %(c)s
+			OR (%(has_emails)s = 1 AND (i.raised_by IN %(emails)s OR i.contact_email IN %(emails)s OR ic.email_id IN %(emails)s))
+			ORDER BY i.creation DESC LIMIT 100
+		""", {"c": contact_name, "emails": email_tuple, "has_emails": has_emails}, as_dict=True) or []
+		linked_records["issue"] = issues
+	except Exception:
+		pass
+
+	return {
+		"info": info,
+		"counts": counts,
+		"linked_records": linked_records
+	}
+
+
+@frappe.whitelist(allow_guest=True)
+def upload_customer_logo(customer_name=None, file_url=None):
+	if not customer_name:
+		customer_name = frappe.form_dict.get("customer_name") or frappe.request.form.get("customer_name")
+
+	if not customer_name:
+		return {"status": "error", "message": "Customer name is required."}
+
+	if not file_url:
+		file_url = frappe.form_dict.get("file_url")
+
+	if not file_url and "file" in frappe.request.files:
+		file_obj = frappe.request.files["file"]
+		file_content = file_obj.read()
+		file_name = file_obj.filename
+		try:
+			from frappe.utils.file_manager import save_file
+			saved_file = save_file(
+				file_name=file_name,
+				content=file_content,
+				dt="Customer",
+				dn=customer_name,
+				is_private=0
+			)
+			file_url = saved_file.file_url
+		except Exception:
+			try:
+				doc = frappe.get_doc({
+					"doctype": "File",
+					"file_name": file_name,
+					"attached_to_doctype": "Customer",
+					"attached_to_name": customer_name,
+					"is_private": 0,
+					"content": file_content
+				})
+				doc.flags.ignore_permissions = True
+				doc.insert(ignore_permissions=True)
+				file_url = doc.file_url
+			except Exception as e:
+				return {"status": "error", "message": f"Failed to save file: {str(e)}"}
+
+	if not file_url:
+		return {"status": "error", "message": "No file uploaded."}
+
+	try:
+		customer_meta = frappe.get_meta("Customer")
+		update_dict = {}
+		if customer_meta.has_field("image"):
+			update_dict["image"] = file_url
+		if customer_meta.has_field("customer_logo"):
+			update_dict["customer_logo"] = file_url
+
+		if update_dict:
+			frappe.db.set_value("Customer", customer_name, update_dict)
+
+		frappe.db.commit()
+		return {"status": "success", "file_url": file_url}
+	except Exception as e:
+		return {"status": "error", "message": str(e)}
+
 
 
 

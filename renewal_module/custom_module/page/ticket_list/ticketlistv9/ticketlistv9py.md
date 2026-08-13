@@ -6,7 +6,7 @@ from frappe.utils import now_datetime, flt, getdate, get_datetime
 # pyrefly: ignore [missing-import]
 from renewal_module.renewal_module.report.sales_based_on_timespan.test_timespan import add_to_date, get_timespan_date_range
 # pyrefly: ignore [missing-import]
-from renewal_module.permissions import issue_permission_query
+from renewal_module.permissions import issue_permission_query, issue_has_permission
 
 
 @frappe.whitelist()
@@ -314,7 +314,9 @@ def get_ticket_detail(issue_name):
 	if not issue_name:
 		frappe.throw("Issue name is required")
 
-	if not frappe.has_permission("Issue", "read", issue_name):
+	#if not frappe.has_permission("Issue", "read", issue_name):
+		#frappe.throw("Not permitted", frappe.PermissionError)
+	if not (issue_has_permission(issue_name, "read", frappe.session.user) or frappe.has_permission("Issue", "read", issue_name)):
 		frappe.throw("Not permitted", frappe.PermissionError)
 
 	ensure_technician_visit_doctype()
@@ -1174,13 +1176,13 @@ def build_ticket_query_conditions(status=None, priority=None, working_agent=None
 				for k, v in kwargs.items():
 					values[k] = v
 
-			if operator in ("=", "=="):
+			if operator in ("=", "==", "equals", "is"):
 				if field == "sales_person" and val == current_user:
 					conditions.append(f"(`sales_person` = %({key})s OR `owner` = %({key})s)")
 					values[key] = val
 				else:
 					field_condition(f"`{field}` = %({key})s", **{key: val})
-			elif operator in ("!=", "<>", "not equals"):
+			elif operator in ("!=", "<>", "not equals", "not equal", "is not"):
 				field_condition(f"`{field}` != %({key})s", **{key: val})
 			elif operator in ("like", "contains"):
 				if field == "_assign" and current_user in val:
@@ -1758,7 +1760,9 @@ def update_working_agent(issue_name, working_agent):
     if not issue_name:
         frappe.throw("Issue Name is required")
 
-    frappe.has_permission("Issue", "write", throw=True)
+    #frappe.has_permission("Issue", "write", throw=True)
+	if not (issue_has_permission(issue_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", issue_name)):
+        frappe.throw("Not permitted", frappe.PermissionError)
 
     # Read the current working_agent AND status BEFORE overwriting
     current_data = frappe.db.get_value(
@@ -1964,6 +1968,23 @@ def get_cc_emails(issue):
         cc_emails.append(get_user_email(user_id))
         cc_emails.extend(get_user_chain_emails(user_id))
 
+	# Fetch emails of employees with MD / Managing Director designation to exclude them
+    md_employees = frappe.db.get_all(
+        "Employee",
+        filters={"designation": ["in", ["Director", "Manging Director"]]},
+        fields=["company_email", "personal_email", "user_id"],
+    )
+    excluded_emails = set()
+    for emp in md_employees:
+        if emp.get("company_email"):
+            excluded_emails.add(emp["company_email"].strip().lower())
+        if emp.get("personal_email"):
+            excluded_emails.add(emp["personal_email"].strip().lower())
+        if emp.get("user_id"):
+            u_email = get_user_email(emp["user_id"])
+            if u_email:
+                excluded_emails.add(u_email.strip().lower())
+
     # De-duplicate, preserve order
     seen = set()
     cleaned = []
@@ -1972,7 +1993,7 @@ def get_cc_emails(issue):
         if not email:
             continue
         key = email.lower()
-        if key in seen:
+        if key in excluded_emails or key in seen:
             continue
         seen.add(key)
         cleaned.append(email)
@@ -2375,7 +2396,9 @@ def save_ticket_checklist_state(ticket_name, checklist_state):
 	if not ticket_name or not checklist_state:
 		frappe.throw("Ticket name and checklist state are required")
 	
-	if not frappe.has_permission("Issue", "write", doc=ticket_name):
+	#if not frappe.has_permission("Issue", "write", doc=ticket_name):
+		#frappe.throw("Not permitted to write to this Issue", frappe.PermissionError)
+	if not (issue_has_permission(ticket_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", doc=ticket_name)):
 		frappe.throw("Not permitted to write to this Issue", frappe.PermissionError)
 		
 	frappe.db.set_value("Issue", ticket_name, "custom_checklist_state", checklist_state, update_modified=True)
@@ -2437,6 +2460,79 @@ def get_customer_contacts(customer):
 	)
 
 
+def format_custom_time_slot(val):
+	if not val:
+		return ""
+	val_str = str(val).strip()
+	if not val_str:
+		return ""
+	import re
+	if re.search(r'am|pm', val_str, re.IGNORECASE):
+		return re.sub(r'\s*(am|pm)', lambda m: " " + m.group(1).upper(), val_str, flags=re.IGNORECASE)
+	match = re.match(r'^(\d{1,2})(?::(\d{2}))?$', val_str)
+	if match:
+		hrs = int(match.group(1))
+		mins = match.group(2) if match.group(2) else "00"
+		if 0 <= hrs <= 23:
+			period = "AM"
+			display_hrs = hrs
+			if hrs >= 12:
+				period = "PM"
+				if hrs > 12:
+					display_hrs = hrs - 12
+			elif hrs == 0:
+				display_hrs = 12
+			elif 1 <= hrs <= 7:
+				period = "PM"
+			return f"{display_hrs}:{mins} {period}"
+	return val_str
+
+
+def format_custom_duration(val):
+	if not val:
+		return ""
+	val_str = str(val).strip()
+	if not val_str:
+		return ""
+	import re
+	if re.search(r'[-/]|half|full', val_str, re.IGNORECASE):
+		return val_str
+
+	if re.match(r'^\d+(\.\d+)?$', val_str):
+		num = float(val_str)
+		if num == 1:
+			return "1 hour"
+		elif 0 < num <= 12:
+			num_str = str(int(num)) if num.is_integer() else str(num)
+			return f"{num_str} hours"
+		elif num > 12:
+			num_str = str(int(num)) if num.is_integer() else str(num)
+			return f"{num_str} mins"
+
+	lower = val_str.lower()
+	d_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:days?|d)(?=\d|\s|$)', lower)
+	h_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?=\d|\s|$)', lower)
+	m_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)(?=\d|\s|$)', lower)
+
+	parts = []
+	if d_match:
+		d = float(d_match.group(1))
+		d_str = str(int(d)) if d.is_integer() else str(d)
+		parts.append("1 day" if d == 1 else f"{d_str} days")
+	if h_match:
+		h = float(h_match.group(1))
+		h_str = str(int(h)) if h.is_integer() else str(h)
+		parts.append("1 hour" if h == 1 else f"{h_str} hours")
+	if m_match:
+		m = float(m_match.group(1))
+		m_str = str(int(m)) if m.is_integer() else str(m)
+		parts.append("1 min" if m == 1 else f"{m_str} mins")
+
+	if parts:
+		return " ".join(parts)
+
+	return val_str
+
 @frappe.whitelist()
 def create_technician_visit(doc_data, name=None):
 	"""Creates or updates a Technician Visit document, enforcing write permission on the linked Issue."""
@@ -2449,10 +2545,17 @@ def create_technician_visit(doc_data, name=None):
 		frappe.throw(frappe._("Issue reference is required"))
 
 	# Enforce authorization: user must have write permission on the Issue
-	frappe.has_permission("Issue", "write", doc=issue_name, throw=True)
+	#frappe.has_permission("Issue", "write", doc=issue_name, throw=True)
+	if not (issue_has_permission(issue_name, "write", frappe.session.user) or frappe.has_permission("Issue", "write", doc=issue_name)):
+		frappe.throw("Not permitted", frappe.PermissionError)
 
 	# Ensure the DocType and database schema are synchronized
 	ensure_technician_visit_doctype()
+
+	if doc_data.get("time_slot"):
+		doc_data["time_slot"] = format_custom_time_slot(doc_data["time_slot"])
+	if doc_data.get("estimated_duration"):
+		doc_data["estimated_duration"] = format_custom_duration(doc_data["estimated_duration"])
 
 	tech_fullname = frappe.db.get_value("User", doc_data.get("assigned_technician"), "full_name") or doc_data.get("assigned_technician")
 

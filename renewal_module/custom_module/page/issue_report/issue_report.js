@@ -111,7 +111,7 @@ class issuereportpage {
 		this.wrapper = $(wrapper);
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
-			title: "",
+			title: "Issue Report",
 			single_column: true,
 		});
 
@@ -138,13 +138,25 @@ class issuereportpage {
 		this.activeReport = "summary";
 		this.summaryCardFilter = "all";
 		this.data = null;
-		this.pageSize = 20;
+		this.pageSize = {
+			summary: 20,
+			sla: 20,
+			resolution: 20,
+			customer: 20
+		};
 		this.pageNumber = {
 			summary: 1,
 			sla: 1,
 			resolution: 1,
 			customer: 1
 		};
+	}
+
+	getPageSize(reportId) {
+		if (typeof this.pageSize === "object" && this.pageSize !== null) {
+			return this.pageSize[reportId] || 20;
+		}
+		return this.pageSize || 20;
 	}
 
 	render() {
@@ -396,11 +408,12 @@ class issuereportpage {
 		$("#foot-summary-sla").html(`<span class="bdg b-ok">${slaPct}% Met</span> <span class="bdg b-dg">${100 - slaPct}% Breached</span>`);
 
 		const page = this.pageNumber.summary;
-		const totalPages = Math.ceil(filtered.length / this.pageSize) || 1;
+		const pageSize = this.getPageSize("summary");
+		const totalPages = Math.ceil(filtered.length / pageSize) || 1;
 		this.renderPagination("summary", totalPages);
 
-		const start = (page - 1) * this.pageSize;
-		const pageTickets = filtered.slice(start, start + this.pageSize);
+		const start = (page - 1) * pageSize;
+		const pageTickets = filtered.slice(start, start + pageSize);
 
 		const tbody = $("#body-summary");
 		tbody.empty();
@@ -487,11 +500,12 @@ class issuereportpage {
 		$("#foot-sla-status").html(`<span class="bdg b-ok">${slaPct}% Met</span> <span class="bdg b-dg">${100 - slaPct}% Breached</span>`);
 
 		const page = this.pageNumber.sla;
-		const totalPages = Math.ceil(filtered.length / this.pageSize) || 1;
+		const pageSize = this.getPageSize("sla");
+		const totalPages = Math.ceil(filtered.length / pageSize) || 1;
 		this.renderPagination("sla", totalPages);
 
-		const start = (page - 1) * this.pageSize;
-		const pageTickets = filtered.slice(start, start + this.pageSize);
+		const start = (page - 1) * pageSize;
+		const pageTickets = filtered.slice(start, start + pageSize);
 
 		const tbody = $("#body-sla");
 		tbody.empty();
@@ -619,11 +633,12 @@ class issuereportpage {
 		$("#foot-res-agents").text(`${distinctAgents.size} agents`);
 
 		const page = this.pageNumber.resolution;
-		const totalPages = Math.ceil(filtered.length / this.pageSize) || 1;
+		const pageSize = this.getPageSize("resolution");
+		const totalPages = Math.ceil(filtered.length / pageSize) || 1;
 		this.renderPagination("resolution", totalPages);
 
-		const start = (page - 1) * this.pageSize;
-		const pageTickets = filtered.slice(start, start + this.pageSize);
+		const start = (page - 1) * pageSize;
+		const pageTickets = filtered.slice(start, start + pageSize);
 
 		const tbody = $("#body-res");
 		tbody.empty();
@@ -697,11 +712,12 @@ class issuereportpage {
 		$("#foot-cust-csat").text(`${avgCsat} ★ avg`);
 
 		const page = this.pageNumber.customer;
-		const totalPages = Math.ceil(filtered.length / this.pageSize) || 1;
+		const pageSize = this.getPageSize("customer");
+		const totalPages = Math.ceil(filtered.length / pageSize) || 1;
 		this.renderPagination("customer", totalPages);
 
-		const start = (page - 1) * this.pageSize;
-		const pageCusts = filtered.slice(start, start + this.pageSize);
+		const start = (page - 1) * pageSize;
+		const pageCusts = filtered.slice(start, start + pageSize);
 
 		const tbody = $("#body-cust");
 		tbody.empty();
@@ -749,17 +765,28 @@ class issuereportpage {
 		$el.empty();
 
 		const currentPage = this.pageNumber[reportId];
-		const startIdx = (currentPage - 1) * this.pageSize + 1;
+		const pageSize = this.getPageSize(reportId);
+		const startIdx = (currentPage - 1) * pageSize + 1;
 
 		let filteredLength = 0;
 		if (reportId === "summary") {
 			const query = ($("#rpt-summary .table-search").val() || "").toLowerCase();
-			filteredLength = this.data.tickets.filter(t => {
+			let filtered = this.data.tickets.filter(t => {
 				return t.id.toLowerCase().includes(query) ||
 					t.c.nm.toLowerCase().includes(query) ||
 					t.c.co.toLowerCase().includes(query) ||
 					t.a.toLowerCase().includes(query);
-			}).length;
+			});
+			if (this.summaryCardFilter === "open") {
+				filtered = filtered.filter(t => ['Created', 'Open', 'Assigned'].includes(t.st));
+			} else if (this.summaryCardFilter === "progress") {
+				filtered = filtered.filter(t => ['OEM Escalated', 'Client Input Pending'].includes(t.st));
+			} else if (this.summaryCardFilter === "resolved") {
+				filtered = filtered.filter(t => ['Resolved', 'Closed'].includes(t.st));
+			} else if (this.summaryCardFilter === "breached") {
+				filtered = filtered.filter(t => t.slaMet === false);
+			}
+			filteredLength = filtered.length;
 		} else if (reportId === "sla") {
 			const query = ($("#rpt-sla .table-search").val() || "").toLowerCase();
 			const slaStatus = $("#filter-sla-status").val();
@@ -785,7 +812,7 @@ class issuereportpage {
 			}).length;
 		}
 
-		const endIdx = Math.min(currentPage * this.pageSize, filteredLength);
+		const endIdx = Math.min(currentPage * pageSize, filteredLength);
 		const infoText = filteredLength > 0 ? `Showing ${startIdx}–${endIdx} of ${filteredLength} records` : `Showing 0–0 of 0 records`;
 		$el.append(`<span class="pg-info">${infoText}</span>`);
 

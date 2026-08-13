@@ -162,9 +162,16 @@ class ticketlistpage {
 		this.wrapper = wrapper;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
-			title: "",
+			title: "Tickets",
 			single_column: true,
 		});
+	}
+
+	setPageTitle(title) {
+		document.title = title;
+		if (this.page && typeof this.page.set_title === "function") {
+			this.page.set_title(title);
+		}
 	}
 
 	render() {
@@ -219,7 +226,14 @@ class ticketlistpage {
 	}
 }
 
-
+function setPageTitle(title) {
+	document.title = title;
+	if (frappe.tickets_page && typeof frappe.tickets_page.setPageTitle === "function") {
+		frappe.tickets_page.setPageTitle(title);
+	} else if (frappe.container && frappe.container.page && typeof frappe.container.page.set_title === "function") {
+		frappe.container.page.set_title(title);
+	}
+}
 
 /* ─── GLOBAL STATE & LOOKUP MAPS ─── */
 
@@ -935,16 +949,22 @@ function normalizeFiltersFromFilterGroup(rawFilters) {
 	return (rawFilters || []).map(f => {
 		if (Array.isArray(f)) {
 			const normalized = [...f];
-			if (normalized[2] === "Equals") normalized[2] = "=";
-			else if (normalized[2] === "Not Equals") normalized[2] = "!=";
-			else if (normalized[2] === "Not Equal") normalized[2] = "!=";
-			else if (normalized[2] === "Like") normalized[2] = "like";
-			else if (normalized[2] === "Not Like") normalized[2] = "not like";
-			else if (normalized[2] === "In") normalized[2] = "in";
-			else if (normalized[2] === "Not In") normalized[2] = "not in";
-			else if (normalized[2] === "Is") normalized[2] = "is";
-			else if (normalized[2] === "Between") normalized[2] = "between";
-			normalized[2] = (normalized[2] || "=").toLowerCase();
+			const opIdx = (normalized.length === 4 || normalized.length === 5) ? 2 : (normalized.length === 3 ? 1 : 2);
+			let op = normalized[opIdx] || "=";
+			let opLower = String(op).toLowerCase();
+
+			if (opLower === "equals" || opLower === "=" || opLower === "==") op = "=";
+			else if (opLower === "not equals" || opLower === "not equal" || opLower === "!=" || opLower === "<>") op = "!=";
+			else if (opLower === "like" || opLower === "contains") op = "like";
+			else if (opLower === "not like" || opLower === "does not contain") op = "not like";
+			else if (opLower === "in") op = "in";
+			else if (opLower === "not in" || opLower === "nin") op = "not in";
+			else if (opLower === "is") op = "is";
+			else if (opLower === "between") op = "Between";
+			else if (opLower === "timespan") op = "Timespan";
+			else op = op;
+
+			normalized[opIdx] = op;
 			return normalized;
 		}
 		return f;
@@ -1375,16 +1395,7 @@ async function applyUrlFilters() {
 		try {
 			let decoded = decodeURIComponent(filters_encoded);
 			let parsed = JSON.parse(decoded);
-			restored_saved_filters = parsed.map(f => {
-				if (f[2] === "Not Equal") f[2] = "!=";
-				return [
-					f[0],
-					f[1],
-					f[2],
-					f[3],
-					f[4] ?? false
-				];
-			});
+			restored_saved_filters = normalizeFiltersFromFilterGroup(parsed);
 		} catch (e) {
 			console.error("Failed to decode advanced filters:", e);
 		}
@@ -1408,7 +1419,8 @@ async function applyUrlFilters() {
 
 	await loadIssueDashboardData({
 		reset: true,
-		saved_filters: saved_filters
+		saved_filters: saved_filters,
+		force: true
 	});
 
 	setTimeout(() => {
@@ -1670,8 +1682,12 @@ function openDetail(id) {
 window.openDetail = openDetail;
 
 /** Switches the SPA to the ticket list / dashboard panel. */
-function showDashboardView() {
+function showDashboardView(options = {}) {
 	goTo("page-dashboard");
+	setPageTitle("Ticket List");
+	if (!options.skipFetch) {
+		loadIssueDashboardData({ reset: true });
+	}
 }
 
 /**
@@ -1687,6 +1703,7 @@ function showDetailView(issueId) {
 	}
 	selectedTicketId = issueId;
 	goTo("page-detail");
+	setPageTitle(issueId);
 	loadTicketDetail(issueId);
 }
 
@@ -1910,15 +1927,15 @@ function bindDialogCloseFallback(dialog) {
  *   • /ticket-list/new      → new ticket wizard
  *   • /ticket-list/<id>     → detail view for that issue
  */
-function handleTicketListRoute() {
+function handleTicketListRoute(options = {}) {
 	const route = frappe.get_route() || [];
 	if (!route.length || route[0] !== "ticket-list") {
-		showDashboardView();
+		showDashboardView(options);
 		return;
 	}
 
 	if (route.length === 1) {
-		showDashboardView();
+		showDashboardView(options);
 		return;
 	}
 
@@ -2188,7 +2205,7 @@ function applyTicketSavedFilter(filterId) {
 
 		active_status = selectedStatuses;
 		active_working_agent = selectedAgents;
-		saved_filters = advancedFilters;
+		saved_filters = normalizeFiltersFromFilterGroup(advancedFilters);
 
 		// Update the filter button label with count
 		const filterButton = document.querySelector('.filter-button');
@@ -3651,7 +3668,7 @@ async function initTicketListPage() {
 
 	// Route immediately to show the correct page pane (dashboard, detail, or new) synchronously,
 	// preventing the list/dashboard view from flashing or showing first.
-	handleTicketListRoute();
+	handleTicketListRoute({ skipFetch: true });
 
 	// These are needed in all views
 	ticketListPageLength = parseInt(localStorage.getItem(TICKET_LIST_PAGE_LENGTH_KEY) || `${DEFAULT_PAGE_LENGTH}`, 10) || DEFAULT_PAGE_LENGTH;
@@ -3742,9 +3759,9 @@ async function loadKpiCounts() {
  * @param {Object}  [options.override_filters={}]  - Quick filter overrides
  *                                                  ({status, priority, working_agent}).
  */
-async function loadIssueDashboardData({ append = false, saved_filters = [], override_filters = {} } = {}) {
+async function loadIssueDashboardData({ append = false, saved_filters: passed_saved_filters = null, override_filters = {}, force = false } = {}) {
 	if (!ticketListPageLength) ticketListPageLength = DEFAULT_PAGE_LENGTH;
-	if (_fetch_in_progress) {
+	if (_fetch_in_progress && !force) {
 		console.warn("[loadIssueDashboardData] fetch already in progress — skipping");
 		return;
 	}
@@ -3777,7 +3794,7 @@ async function loadIssueDashboardData({ append = false, saved_filters = [], over
 		active_working_agent = override_filters.hasOwnProperty('working_agent')
 			? normalizeAgents(override_filters.working_agent)
 			: (workingAgentEl ? getSelectValues(workingAgentEl) : (active_working_agent || []));
-
+		const activeSavedFilters = (passed_saved_filters !== null && passed_saved_filters !== undefined) ? passed_saved_filters : saved_filters;
 		const filtersPayload = (saved_filters || []).map(f => {
 			if (Array.isArray(f)) {
 				if (f.length === 4 || f.length === 5) {
@@ -4576,6 +4593,10 @@ function renderDetailData(detail) {
 	const category = detail.custom_query_type || detail.issue_type || detail.category || "";
 	const safeCategory = category || "";
 
+	if (detail.name) {
+		setPageTitle(detail.name);
+	}
+
 	setText("breadcrumb-id", detail.name || "-");
 	setText("d-id", detail.name || "-");
 	setText("d-title", detail.subject || detail.name || "-");
@@ -5225,7 +5246,8 @@ function renderDetailChecklist(detail) {
 	const DB_LEVEL_TO_CODE = {
 		"L1 - Tech Support": "l1",
 		"L2 - Tech Support": "l2",
-		"L3 - Tech Support": "l3"
+		"L3 - Tech Support": "l3",
+		"": "l1"
 	};
 	const CODE_TO_DB_LEVEL = {
 		"l1": "L1 - Tech Support",
@@ -5342,21 +5364,24 @@ function renderDetailChecklist(detail) {
 
 	// 1. Build a dynamic array of items to render
 	let itemsToRender = checklistItems.map(item => ({
-		support_level: item.support_level || "L1 - Tech Support",
+		support_level: item.support_level || "",
 		activity: item.activity,
 		sequence: flt(item.sequence || 0),
 		is_clone: false,
 		transferred_from: null
 	})).filter(item => {
-		const key = `${item.support_level}::${item.activity}`;
+		const key = item.support_level ? `${item.support_level}::${item.activity}` : item.activity;
+		const legacyKey = `L1 - Tech Support::${item.activity}`;
 		if (checkedStates._selected_items) {
-			if (checkedStates._selected_items.includes(key)) return true;
-			if (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) {
+			if (checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey)) return true;
+			if ((checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"))) {
 				return true;
 			}
 			return false;
 		}
-		if (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) {
+		if ((checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+			(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"))) {
 			return true;
 		}
 		return false;
@@ -5862,19 +5887,25 @@ function renderDetailChecklist(detail) {
 	function updateOverallProgress() {
 		const all = sortedItems;
 		const done = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "completed";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "completed";
 		}).length;
 		const escalated = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "transferred";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "transferred";
 		}).length;
 		const nr = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "not_required";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "not_required";
 		}).length;
 
 		const totalExcluded = nr + escalated;
@@ -5887,9 +5918,11 @@ function renderDetailChecklist(detail) {
 		if (ovrFill) ovrFill.style.width = pct + "%";
 
 		const pendingCount = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return !checkedStates[itemKey] || checkedStates[itemKey].status === "pending";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return !state || state.status === "pending";
 		}).length;
 
 		const cntDone = document.getElementById("cnt-done");
@@ -6068,9 +6101,10 @@ function renderDetailChecklist(detail) {
 
 		// Render all items
 		sortedItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			const itemInfo = checkedStates[itemKey];
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const itemInfo = checkedStates[itemKey] || checkedStates[legacyKey];
 			const status = itemInfo ? itemInfo.status : "pending";
 
 			// Enable transfer option for pending items in flat layout
@@ -6345,12 +6379,16 @@ function renderDetailChecklist(detail) {
 		}
 
 		allItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const key = `${supportLvl}::${item.activity}`;
-			const isCompleted = checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred");
+			const supportLvl = item.support_level || "";
+			const key = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const isCompleted = (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"));
 			if (isCompleted) return; // skip rendering completed options
 
-			const isChecked = checkedStates._selected_items ? checkedStates._selected_items.includes(key) : (checkedStates[key] !== undefined);
+			const isChecked = checkedStates._selected_items ?
+				(checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey)) :
+				(checkedStates[key] !== undefined || checkedStates[legacyKey] !== undefined);
 
 			const tileLabel = document.createElement("label");
 			tileLabel.className = `checklist-tile${isChecked ? ' selected' : ''}`;
@@ -6401,10 +6439,12 @@ function renderDetailChecklist(detail) {
 		// Preserve selected keys for items that are already completed/not_required/transferred, since they were hidden in the modal
 		const allItems = detail.checklist_items || [];
 		allItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const key = `${supportLvl}::${item.activity}`;
-			const isCompleted = checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred");
-			if (isCompleted && checkedStates._selected_items && checkedStates._selected_items.includes(key)) {
+			const supportLvl = item.support_level || "";
+			const key = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const isCompleted = (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"));
+			if (isCompleted && checkedStates._selected_items && (checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey))) {
 				if (!selectedKeys.includes(key)) {
 					selectedKeys.push(key);
 				}
@@ -12906,6 +12946,7 @@ function bind_overtime_approval_controls(issue) {
  */
 function showNewView() {
 	goTo("page-new");
+	setPageTitle("New Ticket");
 	initNewTicketDescriptionEditor();
 	initNewTicketOemDescriptionEditor();
 	window.resetWiz();
@@ -18684,6 +18725,83 @@ const TECH_VISIT_ESTDURATIONS = [
 ];
 
 
+window.formatCustomTimeSlot = function (val) {
+	if (!val) return "";
+	let str = String(val).trim();
+	if (!str) return "";
+
+	if (/am|pm/i.test(str)) {
+		return str.replace(/\s*(am|pm)/i, (m, p) => " " + p.toUpperCase());
+	}
+
+	let timeMatch = str.match(/^(\d{1,2})(?::(\d{2}))?$/);
+	if (timeMatch) {
+		let hrs = parseInt(timeMatch[1], 10);
+		let mins = timeMatch[2] ? timeMatch[2] : "00";
+		if (hrs >= 0 && hrs <= 23) {
+			let period = "AM";
+			let displayHrs = hrs;
+			if (hrs >= 12) {
+				period = "PM";
+				if (hrs > 12) displayHrs = hrs - 12;
+			} else if (hrs === 0) {
+				displayHrs = 12;
+			} else if (hrs >= 1 && hrs <= 7) {
+				period = "PM";
+			}
+			return `${displayHrs}:${mins} ${period}`;
+		}
+	}
+	return str;
+};
+
+window.formatCustomDuration = function (val) {
+	if (!val) return "";
+	let str = String(val).trim();
+	if (!str) return "";
+
+	if (/[-/]|half|full/i.test(str)) {
+		return str;
+	}
+
+	if (/^\d+(\.\d+)?$/.test(str)) {
+		let num = parseFloat(str);
+		if (num === 1) {
+			return "1 hour";
+		} else if (num > 0 && num <= 12) {
+			return `${num} hours`;
+		} else if (num > 12) {
+			return `${num} mins`;
+		}
+	}
+
+	let lower = str.toLowerCase();
+	let dMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:days?|d)(?=\d|\s|$)/);
+	let hMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?=\d|\s|$)/);
+	let mMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)(?=\d|\s|$)/);
+
+	let parts = [];
+	if (dMatch) {
+		let d = parseFloat(dMatch[1]);
+		parts.push(d === 1 ? "1 day" : `${d} days`);
+	}
+	if (hMatch) {
+		let h = parseFloat(hMatch[1]);
+		parts.push(h === 1 ? "1 hour" : `${h} hours`);
+	}
+	if (mMatch) {
+		let m = parseFloat(mMatch[1]);
+		parts.push(m === 1 ? "1 min" : `${m} mins`);
+	}
+
+	if (parts.length > 0) {
+		return parts.join(" ");
+	}
+
+	return str;
+};
+
+
 window.renderSelectedTechVisitContact = function () {
 	const card = document.getElementById("selected-tech-visit-contact-card");
 	if (!card) return;
@@ -19167,7 +19285,8 @@ window.renderSelectedTechVisitSlot = function () {
 
 	let s = TECH_VISIT_SLOTS.find(item => item.id === selectedTechVisitSlot);
 	if (!s) {
-		s = { id: selectedTechVisitSlot, name: selectedTechVisitSlot, desc: "Custom time slot", tagClass: "tag-pf", tagText: "Custom" };
+		const formattedSlot = window.formatCustomTimeSlot(selectedTechVisitSlot);
+		s = { id: selectedTechVisitSlot, name: formattedSlot, desc: "Custom time slot", tagClass: "tag-pf", tagText: "Custom" };
 	}
 
 	const leftWrap = document.createElement("div");
@@ -19575,7 +19694,7 @@ window.saveCustomTechVisitEstDuration = function () {
 		frappe.msgprint("Please enter a custom estimated duration value.");
 		return;
 	}
-	selectedTechVisitEstDuration = val;
+	selectedTechVisitEstDuration = window.formatCustomDuration(val);;
 	window.renderSelectedTechVisitEstDuration();
 	window.closeTechVisitEstDurationModal();
 };
@@ -19620,7 +19739,8 @@ window.renderSelectedTechVisitEstDuration = function () {
 
 	let t = TECH_VISIT_ESTDURATIONS.find(item => item.id === selectedTechVisitEstDuration);
 	if (!t) {
-		t = { id: selectedTechVisitEstDuration, name: selectedTechVisitEstDuration, desc: "Custom duration", icon: "⏳" };
+		const formattedDur = window.formatCustomDuration(selectedTechVisitEstDuration);
+		t = { id: selectedTechVisitEstDuration, name: formattedDur, desc: "Custom duration", icon: "⏳" };
 	}
 
 	const leftWrap = document.createElement("div");
@@ -19921,7 +20041,7 @@ window.saveCustomTechVisitSlot = function () {
 		frappe.msgprint("Please enter a custom time slot value.");
 		return;
 	}
-	selectedTechVisitSlot = val;
+	selectedTechVisitSlot = window.formatCustomTimeSlot(val);
 	window.renderSelectedTechVisitSlot();
 	window.closeTechVisitSlotModal();
 };
@@ -20107,6 +20227,10 @@ const getDefaultTechVisitContact = () => {
 	const issueContacts = _current_ticket_details?.issue_contact_list || [];
 	const tpocContact = issueContacts.find(c => c.tpoc);
 	if (tpocContact) {
+		// user_name is the actual Contact docname (Link field); `name` is just the child row ID
+		const actualContactId = tpocContact.user_name || tpocContact.name;
+		if (!actualContactId) return null;
+
 		const parts = [];
 		const customerName = _current_ticket_details?.customer || "";
 		if (customerName) parts.push(customerName);
@@ -20116,11 +20240,12 @@ const getDefaultTechVisitContact = () => {
 		if (ph) parts.push(ph);
 
 		return {
-			contact_id: tpocContact.name,
-			name: tpocContact.user_name || tpocContact.name || "Unnamed Contact",
+			contact_id: actualContactId,
+			name: tpocContact.user_name || "Unnamed Contact",
 			meta: parts.join(" · ")
 		};
 	}
+
 
 	const customerTpoc = customerContactsList.find(c => c.tpoc || c.custom_tpoc);
 	if (customerTpoc) {
@@ -20260,7 +20385,7 @@ window.openScheduleTechnicianVisitModal = function () {
 				metaDiv.style.display = "flex";
 				metaDiv.style.alignItems = "center";
 				metaDiv.style.gap = "8px";
-				metaDiv.textContent = `Date: ${v.visit_date} | Slot: ${v.time_slot} | Priority: ${v.visit_priority}`;
+				metaDiv.textContent = `Date: ${v.visit_date} | Slot: ${window.formatCustomTimeSlot(v.time_slot)} | Priority: ${v.visit_priority}`;Priority: ${v.visit_priority}`;
 
 				const statusSpan = document.createElement("span");
 				statusSpan.style.fontSize = "10.5px";
@@ -20467,7 +20592,7 @@ window.setScheduleTechnicianVisitStep = function (step) {
 			}
 		}
 
-		const estDur = selectedTechVisitEstDuration;
+		const estDur = window.formatCustomDuration(selectedTechVisitEstDuration);
 		const addressObj = customerAddressesList.find(addr => addr.name === selectedTechVisitLocation);
 		let loc = "";
 		if (addressObj) {
@@ -20501,7 +20626,7 @@ window.setScheduleTechnicianVisitStep = function (step) {
 		if (rvStatus) rvStatus.textContent = selectedTechVisitStatus || "Scheduled";
 
 		const rvDt = document.getElementById("tech-rv-dt");
-		if (rvDt) rvDt.textContent = `${formattedDate} · ${selectedTechVisitSlot}`;
+		if (rvDt) rvDt.textContent = `${formattedDate} · ${window.formatCustomTimeSlot(selectedTechVisitSlot)}`;
 
 		const rvDur = document.getElementById("tech-rv-duration");
 		if (rvDur) rvDur.textContent = estDur;

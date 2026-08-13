@@ -242,7 +242,7 @@ class CofListPage {
 		const stash = frappe._cofFromQuotation;
 		if (!stash || !stash.quotation_id) {
 			frappe.show_alert({ message: "Open a Quotation and use “Create COF” to start.", indicator: "orange" });
-				frappe.set_route("cof-list");
+			frappe.set_route("cof-list");
 			return;
 		}
 		this.cofSource = stash;
@@ -1152,7 +1152,7 @@ class CofListPage {
 					content: popover_content[0],
 					trigger: "manual",
 					container: document.body,
-					template: '<div class="popover filter-popover" role="tooltip"><div class="arrow"></div><h3 class="popover-header"></h3><div class="popover-body"></div></div>',
+					template: '<div class="popover filter-popover fade bs-popover-bottom" role="tooltip"><div class="arrow"></div><h3 class="popover-header"></h3><div class="popover-body"></div></div>',
 					popperConfig: {
 						modifiers: [
 							{ name: 'offset', options: { offset: [0, 4] } },

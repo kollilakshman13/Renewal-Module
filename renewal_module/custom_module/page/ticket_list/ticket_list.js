@@ -162,9 +162,16 @@ class ticketlistpage {
 		this.wrapper = wrapper;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
-			title: "",
+			title: "Tickets",
 			single_column: true,
 		});
+	}
+
+	setPageTitle(title) {
+		document.title = title;
+		if (this.page && typeof this.page.set_title === "function") {
+			this.page.set_title(title);
+		}
 	}
 
 	render() {
@@ -219,7 +226,14 @@ class ticketlistpage {
 	}
 }
 
-
+function setPageTitle(title) {
+	document.title = title;
+	if (frappe.tickets_page && typeof frappe.tickets_page.setPageTitle === "function") {
+		frappe.tickets_page.setPageTitle(title);
+	} else if (frappe.container && frappe.container.page && typeof frappe.container.page.set_title === "function") {
+		frappe.container.page.set_title(title);
+	}
+}
 
 /* ─── GLOBAL STATE & LOOKUP MAPS ─── */
 
@@ -264,6 +278,7 @@ const SLA_MAP = {
 };
 
 let currentFilter = 'all';
+let activeTicketType = (typeof localStorage !== "undefined" && localStorage.getItem("ticket_list_active_tab")) || 'External';
 let selectedTicketId = null;
 let workTimerInterval = null;
 let shiftMonitorInterval = null;
@@ -935,16 +950,22 @@ function normalizeFiltersFromFilterGroup(rawFilters) {
 	return (rawFilters || []).map(f => {
 		if (Array.isArray(f)) {
 			const normalized = [...f];
-			if (normalized[2] === "Equals") normalized[2] = "=";
-			else if (normalized[2] === "Not Equals") normalized[2] = "!=";
-			else if (normalized[2] === "Not Equal") normalized[2] = "!=";
-			else if (normalized[2] === "Like") normalized[2] = "like";
-			else if (normalized[2] === "Not Like") normalized[2] = "not like";
-			else if (normalized[2] === "In") normalized[2] = "in";
-			else if (normalized[2] === "Not In") normalized[2] = "not in";
-			else if (normalized[2] === "Is") normalized[2] = "is";
-			else if (normalized[2] === "Between") normalized[2] = "between";
-			normalized[2] = (normalized[2] || "=").toLowerCase();
+			const opIdx = (normalized.length === 4 || normalized.length === 5) ? 2 : (normalized.length === 3 ? 1 : 2);
+			let op = normalized[opIdx] || "=";
+			let opLower = String(op).toLowerCase();
+
+			if (opLower === "equals" || opLower === "=" || opLower === "==") op = "=";
+			else if (opLower === "not equals" || opLower === "not equal" || opLower === "!=" || opLower === "<>") op = "!=";
+			else if (opLower === "like" || opLower === "contains") op = "like";
+			else if (opLower === "not like" || opLower === "does not contain") op = "not like";
+			else if (opLower === "in") op = "in";
+			else if (opLower === "not in" || opLower === "nin") op = "not in";
+			else if (opLower === "is") op = "is";
+			else if (opLower === "between") op = "Between";
+			else if (opLower === "timespan") op = "Timespan";
+			else op = op;
+
+			normalized[opIdx] = op;
 			return normalized;
 		}
 		return f;
@@ -1348,6 +1369,17 @@ async function applyUrlFilters() {
 	}
 
 	const params = new URLSearchParams(window.location.search);
+	const ticketTypeFromUrl = params.get("ticket_type");
+	if (ticketTypeFromUrl) {
+		activeTicketType = ticketTypeFromUrl;
+		try { localStorage.setItem("ticket_list_active_tab", activeTicketType); } catch (e) { }
+	} else if (typeof localStorage !== "undefined" && localStorage.getItem("ticket_list_active_tab")) {
+		activeTicketType = localStorage.getItem("ticket_list_active_tab");
+	}
+	document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
+	const targetTab = document.getElementById(`tt-tab-${(activeTicketType || "External").toLowerCase()}`);
+	if (targetTab) targetTab.classList.add("active");
+
 	const statusRaw = params.get("status") || "";
 	const statusList = statusRaw ? statusRaw.split(",").map(v => v.trim()).filter(v => v) : [];
 	const priority = params.get("priority") || "";
@@ -1373,18 +1405,16 @@ async function applyUrlFilters() {
 	let restored_saved_filters = [];
 	if (filters_encoded) {
 		try {
-			let decoded = decodeURIComponent(filters_encoded);
-			let parsed = JSON.parse(decoded);
-			restored_saved_filters = parsed.map(f => {
-				if (f[2] === "Not Equal") f[2] = "!=";
-				return [
-					f[0],
-					f[1],
-					f[2],
-					f[3],
-					f[4] ?? false
-				];
-			});
+			let parsed = null;
+			try {
+				parsed = JSON.parse(filters_encoded);
+			} catch (e1) {
+				let decoded = decodeURIComponent(filters_encoded);
+				parsed = JSON.parse(decoded);
+			}
+			if (parsed) {
+				restored_saved_filters = normalizeFiltersFromFilterGroup(parsed);
+			}
 		} catch (e) {
 			console.error("Failed to decode advanced filters:", e);
 		}
@@ -1408,7 +1438,8 @@ async function applyUrlFilters() {
 
 	await loadIssueDashboardData({
 		reset: true,
-		saved_filters: saved_filters
+		saved_filters: saved_filters,
+		force: true
 	});
 
 	setTimeout(() => {
@@ -1463,7 +1494,7 @@ function renderQueue(filter) {
 	if (!tbody) return;
 	if (!selectedTicketId && data.length) selectedTicketId = data[0].id;
 	if (!data.length) {
-		tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted" style="padding:16px;">No tickets found</td></tr>`;
+		tbody.innerHTML = `<tr><td colspan="9" class="text-center text-muted" style="padding:16px;">No tickets found</td></tr>`;
 		updateQueuePaginationUI(0);
 		return;
 	}
@@ -1669,9 +1700,19 @@ function openDetail(id) {
 }
 window.openDetail = openDetail;
 
-/** Switches the SPA to the ticket list / dashboard panel. */
-function showDashboardView() {
+/** Switches the SPA to the ticket list / dashboard panel and syncs active tab. */
+function showDashboardView(options = {}) {
 	goTo("page-dashboard");
+	setPageTitle("Ticket List");
+	if (typeof window.switchTicketTypeTab === "function") {
+		const currentTab = activeTicketType || "External";
+		const targetTab = document.getElementById(`tt-tab-${currentTab.toLowerCase()}`);
+		document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
+		if (targetTab) targetTab.classList.add("active");
+		if (!options.skipFetch) {
+			loadIssueDashboardData({ reset: true });
+		}
+	}
 }
 
 /**
@@ -1687,6 +1728,7 @@ function showDetailView(issueId) {
 	}
 	selectedTicketId = issueId;
 	goTo("page-detail");
+	setPageTitle(issueId);
 	loadTicketDetail(issueId);
 }
 
@@ -1910,15 +1952,15 @@ function bindDialogCloseFallback(dialog) {
  *   • /ticket-list/new      → new ticket wizard
  *   • /ticket-list/<id>     → detail view for that issue
  */
-function handleTicketListRoute() {
+function handleTicketListRoute(options = {}) {
 	const route = frappe.get_route() || [];
 	if (!route.length || route[0] !== "ticket-list") {
-		showDashboardView();
+		showDashboardView(options);
 		return;
 	}
 
 	if (route.length === 1) {
-		showDashboardView();
+		showDashboardView(options);
 		return;
 	}
 
@@ -1954,7 +1996,7 @@ function setupTicketSavedFilters() {
 	const $saveBtn = $("#btn-ticket-save-current-filter");
 	const $nameInput = $("#new-ticket-saved-filter-name");
 
-	$saveBtn.off("click").on("click", function(e) {
+	$saveBtn.off("click").on("click", function (e) {
 		e.preventDefault();
 		e.stopPropagation();
 		const filterName = ($nameInput.val() || "").trim();
@@ -1965,7 +2007,7 @@ function setupTicketSavedFilters() {
 		saveTicketCurrentFilter(filterName);
 	});
 
-	$nameInput.off("keydown").on("keydown", function(e) {
+	$nameInput.off("keydown").on("keydown", function (e) {
 		if (e.which === 13) { // Enter key
 			e.preventDefault();
 			e.stopPropagation();
@@ -1980,7 +2022,7 @@ function setupTicketSavedFilters() {
 
 	// Bind click to apply filter
 	const $listContainer = $("#ticket-saved-filters-list");
-	$listContainer.off("click", ".filter-name-link").on("click", ".filter-name-link", function(e) {
+	$listContainer.off("click", ".filter-name-link").on("click", ".filter-name-link", function (e) {
 		e.preventDefault();
 		e.stopPropagation();
 		const filterId = $(this).closest(".saved-filter-item").data("name");
@@ -1991,7 +2033,7 @@ function setupTicketSavedFilters() {
 	});
 
 	// Bind click to delete filter
-	$listContainer.off("click", ".delete-saved-filter").on("click", ".delete-saved-filter", function(e) {
+	$listContainer.off("click", ".delete-saved-filter").on("click", ".delete-saved-filter", function (e) {
 		e.preventDefault();
 		e.stopPropagation();
 		const filterId = $(this).data("name");
@@ -2188,7 +2230,7 @@ function applyTicketSavedFilter(filterId) {
 
 		active_status = selectedStatuses;
 		active_working_agent = selectedAgents;
-		saved_filters = advancedFilters;
+		saved_filters = normalizeFiltersFromFilterGroup(advancedFilters);
 
 		// Update the filter button label with count
 		const filterButton = document.querySelector('.filter-button');
@@ -3651,7 +3693,7 @@ async function initTicketListPage() {
 
 	// Route immediately to show the correct page pane (dashboard, detail, or new) synchronously,
 	// preventing the list/dashboard view from flashing or showing first.
-	handleTicketListRoute();
+	handleTicketListRoute({ skipFetch: true });
 
 	// These are needed in all views
 	ticketListPageLength = parseInt(localStorage.getItem(TICKET_LIST_PAGE_LENGTH_KEY) || `${DEFAULT_PAGE_LENGTH}`, 10) || DEFAULT_PAGE_LENGTH;
@@ -3689,7 +3731,9 @@ async function initTicketListPage() {
 async function loadKpiCounts() {
 	// Fetch accurate server-side KPI counts (not limited by page size)
 	try {
-		const args = {};
+		const args = {
+			ticket_type: activeTicketType || "External"
+		};
 		if (typeof active_status !== "undefined" && active_status && active_status.length) {
 			args.status = JSON.stringify(active_status);
 		}
@@ -3742,9 +3786,9 @@ async function loadKpiCounts() {
  * @param {Object}  [options.override_filters={}]  - Quick filter overrides
  *                                                  ({status, priority, working_agent}).
  */
-async function loadIssueDashboardData({ append = false, saved_filters = [], override_filters = {} } = {}) {
+async function loadIssueDashboardData({ append = false, saved_filters: passed_saved_filters = null, override_filters = {}, force = false } = {}) {
 	if (!ticketListPageLength) ticketListPageLength = DEFAULT_PAGE_LENGTH;
-	if (_fetch_in_progress) {
+	if (_fetch_in_progress && !force) {
 		console.warn("[loadIssueDashboardData] fetch already in progress — skipping");
 		return;
 	}
@@ -3778,7 +3822,8 @@ async function loadIssueDashboardData({ append = false, saved_filters = [], over
 			? normalizeAgents(override_filters.working_agent)
 			: (workingAgentEl ? getSelectValues(workingAgentEl) : (active_working_agent || []));
 
-		const filtersPayload = (saved_filters || []).map(f => {
+		const activeSavedFilters = (passed_saved_filters !== null && passed_saved_filters !== undefined) ? passed_saved_filters : saved_filters;
+		const filtersPayload = (activeSavedFilters || []).map(f => {
 			if (Array.isArray(f)) {
 				if (f.length === 4 || f.length === 5) {
 					return [f[1], f[2], f[3]];
@@ -3796,7 +3841,8 @@ async function loadIssueDashboardData({ append = false, saved_filters = [], over
 			status: active_status,
 			priority: active_priority,
 			working_agent: active_working_agent,
-			filters: filtersPayload
+			filters: filtersPayload,
+			ticket_type: activeTicketType
 		});
 
 		const issues = Array.isArray(payload.data) ? payload.data : [];
@@ -3841,7 +3887,7 @@ async function loadIssueDashboardData({ append = false, saved_filters = [], over
  * @param {Array|null}    [options.filters=null]                - Advanced filter tuples.
  * @returns {Promise<{issues: Object[], total_count: number, status_counts: Object}>}
  */
-async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, status = null, priority = null, working_agent = null, filters = null } = {}) {
+async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, status = null, priority = null, working_agent = null, filters = null, ticket_type = null } = {}) {
 	try {
 		const args = {
 			start,
@@ -3851,6 +3897,7 @@ async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, sta
 		if (priority) args.priority = priority;
 		if (working_agent && working_agent.length) args.working_agent = JSON.stringify(working_agent);
 		if (filters && filters.length) args.filters = JSON.stringify(filters);
+		if (ticket_type) args.ticket_type = ticket_type;
 
 		const response = await frappe.call({
 			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_dashboard_tickets",
@@ -4573,22 +4620,42 @@ function renderDetailData(detail) {
 	_current_customer_contacts = detail.customer_contact_list || [];
 	const mappedStatus = normalizeIssueStatus(detail.status);
 	const mappedPriority = normalizeIssuePriority(detail.priority);
-	const category = detail.custom_query_type || detail.issue_type || detail.category || "";
+	const isInternalTicket = (detail.ticket_type === "Internal");
+	const category = isInternalTicket ? (detail.category || "") : (detail.category || detail.custom_query_type || detail.issue_type || "");
 	const safeCategory = category || "";
+
+	if (detail.name) {
+		setPageTitle(detail.name);
+	}
 
 	setText("breadcrumb-id", detail.name || "-");
 	setText("d-id", detail.name || "-");
 	setText("d-title", detail.subject || detail.name || "-");
 	setText("d-opened-at", formatReadableDate(detail.creation));
 	const custMetaNode = document.getElementById("d-customer-meta");
-	if (custMetaNode) {
-		if (detail.customer) {
-			custMetaNode.innerHTML = `<a href="/app/customers/${encodeURIComponent(detail.customer)}" style="color: var(--brand, #0d6efd); text-decoration: none; font-weight: 500;">${escapeHtml(detail.customer)}</a>`;
-		} else {
-			custMetaNode.textContent = "-";
+	const custLabelNode = document.getElementById("d-customer-label");
+	const locMetaWrapper = document.getElementById("d-location-meta-wrapper");
+
+	if (detail.ticket_type === "Internal") {
+		if (custLabelNode) custLabelNode.textContent = "Employee: ";
+		if (custMetaNode) {
+			const reqName = detail.person_name || "Internal Employee";
+			const empIdStr = detail.employee_id ? ` (${escapeHtml(detail.employee_id)})` : '';
+			custMetaNode.innerHTML = `<span style="color: var(--accent, #3b82f6); font-weight: 600;">${escapeHtml(reqName)}${empIdStr}</span>`;
 		}
+		if (locMetaWrapper) locMetaWrapper.style.display = "none";
+	} else {
+		if (custLabelNode) custLabelNode.textContent = "Customer: ";
+		if (custMetaNode) {
+			if (detail.customer) {
+				custMetaNode.innerHTML = `<a href="/app/customers/${encodeURIComponent(detail.customer)}" style="color: var(--brand, #0d6efd); text-decoration: none; font-weight: 500;">${escapeHtml(detail.customer)}</a>`;
+			} else {
+				custMetaNode.textContent = "-";
+			}
+		}
+		if (locMetaWrapper) locMetaWrapper.style.display = "";
 	}
-	setText("d-location-meta", detail.custom_location || "-");
+	setText("d-location-meta", detail.location || detail.custom_location || detail.customer_territory || "-");
 
 	const workingAgent = detail.working_agent || "";
 	const raisedBy = detail.raised_by || detail.owner || "";
@@ -4601,6 +4668,15 @@ function renderDetailData(detail) {
 	setText("d-working-agent-meta", workingAgentName || "-");
 	setText("d-raised-by-meta", raisedByName || "-");
 	setText("d-salesperson-meta", salesPersonName || "-");
+
+	const spWrapper = document.getElementById("d-salesperson-wrapper");
+	if (spWrapper) {
+		if (detail.ticket_type === "Internal" || !salesPersonName || salesPersonName === "-") {
+			spWrapper.style.display = "none";
+		} else {
+			spWrapper.style.display = "";
+		}
+	}
 
 	// Helper: pick role_profile first, fall back to designation, then blank
 	function resolveRoleLabel(detailsObj, roleOverride) {
@@ -4789,17 +4865,32 @@ function renderDetailData(detail) {
 			supportBadgeHtml = `<span class="badge" style="background:${supportBg};color:${supportColor};">${supportIcon} ${escapeHtml(supportType)}</span>`;
 		}
 
+		const tType = detail.ticket_type || "External";
+		const tTypeClass = tType === "Internal" ? "type-internal" : "type-external";
+		const tTypeIcon = tType === "Internal" ? "🏠" : "🌐";
+		const displayCategory = (tType === "Internal" && detail.category)
+			? `${detail.category}${detail.sub_category ? ' / ' + detail.sub_category : ''}`
+			: safeCategory;
+
+		const typeBadgeNode = document.getElementById("d-ticket-type-badge");
+		if (typeBadgeNode) {
+			typeBadgeNode.className = `badge tkt-type-badge ${tTypeClass}`;
+			typeBadgeNode.innerHTML = `${tTypeIcon} ${escapeHtml(tType)}`;
+			typeBadgeNode.style.display = "inline-flex";
+		}
+
 		badges.innerHTML = `
 			<span class="badge ${PRIO_MAP[mappedPriority] || 'p-medium'}">${mappedPriority === 'Critical' ? '🚨' : mappedPriority === 'High' ? '🔴' : mappedPriority === 'Medium' ? '🟡' : '🟢'} ${escapeHtml(mappedPriority)}</span>
-			<span class="badge" style="background:var(--purple-bg);color:var(--purple);">🔧 ${escapeHtml(safeCategory)}</span>
+			<span class="badge" style="background:var(--purple-bg);color:var(--purple);">🔧 ${escapeHtml(displayCategory)}</span>
 			${supportBadgeHtml}
+			<span class="badge tkt-type-badge ${tTypeClass}">${tTypeIcon} ${escapeHtml(tType)}</span>
 			<span class="badge ${STATUS_MAP[mappedStatus] || 'b-open'}"><span class="badge-dot"></span>${escapeHtml(mappedStatus)}</span>
 		`;
 	}
 
 	const descNode = document.getElementById("d-description");
 	const descToggle = document.getElementById("d-description-toggle");
-	setText("d-location-meta", detail.custom_location || detail.customer_territory || "-");
+	setText("d-location-meta", detail.location || detail.custom_location || detail.customer_territory || "-");
 	if (descNode) {
 		const description = detail.description ? String(detail.description) : "No description available.";
 		descNode.innerHTML = description;
@@ -4826,7 +4917,52 @@ function renderDetailData(detail) {
 		requestAnimationFrame(updateToggle);
 	}
 
-	renderDetailContacts(detail.issue_contact_list || []);
+	const isInternal = (detail.ticket_type === "Internal");
+	const contactCardTitle = document.getElementById("d-contact-card-title");
+	const contactLabel = document.getElementById("d-contact-label");
+	const addContactBtn = document.getElementById("d-add-contact-btn");
+
+	// if (contactCardTitle) contactCardTitle.textContent = isInternal ? "Internal Ticket Details" : "Contact Details";
+	if (contactCardTitle) contactCardTitle.textContent = "Contact Details";
+	if (contactLabel) contactLabel.textContent = isInternal ? "Requester Information" : "Contact Persons";
+	if (addContactBtn) addContactBtn.style.display = isInternal ? "none" : "";
+
+	// Populate Classification & Impact Card (Only shown for Internal tickets)
+	const classCard = document.getElementById("d-classification-card");
+	if (classCard) {
+		if (isInternal) {
+			classCard.style.display = "";
+			setText("d-classification-cat", detail.category || "-");
+			setText("d-classification-subcat", detail.sub_category || "-");
+			setText("d-classification-impact", detail.impact || "-");
+			setText("d-classification-priority", mappedPriority || detail.priority || "Medium");
+		} else {
+			classCard.style.display = "none";
+		}
+	}
+
+	// Compose Tabs adjustment for Internal Ticket (hide "Reply to Customer" tab for Internal tickets)
+	const replyTab = document.getElementById("compose-tab-reply");
+	const noteTab = document.getElementById("compose-tab-note");
+
+	if (isInternal) {
+		if (replyTab) replyTab.style.display = "none";
+		if (noteTab) {
+			noteTab.style.display = "inline-block";
+			if (replyTab && replyTab.classList.contains("active")) {
+				if (typeof switchTab === "function") {
+					switchTab(noteTab, "note");
+				} else {
+					replyTab.classList.remove("active");
+					noteTab.classList.add("active");
+				}
+			}
+		}
+	} else {
+		if (replyTab) replyTab.style.display = "inline-block";
+	}
+
+	renderDetailContacts(detail.issue_contact_list || [], detail);
 	renderDetailAssetWarranty(detail.active_renewals || []);
 
 	renderDetailTimeline(Array.isArray(detail.activity) ? detail.activity : []);
@@ -5225,7 +5361,8 @@ function renderDetailChecklist(detail) {
 	const DB_LEVEL_TO_CODE = {
 		"L1 - Tech Support": "l1",
 		"L2 - Tech Support": "l2",
-		"L3 - Tech Support": "l3"
+		"L3 - Tech Support": "l3",
+		"": "l1"
 	};
 	const CODE_TO_DB_LEVEL = {
 		"l1": "L1 - Tech Support",
@@ -5342,21 +5479,24 @@ function renderDetailChecklist(detail) {
 
 	// 1. Build a dynamic array of items to render
 	let itemsToRender = checklistItems.map(item => ({
-		support_level: item.support_level || "L1 - Tech Support",
+		support_level: item.support_level || "",
 		activity: item.activity,
 		sequence: flt(item.sequence || 0),
 		is_clone: false,
 		transferred_from: null
 	})).filter(item => {
-		const key = `${item.support_level}::${item.activity}`;
+		const key = item.support_level ? `${item.support_level}::${item.activity}` : item.activity;
+		const legacyKey = `L1 - Tech Support::${item.activity}`;
 		if (checkedStates._selected_items) {
-			if (checkedStates._selected_items.includes(key)) return true;
-			if (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) {
+			if (checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey)) return true;
+			if ((checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"))) {
 				return true;
 			}
 			return false;
 		}
-		if (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) {
+		if ((checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+			(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"))) {
 			return true;
 		}
 		return false;
@@ -5862,19 +6002,25 @@ function renderDetailChecklist(detail) {
 	function updateOverallProgress() {
 		const all = sortedItems;
 		const done = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "completed";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "completed";
 		}).length;
 		const escalated = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "transferred";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "transferred";
 		}).length;
 		const nr = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return checkedStates[itemKey] && checkedStates[itemKey].status === "not_required";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return state && state.status === "not_required";
 		}).length;
 
 		const totalExcluded = nr + escalated;
@@ -5887,9 +6033,11 @@ function renderDetailChecklist(detail) {
 		if (ovrFill) ovrFill.style.width = pct + "%";
 
 		const pendingCount = all.filter(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			return !checkedStates[itemKey] || checkedStates[itemKey].status === "pending";
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const state = checkedStates[itemKey] || checkedStates[legacyKey];
+			return !state || state.status === "pending";
 		}).length;
 
 		const cntDone = document.getElementById("cnt-done");
@@ -6068,9 +6216,10 @@ function renderDetailChecklist(detail) {
 
 		// Render all items
 		sortedItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const itemKey = `${supportLvl}::${item.activity}`;
-			const itemInfo = checkedStates[itemKey];
+			const supportLvl = item.support_level || "";
+			const itemKey = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const itemInfo = checkedStates[itemKey] || checkedStates[legacyKey];
 			const status = itemInfo ? itemInfo.status : "pending";
 
 			// Enable transfer option for pending items in flat layout
@@ -6345,12 +6494,16 @@ function renderDetailChecklist(detail) {
 		}
 
 		allItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const key = `${supportLvl}::${item.activity}`;
-			const isCompleted = checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred");
+			const supportLvl = item.support_level || "";
+			const key = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const isCompleted = (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"));
 			if (isCompleted) return; // skip rendering completed options
 
-			const isChecked = checkedStates._selected_items ? checkedStates._selected_items.includes(key) : (checkedStates[key] !== undefined);
+			const isChecked = checkedStates._selected_items ?
+				(checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey)) :
+				(checkedStates[key] !== undefined || checkedStates[legacyKey] !== undefined);
 
 			const tileLabel = document.createElement("label");
 			tileLabel.className = `checklist-tile${isChecked ? ' selected' : ''}`;
@@ -6401,10 +6554,12 @@ function renderDetailChecklist(detail) {
 		// Preserve selected keys for items that are already completed/not_required/transferred, since they were hidden in the modal
 		const allItems = detail.checklist_items || [];
 		allItems.forEach(item => {
-			const supportLvl = item.support_level || "L1 - Tech Support";
-			const key = `${supportLvl}::${item.activity}`;
-			const isCompleted = checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred");
-			if (isCompleted && checkedStates._selected_items && checkedStates._selected_items.includes(key)) {
+			const supportLvl = item.support_level || "";
+			const key = supportLvl ? `${supportLvl}::${item.activity}` : item.activity;
+			const legacyKey = `L1 - Tech Support::${item.activity}`;
+			const isCompleted = (checkedStates[key] && (checkedStates[key].status === "completed" || checkedStates[key].status === "not_required" || checkedStates[key].status === "transferred")) ||
+				(checkedStates[legacyKey] && (checkedStates[legacyKey].status === "completed" || checkedStates[legacyKey].status === "not_required" || checkedStates[legacyKey].status === "transferred"));
+			if (isCompleted && checkedStates._selected_items && (checkedStates._selected_items.includes(key) || checkedStates._selected_items.includes(legacyKey))) {
 				if (!selectedKeys.includes(key)) {
 					selectedKeys.push(key);
 				}
@@ -7356,7 +7511,7 @@ function renderDetailSLA(detail) {
 			const creationDate = parseDateTime(esc.creation);
 			const isClosed = esc.escalation_status === "Closed by Vendor" || (esc.escalation_status && esc.escalation_status.toLowerCase() === "closed by vendor");
 			const endDate = isClosed ? parseDateTime(esc.modified) : new Date();
-			
+
 			let durationText = "N/A";
 			if (creationDate && endDate) {
 				const diffSeconds = Math.max(0, Math.floor((endDate - creationDate) / 1000));
@@ -7526,9 +7681,98 @@ function formatShortDate(value) {
  *
  * @param {Object[]} contactList - Array of contact child-table rows.
  */
-function renderDetailContacts(contactList) {
+function renderDetailContacts(contactList, detail = {}) {
 	const container = document.getElementById("d-contact-list");
 	if (!container) return;
+
+	if (detail && detail.ticket_type === "Internal") {
+		const name = escapeHtml(detail.person_name || "Internal Requester");
+		const empId = detail.employee_id ? escapeHtml(detail.employee_id) : "";
+		const dept = detail.department ? escapeHtml(detail.department) : "";
+		const loc = (detail.location || detail.custom_location) ? escapeHtml(detail.location || detail.custom_location) : "";
+		const email = detail.contact_email ? escapeHtml(detail.contact_email) : "";
+		const phone = detail.contact_number ? escapeHtml(detail.contact_number) : "";
+
+		function copyTextInternal(text) {
+			if (!text) return;
+			const doAlert = () => frappe.show_alert({ message: __("Copied to clipboard: {0}", [text]), indicator: "green" });
+			if (navigator.clipboard && window.isSecureContext) {
+				navigator.clipboard.writeText(text).then(doAlert).catch(() => fallback());
+			} else {
+				fallback();
+			}
+			function fallback() {
+				const ta = document.createElement("textarea");
+				ta.value = text;
+				ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;";
+				document.body.appendChild(ta);
+				ta.focus(); ta.select();
+				try { document.execCommand("copy"); doAlert(); } catch (e) { /* silent */ }
+				document.body.removeChild(ta);
+			}
+		}
+
+		let infoGrid = '';
+		if (dept) {
+			infoGrid += `<div class="tl-copy-item" data-copy-text="${dept}" title="Click to copy Department" style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; padding: 3px 4px; border-radius: 6px; transition: background 0.15s ease;">
+				<div style="width: 26px; height: 26px; border-radius: 6px; background: rgba(59, 130, 246, 0.1); color: #3b82f6; display: flex; align-items: center; justify-content: center; flex-shrink: 0;" title="Department">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/></svg>
+				</div>
+				<div style="min-width: 0;"><strong style="color:var(--text, #1e293b); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${dept}</strong></div>
+			</div>`;
+		}
+		if (loc) {
+			infoGrid += `<div class="tl-copy-item" data-copy-text="${loc}" title="Click to copy Location" style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; padding: 3px 4px; border-radius: 6px; transition: background 0.15s ease;">
+				<div style="width: 26px; height: 26px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); color: #ef4444; display: flex; align-items: center; justify-content: center; flex-shrink: 0;" title="Location / Office">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+				</div>
+				<div style="min-width: 0;"><strong style="color:var(--text, #1e293b); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${loc}</strong></div>
+			</div>`;
+		}
+		if (email) {
+			infoGrid += `<div class="tl-copy-item" data-copy-text="${email}" title="Click to copy Email" style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; padding: 3px 4px; border-radius: 6px; transition: background 0.15s ease;">
+				<div style="width: 26px; height: 26px; border-radius: 6px; background: rgba(13, 110, 253, 0.1); color: #0d6efd; display: flex; align-items: center; justify-content: center; flex-shrink: 0;" title="Email Address">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+				</div>
+				<div style="min-width: 0; overflow: hidden; text-overflow: ellipsis;"><span style="color:#0d6efd; font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${email}">${email}</span></div>
+			</div>`;
+		}
+		if (phone) {
+			infoGrid += `<div class="tl-copy-item" data-copy-text="${phone}" title="Click to copy Phone" style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; padding: 3px 4px; border-radius: 6px; transition: background 0.15s ease;">
+				<div style="width: 26px; height: 26px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); color: #10b981; display: flex; align-items: center; justify-content: center; flex-shrink: 0;" title="Phone Number">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+				</div>
+				<div style="min-width: 0;"><strong style="color:var(--text, #1e293b); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${phone}</strong></div>
+			</div>`;
+		}
+
+		container.innerHTML = `
+			<div style="background: var(--surface-2, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 14px; margin-top: 4px;">
+				<div style="display: flex; align-items: center; gap: 12px; margin-bottom: ${infoGrid ? '12px' : '0'}; border-bottom: ${infoGrid ? '1px solid var(--border, #e2e8f0)' : 'none'}; padding-bottom: ${infoGrid ? '10px' : '0'};">
+					<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 15px; flex-shrink: 0;">
+						${name.substring(0, 1).toUpperCase()}
+					</div>
+					<div>
+						<div class="tl-copy-item" data-copy-text="${name}" title="Click to copy Name" style="font-weight: 700; font-size: 14px; color: var(--text, #1e293b); cursor: pointer; display: inline-block;">${name}</div>
+						${empId ? `<div class="tl-copy-item" data-copy-text="${empId}" title="Click to copy Employee ID" style="font-size: 11.5px; color: var(--muted, #64748b); cursor: pointer;"><strong style="color:var(--accent,#3b82f6);">${empId}</strong></div>` : ''}
+					</div>
+				</div>
+				${infoGrid ? `<div style="display: flex; flex-direction: column; gap: 8px; font-size: 12.5px;">${infoGrid}</div>` : ''}
+			</div>
+		`;
+
+		// Attach click listener for copying text to clipboard
+		container.querySelectorAll(".tl-copy-item").forEach((item) => {
+			item.addEventListener("click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				const text = item.getAttribute("data-copy-text");
+				if (text) copyTextInternal(text);
+			});
+		});
+
+		return;
+	}
 
 	const rows = Array.isArray(contactList) ? contactList : [];
 
@@ -7597,7 +7841,7 @@ function renderDetailContacts(contactList) {
 				<!-- Info -->
 				<div style="flex:1;min-width:0;">
 					<div class="tl-con-name-row" style="font-family:'DM Sans',sans-serif;font-size:14px;font-weight:600;color:#111827;display:flex;align-items:center;gap:6px;overflow:hidden;">
-						<a href="/app/contactss/${encodeURIComponent(row.user_name || '')}" style="color:#111827;text-decoration:none !important;font-weight:600;display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">
+						<a href="/app/contact-list/${encodeURIComponent(row.user_name || '')}" style="color:#111827;text-decoration:none !important;font-weight:600;display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">
 							${escapeHtml(displayName)}
 						</a>
 					</div>
@@ -7933,7 +8177,7 @@ function _buildTimelineHTML(items) {
 
 		// ── Status-at-time badge ──────────────────────────────────────────────
 		const statusAtTime = row._statusAtTime || '';
-		const statusSlug   = statusAtTime.toLowerCase().replace(/\s+/g, '-');
+		const statusSlug = statusAtTime.toLowerCase().replace(/\s+/g, '-');
 		const statusBadgeHtml = statusAtTime
 			? `<span class="tl-cur-status tl-status-badge tl-status-${statusSlug}" title="Ticket status at this point">${escapeHtml(statusAtTime)}</span>`
 			: '';
@@ -7947,12 +8191,12 @@ function _buildTimelineHTML(items) {
 				// Build email metadata header (To, CC, Subject) for Communication items
 				let emailMetaHtml = '';
 				if (t === 'Communication') {
-					const toVal     = escapeHtml(row.recipients || '');
-					const ccVal     = escapeHtml(row.cc || '');
-					const subjVal   = escapeHtml(row.subject || '');
-					const toRows    = toVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">To</span><span class="tl-email-meta-value">${toVal}</span></div>` : '';
-					const ccRows    = ccVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">CC</span><span class="tl-email-meta-value">${ccVal}</span></div>` : '';
-					const subjRow   = subjVal ? `<div class="tl-email-meta-row tl-email-meta-subject"><span class="tl-email-meta-label">Subject</span><span class="tl-email-meta-value">${subjVal}</span></div>` : '';
+					const toVal = escapeHtml(row.recipients || '');
+					const ccVal = escapeHtml(row.cc || '');
+					const subjVal = escapeHtml(row.subject || '');
+					const toRows = toVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">To</span><span class="tl-email-meta-value">${toVal}</span></div>` : '';
+					const ccRows = ccVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">CC</span><span class="tl-email-meta-value">${ccVal}</span></div>` : '';
+					const subjRow = subjVal ? `<div class="tl-email-meta-row tl-email-meta-subject"><span class="tl-email-meta-label">Subject</span><span class="tl-email-meta-value">${subjVal}</span></div>` : '';
 					if (toRows || ccRows || subjRow) {
 						emailMetaHtml = `<div class="tl-email-meta">${toRows}${ccRows}${subjRow}</div>`;
 					}
@@ -7986,7 +8230,7 @@ function _buildTimelineHTML(items) {
 				let safe;
 				if (m) {
 					const fromStatus = m[1].trim();
-					const toStatus   = m[2].replace(/\.$/, '').trim();
+					const toStatus = m[2].replace(/\.$/, '').trim();
 					safe = `${statusBadge(fromStatus)}<span class="tl-status-arrow">→</span>${statusBadge(toStatus)}`;
 				} else {
 					safe = escapeHtml(desc);
@@ -8148,6 +8392,7 @@ function mapIssueToQueue(issue) {
 		category: queryType,
 		priority,
 		status,
+		ticket_type: issue.ticket_type || "External",
 		sla: formatSlaDueLabel(slaResolutionBy),
 		slaStatus: computeSlaStatus(slaResolutionBy, status, issue.agreement_status),
 		creation: issue.creation,
@@ -8600,10 +8845,10 @@ function bindTicketListTemplateEvents() {
 		const id = $valNode.attr("id");
 		if (id) {
 			const isAlreadyActive = $(this).hasClass("kpi-active");
-			
+
 			// Remove active class from all KPI cards
 			$root.find(".kpi").removeClass("kpi-active");
-			
+
 			if (isAlreadyActive) {
 				// If it was already active, we deselect it completely (no card is highlighted, clear filters)
 				await handleKpiCardClick("kpi-total-open");
@@ -8617,10 +8862,10 @@ function bindTicketListTemplateEvents() {
 
 	$root.on("click.ticketListTemplate", "[data-my-queue]", async () => {
 		const is_manager = frappe.user_roles.includes("System Manager") ||
-		                   frappe.user_roles.includes("Administrator") ||
-		                   frappe.user_roles.includes("Arya - Accounts Manager") ||
-		                   frappe.user_roles.includes("Renewal Manager") ||
-		                   frappe.session.user === "Administrator";
+			frappe.user_roles.includes("Administrator") ||
+			frappe.user_roles.includes("Arya - Accounts Manager") ||
+			frappe.user_roles.includes("Renewal Manager") ||
+			frappe.session.user === "Administrator";
 		const has_tech_role = !is_manager && (
 			frappe.user_roles.includes("L1 - Tech Support") ||
 			frappe.user_roles.includes("L2 - Tech Support") ||
@@ -8750,10 +8995,10 @@ async function handleKpiCardClick(id) {
 	let targetFilters = [];
 
 	const is_manager = frappe.user_roles.includes("System Manager") ||
-	                   frappe.user_roles.includes("Administrator") ||
-	                   frappe.user_roles.includes("Arya - Accounts Manager") ||
-	                   frappe.user_roles.includes("Renewal Manager") ||
-	                   frappe.session.user === "Administrator";
+		frappe.user_roles.includes("Administrator") ||
+		frappe.user_roles.includes("Arya - Accounts Manager") ||
+		frappe.user_roles.includes("Renewal Manager") ||
+		frappe.session.user === "Administrator";
 	const has_tech_role = !is_manager && (
 		frappe.user_roles.includes("L1 - Tech Support") ||
 		frappe.user_roles.includes("L2 - Tech Support") ||
@@ -12906,6 +13151,7 @@ function bind_overtime_approval_controls(issue) {
  */
 function showNewView() {
 	goTo("page-new");
+	setPageTitle("New Ticket");
 	initNewTicketDescriptionEditor();
 	initNewTicketOemDescriptionEditor();
 	window.resetWiz();
@@ -13115,8 +13361,8 @@ function initNewTicketOemDescriptionEditor() {
 	hiddenField.value = "";
 
 	const syncOemDescriptionValue = () => {
-		hiddenField.value = (newTicketOemDescField && typeof newTicketOemDescField.get_value === "function") 
-			? (newTicketOemDescField.get_value() || "").trim() 
+		hiddenField.value = (newTicketOemDescField && typeof newTicketOemDescField.get_value === "function")
+			? (newTicketOemDescField.get_value() || "").trim()
 			: "";
 	};
 
@@ -13245,46 +13491,93 @@ window.goBack = function (s) {
 // Wizard Step Validation
 window.validate = function (s) {
 	let ok = true;
+	const ticketType = ($('#f-ticket-type').val() || 'External').trim();
+
 	if (s === 1) {
-		if (!gv('f-subject')) { shErr('f-subject', 'e-subject'); ok = false; } else clErr('f-subject', 'e-subject');
-		if (!selectedCustomer) { shErr(null, 'e-cust'); ok = false; } else clErr(null, 'e-cust');
-		if (!selectedContacts || !selectedContacts.length) { shErr(null, 'e-cust-contact'); ok = false; } else clErr(null, 'e-cust-contact');
+		// Step 1: Ticket Type Selection (Always valid)
+		clErr(null, 'e-cust');
+		clErr(null, 'e-cust-contact');
+		upd('s-sub', ticketType + ' Ticket');
+		return true;
+	}
+
+	if (s === 2) {
+		// Step 2: Basic & Customer Information
+		if (ticketType === 'Internal') {
+			const intSubject = (document.getElementById('f-int-subject')?.value || document.getElementById('f-subject')?.value || '').trim();
+			if (!intSubject) {
+				shErr('f-int-subject', 'e-int-subject');
+				shErr('f-subject', 'e-subject');
+				ok = false;
+			} else {
+				clErr('f-int-subject', 'e-int-subject');
+				clErr('f-subject', 'e-subject');
+				const fSub = document.getElementById('f-subject');
+				if (fSub) fSub.value = intSubject;
+			}
+
+			const reqName = (document.getElementById('f-int-requester-name')?.value || '').trim();
+			if (!reqName) {
+				shErr('f-int-requester-name', 'e-int-req-name');
+				ok = false;
+			} else {
+				clErr('f-int-requester-name', 'e-int-req-name');
+			}
+
+			clErr(null, 'e-cust');
+			clErr(null, 'e-cust-contact');
+		} else {
+			if (!gv('f-subject')) { shErr('f-subject', 'e-subject'); ok = false; } else clErr('f-subject', 'e-subject');
+			if (!selectedCustomer) { shErr(null, 'e-cust'); ok = false; } else clErr(null, 'e-cust');
+			if (!selectedContacts || !selectedContacts.length) { shErr(null, 'e-cust-contact'); ok = false; } else clErr(null, 'e-cust-contact');
+		}
 
 		if (ok) {
-			const sub = gv('f-subject');
+			const sub = ticketType === 'Internal' ? (document.getElementById('f-int-subject')?.value || document.getElementById('f-subject')?.value || '').trim() : gv('f-subject');
 			upd('s-subj', sub.length > 38 ? sub.slice(0, 38) + '...' : sub);
-			upd('s-ch', gv('f-channel') || '—');
+			upd('s-ch', ticketType === 'Internal' ? 'Internal Operation' : (gv('f-channel') || '—'));
 			const fDate = document.getElementById('f-date');
 			if (fDate) upd('s-dt', fDate.value || '—');
-			upd('s-cust', selectedCustomer ? selectedCustomer.customer_name : '');
+			upd('s-cust', ticketType === 'External' ? (selectedCustomer ? selectedCustomer.customer_name : '—') : 'Internal Ticket');
 		}
 	}
-	if (s === 2) {
-		if (!selectedDept) { shErr(null, 'e-dept'); ok = false; } else clErr(null, 'e-dept');
-		const catVal = document.getElementById('f-cat').value;
-		const isQueryTypeRequired = selectedDept === 'Technical';
-		if (isQueryTypeRequired && !catVal) { shErr(null, 'e-cat'); ok = false; } else clErr(null, 'e-cat');
-		if (!getNewTicketDescriptionText()) { shErr('f-desc-editor', 'e-desc'); ok = false; } else clErr('f-desc-editor', 'e-desc');
 
-		if (selectedDept === 'Technical' && !activeSub) {
-			shErr(null, 'e-sub');
-			ok = false;
-		} else {
+	if (s === 3) {
+		// Step 3: Classification & Details
+		if (ticketType === 'Internal') {
+			const intDept = (document.getElementById('f-int-department')?.value || '').trim();
+			if (intDept) selectedDept = intDept;
+			clErr(null, 'e-dept');
+			clErr(null, 'e-cat');
+			clErr('f-desc-editor', 'e-desc');
 			clErr(null, 'e-sub');
+		} else {
+			if (!selectedDept) { shErr(null, 'e-dept'); ok = false; } else clErr(null, 'e-dept');
+			const catVal = document.getElementById('f-cat').value;
+			const isQueryTypeRequired = selectedDept === 'Technical';
+			if (isQueryTypeRequired && !catVal) { shErr(null, 'e-cat'); ok = false; } else clErr(null, 'e-cat');
+			if (!getNewTicketDescriptionText()) { shErr('f-desc-editor', 'e-desc'); ok = false; } else clErr('f-desc-editor', 'e-desc');
+
+			if (selectedDept === 'Technical' && !activeSub) {
+				shErr(null, 'e-sub');
+				ok = false;
+			} else {
+				clErr(null, 'e-sub');
+			}
 		}
 
 		if (ok) {
-			upd('s-dept', selectedDept);
+			upd('s-dept', selectedDept || 'IT');
 			const slaM = { 'Low': '24h', 'Medium': '8h', 'High': '4h', 'Critical': '2h' };
-			upd('s-prio', selectedPriority + ' · SLA ' + slaM[selectedPriority]);
-			upd('s-sub', activeSub ? (activeSub.product_name.length > 28 ? activeSub.product_name.slice(0, 28) + '...' : activeSub.product_name) : '—');
+			upd('s-prio', selectedPriority + ' · SLA ' + (slaM[selectedPriority] || '8h'));
+			upd('s-sub', activeSub ? (activeSub.product_name.length > 28 ? activeSub.product_name.slice(0, 28) + '...' : activeSub.product_name) : (ticketType === 'Internal' ? 'Internal Operation' : '—'));
 		}
 	}
-	if (s === 3) {
-		document.getElementById('s-oem-blk').style.display = oemOpen ? 'block' : 'none';
-	}
+
 	if (s === 4) {
-		// Nothing to validate for attachments step
+		// Step 4: OEM Escalation & Attachments
+		const oemBlk = document.getElementById('s-oem-blk');
+		if (oemBlk) oemBlk.style.display = oemOpen ? 'block' : 'none';
 	}
 
 	// Scroll to error if any
@@ -13533,7 +13826,7 @@ window.pickSub = function (el, name) {
 // Department and Priority handlers
 // Department and Priority handlers
 const DEPARTMENTS = [
-	{ id: "Technical", name: "Technical Support", desc: "Hardware, software, and network configuration or troubleshooting issues.", icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>', color: "var(--accent)", bg: "var(--accent-soft)" },
+	{ id: "Technical", name: "Technical", desc: "Hardware, software, and network configuration or troubleshooting issues.", icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>', color: "var(--accent)", bg: "var(--accent-soft)" },
 	{ id: "Accounts Team & Billing", name: "Accounts & Billing", desc: "Invoices, payments, credit limits, and billing questions.", icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>', color: "var(--teal)", bg: "var(--teal-bg)" },
 	{ id: "Sales", name: "Sales", desc: "Product quotes, renewal agreements, orders, or new purchase requests.", icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>', color: "var(--purple)", bg: "var(--purple-bg)" },
 	{ id: "Demo", name: "Demo", desc: "Product demonstrations and presentations for customers.", icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>', color: "var(--warn)", bg: "var(--warn-bg)" },
@@ -14359,7 +14652,7 @@ window.openEscalateVendorModal = function (issueId) {
 						const initials = (n.added_by || '').split(' ').map(part => part[0]).join('').substring(0, 2).toUpperCase() || 'NA';
 						const timestamp = n.added_on ? frappe.datetime.str_to_user(n.added_on) : '';
 						const creatorName = frappe.utils.escape_html(n.added_by || '');
-						
+
 						const noteEl = document.createElement("div");
 						noteEl.style.cssText = "display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; background: var(--sf2); border-radius: 6px; border: 1px solid var(--line2);";
 						noteEl.innerHTML = `
@@ -14424,7 +14717,7 @@ window.openEscalateVendorModal = function (issueId) {
 							if (r.message) {
 								frappe.show_alert({ message: "Note added successfully", indicator: "green" });
 								noteInput.value = "";
-								
+
 								// Update esc notes in list and current details
 								esc.notes = r.message;
 								esc.internal_oem_notes = r.message[0]?.note || "";
@@ -17899,81 +18192,137 @@ window.removeUploadedFile = function (index) {
 
 // Build Review Panel (Step 6)
 window.buildReview = function () {
-	upd('r-subject', gv('f-subject') || '—');
+	const ticketTypeVal = ($('#f-ticket-type').val() || 'External').trim();
 	const fDate = document.getElementById('f-date');
 	if (fDate) {
 		upd('r-date', fDate.value || '—');
 	}
-	upd('r-channel', gv('f-channel') || '—');
 
-	if (selectedCustomer) {
-		upd('r-cust', selectedCustomer.customer_name);
-		upd('r-co', selectedCustomer.territory || selectedCustomer.customer_type || '—');
+	const rCustLbl = document.getElementById('r-cust-lbl');
+	const rSubLbl = document.getElementById('r-sub-lbl');
+
+	if (ticketTypeVal === 'Internal') {
+		const intSubj = (document.getElementById('f-int-subject')?.value || document.getElementById('f-subject')?.value || '').trim();
+		upd('r-subject', intSubj || '—');
+		upd('r-channel', 'Internal Operation');
+
+		const reqName = (document.getElementById('f-int-requester-name')?.value || '').trim();
+		const empId = (document.getElementById('f-int-employee-id')?.value || '').trim();
+		const intDept = (document.getElementById('f-int-department')?.value || '').trim();
+
+		if (rCustLbl) rCustLbl.textContent = 'Requester';
+		upd('r-cust', reqName || 'Internal Requester');
+		upd('r-co', empId ? 'Emp ID: ' + empId : (intDept || 'Internal Operation'));
+
+		const intSys = (document.getElementById('f-int-system')?.value || '').trim();
+		const intAsset = (document.getElementById('f-int-asset')?.value || '').trim();
+		if (rSubLbl) rSubLbl.textContent = 'Affected System / Asset';
+		let sysAssetStr = '—';
+		if (intSys && intAsset) sysAssetStr = `${intSys} (${intAsset})`;
+		else if (intSys) sysAssetStr = intSys;
+		else if (intAsset) sysAssetStr = intAsset;
+		upd('r-sub', sysAssetStr);
+
+		upd('r-dept', intDept || selectedDept || 'IT');
+
+		const intCat = (document.getElementById('f-int-category')?.value || '').trim();
+		const intSubcat = (document.getElementById('f-int-subcategory')?.value || '').trim();
+		upd('r-cat', intCat ? `${intCat}${intSubcat ? ' / ' + intSubcat : ''}` : '—');
+		upd('r-prio', selectedPriority || 'Medium');
+
+		const reviewDesc = document.getElementById('r-desc');
+		if (reviewDesc) {
+			reviewDesc.style.whiteSpace = 'normal';
+			reviewDesc.innerHTML = getInternalTicketDescriptionHtml() || '—';
+			reviewDesc.querySelectorAll('ol, ul').forEach((list) => {
+				list.style.margin = '0 0 0 1.25rem';
+				list.style.padding = '0';
+			});
+		}
+
+		const ob = document.getElementById('r-oem');
+		if (ob) ob.style.display = 'none';
+		const rOemDetails = document.getElementById('r-oem-details-block');
+		if (rOemDetails) rOemDetails.style.display = 'none';
+		const rOemDescBlock = document.getElementById('r-oem-desc-block');
+		if (rOemDescBlock) rOemDescBlock.style.display = 'none';
 	} else {
-		upd('r-cust', '—');
-		upd('r-co', '—');
-	}
+		upd('r-subject', gv('f-subject') || '—');
+		upd('r-channel', gv('f-channel') || '—');
 
-	upd('r-sub', activeSub ? activeSub.product_name : '—');
-	upd('r-dept', selectedDept || '—');
-	upd('r-cat', document.getElementById('f-cat').value || '—');
-	upd('r-prio', selectedPriority);
-	const reviewDesc = document.getElementById('r-desc');
-	if (reviewDesc) {
-		const reviewHtml = getNewTicketDescriptionReviewHtml();
-		reviewDesc.style.whiteSpace = 'normal';
-		reviewDesc.innerHTML = reviewHtml || '—';
-		reviewDesc.querySelectorAll('ol, ul').forEach((list) => {
-			list.style.margin = '0 0 0 1.25rem';
-			list.style.padding = '0';
-		});
+		if (rCustLbl) rCustLbl.textContent = 'Customer';
+		if (rSubLbl) rSubLbl.textContent = 'Subscription / Asset';
+
+		if (selectedCustomer) {
+			upd('r-cust', selectedCustomer.customer_name);
+			upd('r-co', selectedCustomer.territory || selectedCustomer.customer_type || '—');
+		} else {
+			upd('r-cust', '—');
+			upd('r-co', '—');
+		}
+
+		upd('r-sub', activeSub ? activeSub.product_name : '—');
+		upd('r-dept', selectedDept || '—');
+		upd('r-cat', document.getElementById('f-cat').value || '—');
+		upd('r-prio', selectedPriority || 'Medium');
+
+		const reviewDesc = document.getElementById('r-desc');
+		if (reviewDesc) {
+			const reviewHtml = getNewTicketDescriptionReviewHtml();
+			reviewDesc.style.whiteSpace = 'normal';
+			reviewDesc.innerHTML = reviewHtml || '—';
+			reviewDesc.querySelectorAll('ol, ul').forEach((list) => {
+				list.style.margin = '0 0 0 1.25rem';
+				list.style.padding = '0';
+			});
+		}
+
+		const ob = document.getElementById('r-oem');
+		if (ob) {
+			ob.style.display = oemOpen ? 'flex' : 'none';
+			if (oemOpen) {
+				const finalVendor = selectedVendorName === 'Other' ? (document.getElementById('f-othervend').value || 'Other Vendor') : selectedVendorName;
+				upd('r-vend', finalVendor + ' support');
+			}
+		}
+
+		const rOemDetails = document.getElementById('r-oem-details-block');
+		if (rOemDetails) {
+			rOemDetails.style.display = oemOpen ? 'block' : 'none';
+			if (oemOpen) {
+				const finalVendor = selectedVendorName === 'Other' ? (document.getElementById('f-othervend').value || 'Other Vendor') : selectedVendorName;
+				upd('r-oem-vend', finalVendor);
+
+				const partnerVal = selectedVendorPartner || '';
+				upd('r-oem-partner', partnerVal || '—');
+
+				upd('r-oem-type', selectedOEMTypeStr || '—');
+
+				const statusVal = (document.getElementById('f-oemstatus')?.value || '').trim() || 'Not Yet Raised';
+				upd('r-oem-status', statusVal);
+			}
+		}
+
+		const rOemDescBlock = document.getElementById('r-oem-desc-block');
+		if (rOemDescBlock) {
+			rOemDescBlock.style.display = oemOpen ? 'block' : 'none';
+			if (oemOpen) {
+				const reviewOemDesc = document.getElementById('r-oem-desc-val');
+				if (reviewOemDesc) {
+					const reviewOemHtml = getNewTicketOemDescriptionReviewHtml();
+					reviewOemDesc.style.whiteSpace = 'normal';
+					reviewOemDesc.innerHTML = reviewOemHtml || '—';
+					reviewOemDesc.querySelectorAll('ol, ul').forEach((list) => {
+						list.style.margin = '0 0 0 1.25rem';
+						list.style.padding = '0';
+					});
+				}
+			}
+		}
 	}
 
 	const fc = newUploadedFiles.length;
 	upd('r-att', fc ? `📎 ${fc} file(s) attached` : '📎 No attachments added');
-
-	const ob = document.getElementById('r-oem');
-	if (ob) {
-		ob.style.display = oemOpen ? 'flex' : 'none';
-		if (oemOpen) {
-			const finalVendor = selectedVendorName === 'Other' ? (document.getElementById('f-othervend').value || 'Other Vendor') : selectedVendorName;
-			upd('r-vend', finalVendor + ' support');
-		}
-	}
-
-	const rOemDetails = document.getElementById('r-oem-details-block');
-	if (rOemDetails) {
-		rOemDetails.style.display = oemOpen ? 'block' : 'none';
-		if (oemOpen) {
-			const finalVendor = selectedVendorName === 'Other' ? (document.getElementById('f-othervend').value || 'Other Vendor') : selectedVendorName;
-			upd('r-oem-vend', finalVendor);
-
-			const partnerVal = selectedVendorPartner || '';
-			upd('r-oem-partner', partnerVal || '—');
-
-			upd('r-oem-type', selectedOEMTypeStr || '—');
-
-			const statusVal = (document.getElementById('f-oemstatus')?.value || '').trim() || 'Not Yet Raised';
-			upd('r-oem-status', statusVal);
-		}
-	}
-
-	const rOemDescBlock = document.getElementById('r-oem-desc-block');
-	if (rOemDescBlock) {
-		rOemDescBlock.style.display = oemOpen ? 'block' : 'none';
-		if (oemOpen) {
-			const reviewOemDesc = document.getElementById('r-oem-desc-val');
-			if (reviewOemDesc) {
-				const reviewOemHtml = getNewTicketOemDescriptionReviewHtml();
-				reviewOemDesc.style.whiteSpace = 'normal';
-				reviewOemDesc.innerHTML = reviewOemHtml || '—';
-				reviewOemDesc.querySelectorAll('ol, ul').forEach((list) => {
-					list.style.margin = '0 0 0 1.25rem';
-					list.style.padding = '0';
-				});
-			}
-		}
-	}
 
 	// Highlight the active priority row in SLA reference table
 	const prio = (selectedPriority || 'Medium').toLowerCase();
@@ -18013,19 +18362,48 @@ window.submitTkt = async function () {
 		});
 	}
 
+	const ticketTypeVal = (document.getElementById('f-ticket-type')?.value || 'External').trim();
+	const intSubjectVal = (document.getElementById('f-int-subject')?.value || document.getElementById('f-int-title')?.value || '').trim();
+	const intEmpIdVal = (document.getElementById('f-int-employee-id')?.value || '').trim();
+	const intReqNameVal = (document.getElementById('f-int-requester-name')?.value || '').trim();
+	const intLocVal = (document.getElementById('f-int-location')?.value || '').trim();
+	const intEmailVal = (document.getElementById('f-int-email')?.value || '').trim();
+	const intPhoneVal = (document.getElementById('f-int-phone')?.value || '').trim();
+	const intCatVal = (document.getElementById('f-int-category')?.value || '').trim();
+	const intSubCatVal = (document.getElementById('f-int-subcategory')?.value || '').trim();
+	const intImpactVal = (document.getElementById('f-int-impact')?.value || '').trim();
+	const intDescVal = (document.getElementById('f-int-desc')?.value || '').trim();
+
+	const finalSubject = (ticketTypeVal === 'Internal' && intSubjectVal) ? intSubjectVal : subject;
+	const finalDesc = (ticketTypeVal === 'Internal' && intDescVal) ? intDescVal : desc;
+	const finalQueryType = (ticketTypeVal === 'Internal' && intCatVal) ? intCatVal : category;
+
 	const new_issue_doc = {
 		doctype: "Issue",
-		subject: subject,
+		ticket_type: ticketTypeVal,
+		subject: finalSubject,
 		customer: selectedCustomer ? selectedCustomer.name : "",
 		department: selectedDept,
-		description: desc,
+		description: finalDesc,
 		raised_via_channel: channel,
 		raised_by: frappe.session?.user || "",
 		sales_person: selectedSalesperson || "",
 		status: "Created",
 		priority: selectedPriority || "Medium",
-		custom_query_type: category || undefined,
+		custom_query_type: finalQueryType || undefined,
 		active_subscription: activeSubVal || undefined,
+
+		// Specific Internal Ticket Fields Mapping
+		employee_id: (ticketTypeVal === 'Internal') ? intEmpIdVal : undefined,
+		person_name: (ticketTypeVal === 'Internal') ? intReqNameVal : undefined,
+		location: (ticketTypeVal === 'Internal') ? intLocVal : undefined,
+		contact_email: (ticketTypeVal === 'Internal') ? intEmailVal : undefined,
+		contact_number: (ticketTypeVal === 'Internal') ? intPhoneVal : undefined,
+		category: (ticketTypeVal === 'Internal') ? intCatVal : undefined,
+		sub_category: (ticketTypeVal === 'Internal') ? intSubCatVal : undefined,
+		impact: (ticketTypeVal === 'Internal') ? intImpactVal : undefined,
+		imapct: (ticketTypeVal === 'Internal') ? intImpactVal : undefined,
+
 		issue_contact_list: selectedContacts.map(c => ({
 			user_name: c.name.startsWith("MANUAL-") ? "" : c.name,
 			email_id: c.email_id || "",
@@ -18050,9 +18428,9 @@ window.submitTkt = async function () {
 	});
 
 	frappe.call({
-		method: "frappe.client.insert",
+		method: "renewal_module.custom_module.page.ticket_list.ticket_list.create_issue_ticket",
 		args: {
-			doc: new_issue_doc
+			doc_data: new_issue_doc
 		},
 		freeze: true,
 		freeze_message: "Creating Ticket...",
@@ -18089,6 +18467,7 @@ window.submitTkt = async function () {
 						// OEM Vendor section — exact doctype field names
 						select_vendor_oem: selectedVendorName || undefined,
 						vendor_partner: selectedVendorPartner || undefined,
+						existing_vendor_case_no: ($("#page-new #f-vcase").val() || "").trim() || undefined,
 						escalation_type: selectedOEMTypeStr ? selectedOEMTypeStr.replace(/^[^\w]+/, "").trim() : undefined,
 						escalation_status: ($("#page-new #f-oemstatus").val() || "").trim() || "Not Yet Raised",
 						description: ($("#page-new #f-oem-desc").val() || "").trim() || undefined,
@@ -18108,8 +18487,16 @@ window.submitTkt = async function () {
 					});
 				}
 
-				if (typeof loadIssueDashboardData === "function") {
-					loadIssueDashboardData({ append: false });
+				const createdTicketType = (r.message && r.message.ticket_type) ? r.message.ticket_type : ($('#f-ticket-type').val() || 'External').trim();
+				activeTicketType = createdTicketType;
+				try {
+					localStorage.setItem("ticket_list_active_tab", activeTicketType);
+				} catch (e) { }
+
+				if (typeof window.switchTicketTypeTab === "function") {
+					window.switchTicketTypeTab(activeTicketType);
+				} else if (typeof loadIssueDashboardData === "function") {
+					loadIssueDashboardData({ reset: true });
 				}
 
 				frappe.show_alert({
@@ -18244,12 +18631,637 @@ window.resetWiz = function () {
 	const descEditor = document.getElementById('f-desc-editor');
 	if (descEditor) descEditor.classList.remove('err');
 
+	const defaultType = activeTicketType || 'External';
+	const fTicketType = document.getElementById('f-ticket-type');
+	if (fTicketType) fTicketType.value = defaultType;
+	window.selectWizardTicketType(defaultType);
+
 	['s-subj', 's-dt', 's-cust', 's-sub', 's-dept'].forEach(id => upd(id, '—'));
 	upd('s-ch', chEl ? chEl.value : '—');
 	upd('s-prio', 'Medium · SLA 8h');
 
 	window.setStep(1);
 };
+
+/* ─── TICKET TYPE TAB & WIZARD HELPERS ─── */
+window.switchTicketTypeTab = function (type, el) {
+	activeTicketType = type || "External";
+	try {
+		localStorage.setItem("ticket_list_active_tab", activeTicketType);
+	} catch (e) { }
+	document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
+	if (el) {
+		el.classList.add("active");
+	} else {
+		const target = document.getElementById(`tt-tab-${activeTicketType.toLowerCase()}`);
+		if (target) target.classList.add("active");
+	}
+	loadIssueDashboardData({ reset: true });
+};
+
+window.setWizardTicketType = function (type, el) {
+	window.selectWizardTicketType(type, el);
+};
+
+window.selectWizardTicketType = function (type, el) {
+	const val = type || "External";
+	const hiddenInput = document.getElementById("f-ticket-type");
+	if (hiddenInput) hiddenInput.value = val;
+
+	const cardExt = document.getElementById("tt-card-external");
+	const cardInt = document.getElementById("tt-card-internal");
+
+	if (val === "External") {
+		if (cardExt) {
+			cardExt.style.border = "2px solid #3b82f6";
+			cardExt.style.background = "rgba(59, 130, 246, 0.04)";
+			const chk = cardExt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "#3b82f6"; chk.style.borderColor = "#3b82f6"; chk.style.color = "#fff"; }
+		}
+		if (cardInt) {
+			cardInt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
+			cardInt.style.background = "#ffffff";
+			const chk = cardInt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
+		}
+	} else {
+		if (cardInt) {
+			cardInt.style.border = "2px solid #7c3aed";
+			cardInt.style.background = "rgba(124, 58, 237, 0.04)";
+			const chk = cardInt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "#7c3aed"; chk.style.borderColor = "#7c3aed"; chk.style.color = "#fff"; }
+		}
+		if (cardExt) {
+			cardExt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
+			cardExt.style.background = "#ffffff";
+			const chk = cardExt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
+		}
+	}
+
+	const extFieldsStep2 = document.getElementById("ext-ticket-fields-step2");
+	const intStep2Container = document.getElementById("int-ticket-step2-container");
+
+	const extFieldsStep3 = document.getElementById("ext-ticket-fields-step3");
+	const intStep3Container = document.getElementById("int-ticket-step3-container");
+
+	const extFieldsStep4 = document.getElementById("ext-ticket-fields-step4");
+	const intStep4Container = document.getElementById("int-ticket-step4-container");
+
+	const p2Title = document.getElementById("p2-sph-title");
+	const p4Title = document.getElementById("p4-sph-title");
+	const p4Desc = document.getElementById("p4-sph-desc");
+
+	const step2Label = document.getElementById("step-2-label");
+	const step2Sub = document.getElementById("step-2-sub");
+
+	const step3Label = document.getElementById("step-3-label");
+	const step3Sub = document.getElementById("step-3-sub");
+
+	const step4Label = document.getElementById("step-4-label");
+	const step4Sub = document.getElementById("step-4-sub");
+
+	if (val === "Internal") {
+		if (extFieldsStep2) extFieldsStep2.style.display = "none";
+		if (intStep2Container) {
+			intStep2Container.style.display = "block";
+			window.initInternalTicketUIForm();
+		}
+
+		if (extFieldsStep3) extFieldsStep3.style.display = "none";
+		if (intStep3Container) intStep3Container.style.display = "block";
+
+		if (extFieldsStep4) extFieldsStep4.style.display = "none";
+		if (intStep4Container) intStep4Container.style.display = "block";
+
+		if (p2Title) p2Title.textContent = "Internal Ticket Information";
+		if (p4Title) p4Title.textContent = "System Details & Attachments";
+		if (p4Desc) p4Desc.textContent = "Optionally specify affected system details or upload screenshots and files.";
+
+		const p5Desc = document.getElementById("p5-sph-desc");
+		if (p5Desc) p5Desc.textContent = "Everything looks good? Submit to create the internal ticket.";
+
+		const sCustTitle = document.getElementById("s-cust-title");
+		const sCustLbl = document.getElementById("s-cust-lbl");
+		const sSubLbl = document.getElementById("s-sub-lbl");
+		if (sCustTitle) sCustTitle.textContent = "Requester Info";
+		if (sCustLbl) sCustLbl.textContent = "Requester";
+		if (sSubLbl) sSubLbl.textContent = "Emp ID";
+
+		const rCustLbl = document.getElementById("r-cust-lbl");
+		const rSubLbl = document.getElementById("r-sub-lbl");
+		if (rCustLbl) rCustLbl.textContent = "Requester";
+		if (rSubLbl) rSubLbl.textContent = "Affected System / Asset";
+
+		const sOemBlk = document.getElementById("s-oem-blk");
+		if (sOemBlk) sOemBlk.style.display = "none";
+
+		if (step2Label) step2Label.textContent = "Basic & Requester";
+		if (step2Sub) step2Sub.textContent = "Subject & Requester Details";
+
+		if (step3Label) step3Label.textContent = "Priority & Category";
+		if (step3Sub) step3Sub.textContent = "Category, Impact & Description";
+
+		if (step4Label) step4Label.textContent = "System & Attachments";
+		if (step4Sub) step4Sub.textContent = "System & Files";
+
+		clErr(null, "e-cust");
+		clErr(null, "e-cust-contact");
+		clErr(null, "e-sub");
+	} else {
+		if (extFieldsStep2) extFieldsStep2.style.display = "block";
+		if (intStep2Container) intStep2Container.style.display = "none";
+
+		if (extFieldsStep3) extFieldsStep3.style.display = "block";
+		if (intStep3Container) intStep3Container.style.display = "none";
+
+		if (extFieldsStep4) extFieldsStep4.style.display = "block";
+		if (intStep4Container) intStep4Container.style.display = "none";
+
+		if (p2Title) p2Title.textContent = "Customer & Basic Information";
+		if (p4Title) p4Title.textContent = "OEM Escalation & Attachments";
+		if (p4Desc) p4Desc.textContent = "Optionally enable vendor escalation or upload screenshots and files.";
+
+		const p5Desc = document.getElementById("p5-sph-desc");
+		if (p5Desc) p5Desc.textContent = "Everything looks good? Submit to create the ticket and notify the customer.";
+
+		const sCustTitle = document.getElementById("s-cust-title");
+		const sCustLbl = document.getElementById("s-cust-lbl");
+		const sSubLbl = document.getElementById("s-sub-lbl");
+		if (sCustTitle) sCustTitle.textContent = "Customer";
+		if (sCustLbl) sCustLbl.textContent = "Name";
+		if (sSubLbl) sSubLbl.textContent = "Subscription";
+
+		const rCustLbl = document.getElementById("r-cust-lbl");
+		const rSubLbl = document.getElementById("r-sub-lbl");
+		if (rCustLbl) rCustLbl.textContent = "Customer";
+		if (rSubLbl) rSubLbl.textContent = "Subscription / Asset";
+
+		const sOemBlk = document.getElementById("s-oem-blk");
+		if (sOemBlk) sOemBlk.style.display = typeof oemOpen !== 'undefined' && oemOpen ? "block" : "none";
+
+		if (step2Label) step2Label.textContent = "Basic & Customer";
+		if (step2Sub) step2Sub.textContent = "Subject & Customer Info";
+
+		if (step3Label) step3Label.textContent = "Classification";
+		if (step3Sub) step3Sub.textContent = "Dept, Category & Desc";
+
+		if (step4Label) step4Label.textContent = "OEM & Attachments";
+		if (step4Sub) step4Sub.textContent = "Vendor & Files";
+	}
+};
+
+// Dynamic Department Search & Fetching from Frappe Doctype "Department"
+window.defaultIntDepartments = [];
+window.loadIntDefaultDepartments = function () {
+	if (window.defaultIntDepartments && window.defaultIntDepartments.length) return;
+	frappe.call({
+		method: "frappe.client.get_list",
+		args: {
+			doctype: "Department",
+			fields: ["name", "department_name"],
+			limit_page_length: 10,
+			order_by: "name asc"
+		},
+		callback: function (r) {
+			const items = r.message || [];
+			if (items.length) {
+				window.defaultIntDepartments = items;
+				const sel = document.getElementById("f-int-department");
+				if (sel) {
+					let html = '<option value="">Select Department</option>';
+					items.forEach(d => {
+						const deptName = d.department_name || d.name;
+						html += `<option value="${frappe.utils.escape_html(deptName)}">${frappe.utils.escape_html(deptName)}</option>`;
+					});
+					sel.innerHTML = html;
+				}
+			}
+		}
+	});
+};
+
+let intDeptSearchTimer = null;
+window.searchIntDepartment = function (queryStr) {
+	window.loadIntDefaultDepartments();
+	const dd = document.getElementById("f-int-dept-dd");
+	if (!dd) return;
+
+	const q = String(queryStr || "").trim();
+
+	if (!q) {
+		renderIntDeptDropdown(window.defaultIntDepartments || [], false);
+		return;
+	}
+
+	const localMatches = (window.defaultIntDepartments || []).filter(d => {
+		const nameStr = (d.department_name || d.name || "").toLowerCase();
+		return nameStr.includes(q.toLowerCase());
+	});
+
+	renderIntDeptDropdown(localMatches, true, "Searching database...");
+
+	clearTimeout(intDeptSearchTimer);
+	intDeptSearchTimer = setTimeout(() => {
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Department",
+				fields: ["name", "department_name"],
+				or_filters: [
+					["name", "like", `%${q}%`],
+					["department_name", "like", `%${q}%`]
+				],
+				limit_page_length: 20,
+				order_by: "name asc"
+			},
+			callback: function (r) {
+				const remoteItems = r.message || [];
+				renderIntDeptDropdown(remoteItems, true, remoteItems.length ? "" : "No departments found in database");
+			}
+		});
+	}, 250);
+};
+
+function renderIntDeptDropdown(items, isSearching, customEmptyMsg) {
+	const dd = document.getElementById("f-int-dept-dd");
+	if (!dd) return;
+
+	dd.innerHTML = "";
+
+	if (!items.length) {
+		const msg = customEmptyMsg || "No departments found";
+		dd.innerHTML = `<div style="padding:10px 14px;font-size:12.5px;color:var(--muted);">${msg}</div>`;
+		dd.classList.add("open");
+		return;
+	}
+
+	let html = "";
+	items.forEach(d => {
+		const deptName = d.department_name || d.name;
+		const escapedName = frappe.utils.escape_html(deptName);
+		const initial = (deptName || "D").charAt(0).toUpperCase();
+		html += `
+			<div class="cs-di" onclick="window.pickIntDepartment('${escapedName.replace(/'/g, "\\'")}')">
+				<div class="cs-dav" style="background:var(--accent-soft); color:var(--accent); font-weight:600; font-size:12px;">${initial}</div>
+				<div style="flex:1; min-width:0; text-align: left;">
+					<div class="cs-dn" style="font-weight:600; font-size:13px; color:var(--text);">${escapedName}</div>
+					<div class="cs-dm" style="font-size:11.5px; color:var(--muted-2);">${frappe.utils.escape_html(d.name)}</div>
+				</div>
+			</div>
+		`;
+	});
+
+	if (!isSearching) {
+		html += `
+			<div style="padding: 6px 12px; font-size: 11px; color: var(--muted-2); background: var(--surface-2); border-top: 1px solid var(--border); text-align: left;">
+				Showing top 10 departments. Type to search remaining departments...
+			</div>
+		`;
+	}
+
+	dd.innerHTML = html;
+	dd.classList.add("open");
+}
+
+window.pickIntDepartment = function (deptName) {
+	const inp = document.getElementById("f-int-dept-input");
+	const sel = document.getElementById("f-int-department");
+	const dd = document.getElementById("f-int-dept-dd");
+
+	if (inp) inp.value = deptName;
+
+	if (sel) {
+		let exists = false;
+		for (let i = 0; i < sel.options.length; i++) {
+			if (sel.options[i].value === deptName) {
+				exists = true;
+				break;
+			}
+		}
+		if (!exists) {
+			const opt = document.createElement("option");
+			opt.value = deptName;
+			opt.textContent = deptName;
+			sel.appendChild(opt);
+		}
+		sel.value = deptName;
+		$(sel).trigger("change");
+	}
+
+	if (dd) dd.classList.remove("open");
+	clErr(null, "e-int-dept");
+	clErr(null, "e-dept");
+	selectedDept = deptName;
+	upd("s-dept", deptName);
+};
+
+// Dynamic Employee Link Search & Selection from Frappe Doctype "Employee"
+let intEmpSearchTimer = null;
+window.searchIntEmployee = function (queryStr) {
+	const dd = document.getElementById("f-int-emp-dd");
+	if (!dd) return;
+
+	const q = String(queryStr || "").trim();
+
+	const args = {
+		doctype: "Employee",
+		fields: ["name", "employee_name", "department", "company_email", "prefered_email", "cell_number", "emergency_phone_number", "branch", "user_id"],
+		filters: { status: "Active" },
+		limit_page_length: 15,
+		order_by: "name asc"
+	};
+
+	if (q) {
+		args.or_filters = [
+			["name", "like", `%${q}%`],
+			["employee_name", "like", `%${q}%`],
+			["company_email", "like", `%${q}%`],
+			["department", "like", `%${q}%`]
+		];
+	}
+
+	clearTimeout(intEmpSearchTimer);
+	intEmpSearchTimer = setTimeout(() => {
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: args,
+			callback: function (r) {
+				const items = r.message || [];
+				renderIntEmpDropdown(items, q);
+			}
+		});
+	}, q ? 200 : 0);
+};
+
+function renderIntEmpDropdown(items, queryStr) {
+	const dd = document.getElementById("f-int-emp-dd");
+	if (!dd) return;
+
+	dd.innerHTML = "";
+
+	if (!items.length) {
+		dd.innerHTML = `<div style="padding:10px 14px;font-size:12.5px;color:var(--muted);">No matching active employees found</div>`;
+		dd.classList.add("open");
+		return;
+	}
+
+	window._int_emp_search_cache = items;
+
+	let html = "";
+	items.forEach(emp => {
+		const empId = emp.name;
+		const empName = emp.employee_name || emp.name;
+		const dept = emp.department || "No Dept";
+		const loc = emp.branch || "";
+		const initial = (empName || "E").charAt(0).toUpperCase();
+
+		html += `
+			<div class="cs-di" onclick="window.pickIntEmployee('${frappe.utils.escape_html(empId)}')">
+				<div class="cs-dav" style="background:var(--accent-soft); color:var(--accent); font-weight:600; font-size:12px;">${initial}</div>
+				<div style="flex:1; min-width:0; text-align: left;">
+					<div class="cs-dn" style="font-weight:600; font-size:13px; color:var(--text);">${frappe.utils.escape_html(empName)} <span style="font-weight:400; font-size:11.5px; color:var(--muted); font-family:var(--font-mono);">(${frappe.utils.escape_html(empId)})</span></div>
+					<div class="cs-dm" style="font-size:11.5px; color:var(--muted-2);">${frappe.utils.escape_html(dept)}${loc ? ' · ' + frappe.utils.escape_html(loc) : ''}</div>
+				</div>
+			</div>
+		`;
+	});
+
+	if (!queryStr) {
+		html += `
+			<div style="padding: 6px 12px; font-size: 11px; color: var(--muted-2); background: var(--surface-2); border-top: 1px solid var(--border); text-align: left;">
+				Showing active employees. Type ID, Name, or Email to filter...
+			</div>
+		`;
+	}
+
+	dd.innerHTML = html;
+	dd.classList.add("open");
+}
+
+window.pickIntEmployee = function (empId) {
+	const items = window._int_emp_search_cache || [];
+	const emp = items.find(e => e.name === empId);
+
+	const empIdInput = document.getElementById("f-int-employee-id");
+	const reqNameInput = document.getElementById("f-int-requester-name");
+	const emailInput = document.getElementById("f-int-email");
+	const phoneInput = document.getElementById("f-int-phone");
+	const locInput = document.getElementById("f-int-location");
+	const dd = document.getElementById("f-int-emp-dd");
+
+	if (empIdInput) empIdInput.value = empId;
+
+	if (emp) {
+		if (reqNameInput) reqNameInput.value = emp.employee_name || "";
+		if (emailInput) emailInput.value = emp.company_email || emp.prefered_email || emp.user_id || "";
+		if (phoneInput) phoneInput.value = emp.cell_number || emp.emergency_phone_number || "";
+		if (locInput) locInput.value = emp.branch || "";
+
+		// Automatically fetch & select Department from Employee record
+		if (emp.department) {
+			window.pickIntDepartment(emp.department);
+		}
+	} else {
+		frappe.call({
+			method: "frappe.client.get",
+			args: { doctype: "Employee", name: empId },
+			callback: function (r) {
+				if (r && r.message) {
+					const e = r.message;
+					if (reqNameInput) reqNameInput.value = e.employee_name || "";
+					if (emailInput) emailInput.value = e.company_email || e.prefered_email || e.user_id || "";
+					if (phoneInput) phoneInput.value = e.cell_number || e.emergency_phone_number || "";
+					if (locInput) locInput.value = e.branch || "";
+					if (e.department) {
+						window.pickIntDepartment(e.department);
+					}
+				}
+			}
+		});
+	}
+
+	if (dd) dd.classList.remove("open");
+	clErr("f-int-requester-name", "e-int-req-name");
+};
+
+window.initInternalTicketUIForm = function () {
+	window.loadIntDefaultDepartments();
+	const tktIdEl = document.getElementById("f-int-ticket-id");
+	const tktBadge = document.getElementById("tkt-ticket-id-badge");
+	if (tktIdEl && (!tktIdEl.value || tktIdEl.value === "INT-00482")) {
+		const randomNum = Math.floor(10000 + Math.random() * 90000);
+		const genId = `INT-${randomNum}`;
+		tktIdEl.value = genId;
+		if (tktBadge) tktBadge.textContent = `#${genId}`;
+	}
+
+	const reqNameEl = document.getElementById("f-int-requester-name");
+	const reqEmailEl = document.getElementById("f-int-email");
+	if (frappe.session && frappe.session.user) {
+		if (reqNameEl && !reqNameEl.value) {
+			reqNameEl.value = frappe.session.user_fullname || frappe.session.user;
+		}
+		if (reqEmailEl && !reqEmailEl.value) {
+			reqEmailEl.value = frappe.session.user;
+		}
+	}
+
+	const prioritySpans = document.querySelectorAll("#int-priority-tagrow span");
+	prioritySpans.forEach(span => {
+		span.onclick = function () {
+			prioritySpans.forEach(s => {
+				s.className = "";
+			});
+			const prio = this.getAttribute("data-prio") || this.textContent.trim();
+			if (prio === "Low") this.className = "tkt-active-low";
+			else if (prio === "Medium") this.className = "tkt-active-med";
+			else if (prio === "High") this.className = "tkt-active-high";
+			else if (prio === "Critical") this.className = "tkt-active-crit";
+			selectedPriority = prio;
+		};
+	});
+
+	const intPrioCards = document.querySelectorAll("#int-ticket-step3-container .prio-card");
+	let hasSelCard = false;
+	intPrioCards.forEach(card => {
+		if (card.classList.contains("sel")) {
+			selectedPriority = card.getAttribute("data-priority") || "Medium";
+			hasSelCard = true;
+		}
+		card.onclick = function () {
+			intPrioCards.forEach(c => c.classList.remove("sel"));
+			this.classList.add("sel");
+			selectedPriority = this.getAttribute("data-priority") || "Medium";
+		};
+	});
+	if (!hasSelCard) {
+		const medCard = document.querySelector("#int-ticket-step3-container .prio-card.pmed");
+		if (medCard) {
+			intPrioCards.forEach(c => c.classList.remove("sel"));
+			medCard.classList.add("sel");
+		}
+		selectedPriority = "Medium";
+	}
+
+	const intSubject = document.getElementById("f-int-subject") || document.getElementById("f-int-title");
+	const wizSubject = document.getElementById("f-subject");
+	if (intSubject && wizSubject) {
+		intSubject.oninput = function () {
+			wizSubject.value = this.value;
+		};
+		wizSubject.oninput = function () {
+			intSubject.value = this.value;
+		};
+		if (wizSubject.value && !intSubject.value) {
+			intSubject.value = wizSubject.value;
+		} else if (intSubject.value && !wizSubject.value) {
+			wizSubject.value = intSubject.value;
+		}
+	}
+
+	const attachZone = document.getElementById("int-attach-zone") || document.getElementById("f-int-dropzone");
+	const fileInput = document.getElementById("f-int-file-input");
+	if (attachZone && fileInput) {
+		attachZone.onclick = () => fileInput.click();
+		attachZone.ondragover = (e) => {
+			e.preventDefault();
+			attachZone.style.borderColor = "var(--brand, #3b82f6)";
+		};
+		attachZone.ondragleave = (e) => {
+			e.preventDefault();
+			attachZone.style.borderColor = "";
+		};
+		attachZone.ondrop = (e) => {
+			e.preventDefault();
+			attachZone.style.borderColor = "";
+			if (e.dataTransfer && e.dataTransfer.files.length) {
+				window.handleIntFileUpload(e.dataTransfer.files);
+			}
+		};
+		fileInput.onchange = function () {
+			if (this.files && this.files.length) {
+				window.handleIntFileUpload(this.files);
+			}
+		};
+	}
+};
+
+window.handleIntFileUpload = function (files) {
+	const listEl = document.getElementById("f-int-file-list");
+	if (!listEl) return;
+	Array.from(files).forEach(file => {
+		const formData = new FormData();
+		formData.append("file", file);
+		formData.append("is_private", 1);
+
+		const itemEl = document.createElement("div");
+		itemEl.style.cssText = "display:flex;align-items:center;justify-content:space-between;background:#f1f5f9;padding:6px 10px;border-radius:6px;font-size:12px;";
+		itemEl.textContent = `Uploading ${file.name}...`;
+		listEl.appendChild(itemEl);
+
+		fetch("/api/method/upload_file", {
+			method: "POST",
+			headers: {
+				"X-Frappe-CSRF-Token": frappe.csrf_token || ""
+			},
+			body: formData
+		})
+			.then(r => r.json())
+			.then(res => {
+				if (res.message && res.message.file_url) {
+					newUploadedFiles.push(res.message);
+					itemEl.textContent = `✓ ${file.name}`;
+					itemEl.style.color = "#16a34a";
+				} else {
+					itemEl.textContent = `❌ ${file.name} (upload failed)`;
+					itemEl.style.color = "#dc2626";
+				}
+			})
+			.catch(err => {
+				itemEl.textContent = `❌ ${file.name} (error)`;
+				itemEl.style.color = "#dc2626";
+			});
+	});
+};
+
+window.onIntCategoryChange = function (cat) {
+	const subcatEl = document.getElementById("f-int-subcategory");
+	if (!subcatEl) return;
+	subcatEl.innerHTML = "";
+	const subcatsMap = {
+		"IT": ["Network", "Hardware", "Software", "Access Request"],
+		"HR": ["Onboarding", "Payroll", "Leave Request", "Policy Query"],
+		"Finance": ["Invoice", "Reimbursement", "Budgeting", "Vendor Payment"],
+		"Facilities": ["Maintenance", "Seating", "Access Card", "Cleaning"],
+		"Operations": ["Process Flow", "Resource Allocation", "Escalation"]
+	};
+	const subcats = subcatsMap[cat] || ["General"];
+	subcats.forEach(sub => {
+		const opt = document.createElement("option");
+		opt.value = sub;
+		opt.textContent = sub;
+		subcatEl.appendChild(opt);
+	});
+};
+
+function getInternalTicketDescriptionHtml() {
+	const descVal = (document.getElementById('f-int-desc')?.value || '').trim();
+	if (!descVal) return 'No description provided.';
+	return frappe.utils.escape_html(descVal).replace(/\n/g, '<br>');
+};
+
+$(document).off("click", ".tt-tab").on("click", ".tt-tab", function (e) {
+	e.preventDefault();
+	const type = $(this).attr("data-type") || "External";
+	window.switchTicketTypeTab(type, this);
+});
+
+$(document).off("click", ".tt-card").on("click", ".tt-card", function (e) {
+	e.preventDefault();
+	const type = $(this).attr("data-tt-type") || "External";
+	window.selectWizardTicketType(type, this);
+});
 
 // Bind elements and click events
 /**
@@ -18355,6 +19367,10 @@ $(document).on("click", (e) => {
 		if (dd) dd.classList.remove("open");
 		const vpDd = document.getElementById("vp-dd");
 		if (vpDd) vpDd.classList.remove("open");
+		const intDeptDd = document.getElementById("f-int-dept-dd");
+		if (intDeptDd) intDeptDd.classList.remove("open");
+		const intEmpDd = document.getElementById("f-int-emp-dd");
+		if (intEmpDd) intEmpDd.classList.remove("open");
 	}
 });
 
@@ -18517,8 +19533,8 @@ window.renderTechVisitReasonPicker = function () {
 	if (!grid) return;
 	grid.replaceChildren();
 
-	const optionsList = (_current_ticket_details && _current_ticket_details.why_remote_failed_options && _current_ticket_details.why_remote_failed_options.length) 
-		? _current_ticket_details.why_remote_failed_options 
+	const optionsList = (_current_ticket_details && _current_ticket_details.why_remote_failed_options && _current_ticket_details.why_remote_failed_options.length)
+		? _current_ticket_details.why_remote_failed_options
 		: DEFAULT_WHY_REMOTE_FAILED_OPTIONS;
 
 	optionsList.forEach(opt => {
@@ -18682,6 +19698,81 @@ const TECH_VISIT_ESTDURATIONS = [
 	{ id: "Half day", name: "Half day", desc: "Complex multi-system repair", icon: "🌗" },
 	{ id: "Full day", name: "Full day", desc: "Extended on-site integration or setup", icon: "☀️" }
 ];
+
+window.formatCustomTimeSlot = function (val) {
+	if (!val) return "";
+	let str = String(val).trim();
+	if (!str) return "";
+
+	if (/am|pm/i.test(str)) {
+		return str.replace(/\s*(am|pm)/i, (m, p) => " " + p.toUpperCase());
+	}
+	let timeMatch = str.match(/^(\d{1,2})(?::(\d{2}))?$/);
+	if (timeMatch) {
+		let hrs = parseInt(timeMatch[1], 10);
+		let mins = timeMatch[2] ? timeMatch[2] : "00";
+		if (hrs >= 0 && hrs <= 23) {
+			let period = "AM";
+			let displayHrs = hrs;
+			if (hrs >= 12) {
+				period = "PM";
+				if (hrs > 12) displayHrs = hrs - 12;
+			} else if (hrs === 0) {
+				displayHrs = 12;
+			} else if (hrs >= 1 && hrs <= 7) {
+				period = "PM";
+			}
+			return `${displayHrs}:${mins} ${period}`;
+		}
+	}
+	return str;
+};
+
+window.formatCustomDuration = function (val) {
+	if (!val) return "";
+	let str = String(val).trim();
+	if (!str) return "";
+
+	if (/[-/]|half|full/i.test(str)) {
+		return str;
+	}
+
+	if (/^\d+(\.\d+)?$/.test(str)) {
+		let num = parseFloat(str);
+		if (num === 1) {
+			return "1 hour";
+		} else if (num > 0 && num <= 12) {
+			return `${num} hours`;
+		} else if (num > 12) {
+			return `${num} mins`;
+		}
+	}
+
+	let lower = str.toLowerCase();
+	let dMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:days?|d)(?=\d|\s|$)/);
+	let hMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?=\d|\s|$)/);
+	let mMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)(?=\d|\s|$)/);
+
+	let parts = [];
+	if (dMatch) {
+		let d = parseFloat(dMatch[1]);
+		parts.push(d === 1 ? "1 day" : `${d} days`);
+	}
+	if (hMatch) {
+		let h = parseFloat(hMatch[1]);
+		parts.push(h === 1 ? "1 hour" : `${h} hours`);
+	}
+	if (mMatch) {
+		let m = parseFloat(mMatch[1]);
+		parts.push(m === 1 ? "1 min" : `${m} mins`);
+	}
+
+	if (parts.length > 0) {
+		return parts.join(" ");
+	}
+
+	return str;
+};
 
 
 window.renderSelectedTechVisitContact = function () {
@@ -19167,7 +20258,8 @@ window.renderSelectedTechVisitSlot = function () {
 
 	let s = TECH_VISIT_SLOTS.find(item => item.id === selectedTechVisitSlot);
 	if (!s) {
-		s = { id: selectedTechVisitSlot, name: selectedTechVisitSlot, desc: "Custom time slot", tagClass: "tag-pf", tagText: "Custom" };
+		const formattedSlot = window.formatCustomTimeSlot(selectedTechVisitSlot);
+		s = { id: selectedTechVisitSlot, name: formattedSlot, desc: "Custom time slot", tagClass: "tag-pf", tagText: "Custom" };
 	}
 
 	const leftWrap = document.createElement("div");
@@ -19575,7 +20667,7 @@ window.saveCustomTechVisitEstDuration = function () {
 		frappe.msgprint("Please enter a custom estimated duration value.");
 		return;
 	}
-	selectedTechVisitEstDuration = val;
+	selectedTechVisitEstDuration = window.formatCustomDuration(val);
 	window.renderSelectedTechVisitEstDuration();
 	window.closeTechVisitEstDurationModal();
 };
@@ -19620,7 +20712,8 @@ window.renderSelectedTechVisitEstDuration = function () {
 
 	let t = TECH_VISIT_ESTDURATIONS.find(item => item.id === selectedTechVisitEstDuration);
 	if (!t) {
-		t = { id: selectedTechVisitEstDuration, name: selectedTechVisitEstDuration, desc: "Custom duration", icon: "⏳" };
+		const formattedDur = window.formatCustomDuration(selectedTechVisitEstDuration);
+		t = { id: selectedTechVisitEstDuration, name: formattedDur, desc: "Custom duration", icon: "⏳" };
 	}
 
 	const leftWrap = document.createElement("div");
@@ -19921,7 +21014,7 @@ window.saveCustomTechVisitSlot = function () {
 		frappe.msgprint("Please enter a custom time slot value.");
 		return;
 	}
-	selectedTechVisitSlot = val;
+	selectedTechVisitSlot = window.formatCustomTimeSlot(val);
 	window.renderSelectedTechVisitSlot();
 	window.closeTechVisitSlotModal();
 };
@@ -20107,6 +21200,10 @@ const getDefaultTechVisitContact = () => {
 	const issueContacts = _current_ticket_details?.issue_contact_list || [];
 	const tpocContact = issueContacts.find(c => c.tpoc);
 	if (tpocContact) {
+		// user_name is the actual Contact docname (Link field); `name` is just the child row ID
+		const actualContactId = tpocContact.user_name || tpocContact.name;
+		if (!actualContactId) return null;
+
 		const parts = [];
 		const customerName = _current_ticket_details?.customer || "";
 		if (customerName) parts.push(customerName);
@@ -20116,8 +21213,8 @@ const getDefaultTechVisitContact = () => {
 		if (ph) parts.push(ph);
 
 		return {
-			contact_id: tpocContact.name,
-			name: tpocContact.user_name || tpocContact.name || "Unnamed Contact",
+			contact_id: actualContactId,
+			name: tpocContact.user_name || "Unnamed Contact",
 			meta: parts.join(" · ")
 		};
 	}
@@ -20260,7 +21357,7 @@ window.openScheduleTechnicianVisitModal = function () {
 				metaDiv.style.display = "flex";
 				metaDiv.style.alignItems = "center";
 				metaDiv.style.gap = "8px";
-				metaDiv.textContent = `Date: ${v.visit_date} | Slot: ${v.time_slot} | Priority: ${v.visit_priority}`;
+				metaDiv.textContent = `Date: ${v.visit_date} | Slot: ${window.formatCustomTimeSlot(v.time_slot)} | Priority: ${v.visit_priority}`;
 
 				const statusSpan = document.createElement("span");
 				statusSpan.style.fontSize = "10.5px";
@@ -20467,7 +21564,7 @@ window.setScheduleTechnicianVisitStep = function (step) {
 			}
 		}
 
-		const estDur = selectedTechVisitEstDuration;
+		const estDur = window.formatCustomDuration(selectedTechVisitEstDuration);
 		const addressObj = customerAddressesList.find(addr => addr.name === selectedTechVisitLocation);
 		let loc = "";
 		if (addressObj) {
@@ -20501,7 +21598,7 @@ window.setScheduleTechnicianVisitStep = function (step) {
 		if (rvStatus) rvStatus.textContent = selectedTechVisitStatus || "Scheduled";
 
 		const rvDt = document.getElementById("tech-rv-dt");
-		if (rvDt) rvDt.textContent = `${formattedDate} · ${selectedTechVisitSlot}`;
+		if (rvDt) rvDt.textContent = `${formattedDate} · ${window.formatCustomTimeSlot(selectedTechVisitSlot)}`;
 
 		const rvDur = document.getElementById("tech-rv-duration");
 		if (rvDur) rvDur.textContent = estDur;

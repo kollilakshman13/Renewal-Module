@@ -489,7 +489,8 @@ body[data-route^="ticket-list"] {
 [data-route^="ticket-list"] #ticket-call-name1-control .form-group .clearfix,
 [data-route^="ticket-list"] #ticket-appointment-participants-control .form-group .clearfix,
 [data-route^="ticket-list"] #ticket-task-assign-control .form-group .clearfix,
-[data-route^="ticket-list"] #new-customer-control .form-group .clearfix {
+[data-route^="ticket-list"] #new-customer-control .form-group .clearfix,
+[data-route^="ticket-list"] #d-scope-editor-field .form-group .clearfix {
     display: none !important;
 }
 
@@ -1288,6 +1289,158 @@ body[data-route^="ticket-list"] {
     margin-bottom: 0;
 }
 
+
+/* ═══════════════════════════════════════════
+   SCOPE OF WORK STYLING & SCROLL ENHANCEMENTS
+═══════════════════════════════════════════ */
+[data-route^="ticket-list"] #d-scope-of-work-card {
+    border-radius: 12px;
+    border: 1px solid var(--border, #e2e8f0);
+    overflow: hidden;
+    background: var(--surface-1, #ffffff);
+    transition: box-shadow 0.2s ease;
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap {
+    padding: 14px 16px;
+    position: relative;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+    transition: max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap.collapsed {
+    max-height: 220px;
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap.expanded {
+    max-height: 650px;
+}
+
+/* Custom Sleek Scrollbar for Scope of Work */
+[data-route^="ticket-list"] #d-scope-body-wrap::-webkit-scrollbar {
+    width: 6px;
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+}
+
+[data-route^="ticket-list"] #d-scope-body-wrap::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.65);
+}
+
+/* Container & Editor Wrapper */
+[data-route^="ticket-list"] #d-scope-editor-container {
+    display: flex;
+    flex-direction: column;
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .frappe-control {
+    margin-bottom: 0 !important;
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .form-group {
+    margin-bottom: 0 !important;
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .control-input {
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    background: var(--surface-1, #ffffff);
+    overflow: hidden;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .control-input:focus-within {
+    border-color: var(--accent, #3b82f6);
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+/* Sticky Quill Toolbar */
+[data-route^="ticket-list"] #d-scope-editor-field .ql-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--surface-2, #f8fafc);
+    border: none !important;
+    border-bottom: 1px solid var(--border, #e2e8f0) !important;
+    padding: 6px 12px !important;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+
+/* Prevent double scrollbar inside Quill content container */
+[data-route^="ticket-list"] #d-scope-editor-field .ql-container {
+    border: none !important;
+    background: transparent;
+    font-family: inherit;
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .ql-editor {
+    min-height: 110px;
+    max-height: none !important;
+    overflow-y: visible !important;
+    padding: 12px 16px;
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--text, #1e293b);
+}
+
+[data-route^="ticket-list"] #d-scope-editor-field .ql-editor.ql-blank::before {
+    left: 16px;
+    font-style: normal;
+    color: var(--muted, #94a3b8);
+}
+
+/* Save / Undo action buttons wrapper */
+[data-route^="ticket-list"] #d-scope-buttons {
+    margin-top: 12px;
+    padding-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+[data-route^="ticket-list"] #d-save-scope-btn {
+    background: linear-gradient(135deg, #2563eb, #1d4ed8);
+    border: none;
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 12px;
+    padding: 6px 16px;
+    border-radius: 8px;
+    box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);
+    transition: all 0.2s ease;
+}
+
+[data-route^="ticket-list"] #d-save-scope-btn:hover {
+    background: linear-gradient(135deg, #1d4ed8, #1e40af);
+    box-shadow: 0 4px 8px rgba(37, 99, 235, 0.3);
+    transform: translateY(-1px);
+}
+
+[data-route^="ticket-list"] #d-cancel-scope-btn {
+    background: var(--surface-2, #f1f5f9);
+    border: 1px solid var(--border, #cbd5e1);
+    color: var(--text, #334155);
+    font-weight: 600;
+    font-size: 12px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    transition: all 0.2s ease;
+}
+
+[data-route^="ticket-list"] #d-cancel-scope-btn:hover {
+    background: var(--surface-3, #e2e8f0);
+}
 
 
 /* Checklist */

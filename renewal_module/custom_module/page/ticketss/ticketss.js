@@ -1038,9 +1038,15 @@ class ticketspage {
 				else if (normalized[2] === "In") normalized[2] = "in";
 				else if (normalized[2] === "Not In") normalized[2] = "not in";
 				else if (normalized[2] === "Is") normalized[2] = "is";
-				else if (normalized[2] === "Between") normalized[2] = "between";
-				// Normalize operator to lowercase
-				normalized[2] = (normalized[2] || "=").toLowerCase();
+
+				let op = normalized[2] || "=";
+				if (op.toLowerCase() === "between") {
+					normalized[2] = "Between";
+				} else if (op.toLowerCase() === "timespan") {
+					normalized[2] = "Timespan";
+				} else {
+					normalized[2] = op.toLowerCase();
+				}
 				return normalized;
 			}
 			return f;

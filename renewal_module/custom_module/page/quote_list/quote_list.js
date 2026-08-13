@@ -53,37 +53,37 @@ class QuoteListPage {
 		});
 
 		// ── List state ──────────────────────────────────────
-		this.hasFetched       = false;
+		this.hasFetched = false;
 		this.hasFetchedOwners = false;
-		this.isLoading        = false;
-		this.statusFilter     = "";
+		this.isLoading = false;
+		this.statusFilter = "";
 		this.selectedCustomers = [];
-		this.selectedOwners   = [];
-		this.ownerOptions     = [];
-		this.saved_filters    = [];
-		this.filterDoctype    = "Quotation";
+		this.selectedOwners = [];
+		this.ownerOptions = [];
+		this.saved_filters = [];
+		this.filterDoctype = "Quotation";
 		this.activeFilterPopoverButton = null;
-		this.amountSortDir    = "";
-		this.pageSize         = 20;
-		this.pageStep         = 20;
-		this.records          = [];
+		this.amountSortDir = "";
+		this.pageSize = 20;
+		this.pageStep = 20;
+		this.records = [];
 
 		// ── Detail state ─────────────────────────────────────
-		this.selectedRecord    = null;
-		this.detailRecord      = null;
-		this.detailActivities  = [];
+		this.selectedRecord = null;
+		this.detailRecord = null;
+		this.detailActivities = [];
 		this.detailAttachments = [];
-		this.isLoadingDetail   = false;
-		this.detailItems       = [];
-		this.activeTab         = "notes";
-		this.activeFilter      = "all";
+		this.isLoadingDetail = false;
+		this.detailItems = [];
+		this.activeTab = "notes";
+		this.activeFilter = "all";
 
 		this.tabConfig = {
-			notes:        { label: "+ Add Note",    icon: "ti-notes",          inputId: "inputNotes" },
-			calls:        { label: "+ Log Call",    icon: "ti-phone",          inputId: "inputCalls" },
-			tasks:        { label: "+ Add Task",    icon: "ti-checklist",      inputId: "inputTasks" },
-			comments:     { label: "+ Comment",     icon: "ti-message-circle", inputId: "inputComments" },
-			attachments:  { label: null,            icon: null,                inputId: null },
+			notes: { label: "+ Add Note", icon: "ti-notes", inputId: "inputNotes" },
+			calls: { label: "+ Log Call", icon: "ti-phone", inputId: "inputCalls" },
+			tasks: { label: "+ Add Task", icon: "ti-checklist", inputId: "inputTasks" },
+			comments: { label: "+ Comment", icon: "ti-message-circle", inputId: "inputComments" },
+			attachments: { label: null, icon: null, inputId: null },
 		};
 	}
 
@@ -146,15 +146,15 @@ class QuoteListPage {
 			.then(() => {
 				if (routeName === "new") {
 					this.selectedRecord = null;
-					this.detailRecord   = null;
+					this.detailRecord = null;
 					return this.renderNewView();
 				}
 				if (routeName && routeName !== "new") {
 					this.selectedRecord = this.records.find((r) => r.id === routeName) || null;
-					this.detailRecord   = null;
+					this.detailRecord = null;
 				} else {
 					this.selectedRecord = null;
-					this.detailRecord   = null;
+					this.detailRecord = null;
 				}
 				if (this.selectedRecord) return this.renderDetailView();
 				this.applyUrlFilters();
@@ -198,7 +198,7 @@ class QuoteListPage {
 				args: {
 					doctype: "Quotation",
 					fields: [
-						"name", "status", "custom_subject","custom_status",
+						"name", "status", "custom_subject", "custom_status",
 						"party_name", "customer_name",
 						"owner", "grand_total",
 						"transaction_date", "valid_till",
@@ -222,14 +222,14 @@ class QuoteListPage {
 
 		return fetchNextPage().then(() => {
 			this.records = allRows.map((doc) => ({
-				id:           doc.name,
-				subject:      doc.name,
-				party:        doc.customer_name || doc.party_name || "-",
-				status:       doc.status || "Draft",
-				amount:       Number(doc.grand_total || 0),
-				owner:        doc.owner || "-",
-				creation:     this.formatDate(doc.transaction_date),
-				valid_till:   doc.valid_till ? this.formatDate(doc.valid_till) : "—",
+				id: doc.name,
+				subject: doc.name,
+				party: doc.customer_name || doc.party_name || "-",
+				status: doc.status || "Draft",
+				amount: Number(doc.grand_total || 0),
+				owner: doc.owner || "-",
+				creation: this.formatDate(doc.transaction_date),
+				valid_till: doc.valid_till ? this.formatDate(doc.valid_till) : "—",
 			}));
 			this.hasFetched = true;
 		}).catch(() => { this.records = []; });
@@ -257,20 +257,20 @@ class QuoteListPage {
 						fields: ["name", "content", "comment_type", "owner", "creation"],
 						filters: [
 							["Comment", "reference_doctype", "=", "Quotation"],
-							["Comment", "reference_name",    "=", recordId],
-							["Comment", "comment_type",      "in", ["Comment", "Info"]],
+							["Comment", "reference_name", "=", recordId],
+							["Comment", "comment_type", "in", ["Comment", "Info"]],
 						],
 						limit_page_length: 100,
 						order_by: "creation desc",
 					},
 					callback: r => res((r.message || []).map(c => ({
-						id:      c.name,
-						title:   c.content || "",
-						type:    c.comment_type === "Comment" ? "Comment" : "Note",
-						tab:     c.comment_type === "Comment" ? "comments" : "notes",
-						owner:   c.owner || "",
+						id: c.name,
+						title: c.content || "",
+						type: c.comment_type === "Comment" ? "Comment" : "Note",
+						tab: c.comment_type === "Comment" ? "comments" : "notes",
+						owner: c.owner || "",
 						created: this.formatActivityTime(c.creation),
-						status:  "completed", meta: "",
+						status: "completed", meta: "",
 					}))),
 					error: () => res([]),
 				})),
@@ -282,7 +282,7 @@ class QuoteListPage {
 						doctype: "Call List",
 						fields: ["name", "owner", "creation"],
 						filters: [
-							["Call List", "reference",    "=", "Quotation"],
+							["Call List", "reference", "=", "Quotation"],
 							["Call List", "reference_to", "=", recordId],
 						],
 						limit_page_length: 100,
@@ -296,18 +296,18 @@ class QuoteListPage {
 								method: "frappe.client.get",
 								args: { doctype: "Call List", name: row.name },
 								callback: rd => resDoc(rd.message || row),
-								error:    ()  => resDoc(row),
+								error: () => resDoc(row),
 							}))
 						)).then(docs => {
 							const today = frappe.datetime.get_today();
-						res(docs.map(c => ({
-								id:      c.name,
-								title:   c.subject || c.name,
-								type:    "Call", tab: "calls",
-								owner:   c.owner || "",
+							res(docs.map(c => ({
+								id: c.name,
+								title: c.subject || c.name,
+								type: "Call", tab: "calls",
+								owner: c.owner || "",
 								created: this.formatActivityTime(c.creation),
-								status:  (c.start_date && c.start_date >= today) ? "scheduled" : "completed",
-								meta:    c.start_date
+								status: (c.start_date && c.start_date >= today) ? "scheduled" : "completed",
+								meta: c.start_date
 									? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : "",
 							})));
 						});
@@ -337,11 +337,11 @@ class QuoteListPage {
 								method: "frappe.client.get",
 								args: { doctype: "Task", name: row.name },
 								callback: rd => resDoc(rd.message || row),
-								error:    ()  => resDoc(row),
+								error: () => resDoc(row),
 							}))
 						)).then(docs => {
 							res(docs.map(c => {
-								const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0,10) : "";
+								const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
 								return {
 									id: c.name, title: c.subject || c.name,
 									type: "Task", tab: "tasks", owner: c.owner || "",
@@ -355,9 +355,9 @@ class QuoteListPage {
 					error: () => res([]),
 				})),
 			]).then(([notesAndComments, calls, tasks]) => {
-				const notes    = notesAndComments.filter(a => a.tab === "notes");
+				const notes = notesAndComments.filter(a => a.tab === "notes");
 				const comments = notesAndComments.filter(a => a.tab === "comments");
-				this.detailActivities = [...notes, ...calls , ...tasks, ...comments];
+				this.detailActivities = [...notes, ...calls, ...tasks, ...comments];
 				resolve(this.detailActivities);
 			});
 		});
@@ -372,19 +372,19 @@ class QuoteListPage {
 					fields: ["name", "file_name", "file_url", "file_size", "creation", "owner"],
 					filters: {
 						attached_to_doctype: "Quotation",
-						attached_to_name:    recordId,
+						attached_to_name: recordId,
 					},
 					limit_page_length: 100,
 					order_by: "creation desc",
 				},
 				callback: (r) => {
 					const files = ((r && r.message) || []).map(f => ({
-						id:          f.name,
-						name:        f.file_name || f.name,
-						url:         f.file_url  || "",
-						size:        f.file_size || 0,
-						owner:       f.owner     || "",
-						created:     this.formatActivityTime(f.creation),
+						id: f.name,
+						name: f.file_name || f.name,
+						url: f.file_url || "",
+						size: f.file_size || 0,
+						owner: f.owner || "",
+						created: this.formatActivityTime(f.creation),
 						description: "",
 					}));
 					this.detailAttachments = files;
@@ -395,11 +395,11 @@ class QuoteListPage {
 						method: "frappe.client.get_list",
 						args: {
 							doctype: "Comment",
-							fields:  ["name", "reference_name", "content"],
+							fields: ["name", "reference_name", "content"],
 							filters: [
-								["Comment", "comment_type",      "=", "Info"],
+								["Comment", "comment_type", "=", "Info"],
 								["Comment", "reference_doctype", "=", "File"],
-								["Comment", "reference_name",    "in", fileNames],
+								["Comment", "reference_name", "in", fileNames],
 							],
 							limit_page_length: 100,
 						},
@@ -428,7 +428,7 @@ class QuoteListPage {
 			if (s < 60) return "Just now";
 			if (m < 60) return `${m}m ago`;
 			if (h < 24) return `${h}h ago`;
-			if (d < 7)  return `${d}d ago`;
+			if (d < 7) return `${d}d ago`;
 			return created.toLocaleDateString("en-IN", { month: "short", day: "numeric" });
 		} catch (e) { return "Just now"; }
 	}
@@ -448,13 +448,13 @@ class QuoteListPage {
 
 	getStatusClass(status) {
 		return {
-			"Draft":     "ql-status-draft",
-			"Open":      "ql-status-open",
-			"Replied":   "ql-status-replied",
-			"Ordered":   "ql-status-ordered",
-			"Lost":      "ql-status-lost",
+			"Draft": "ql-status-draft",
+			"Open": "ql-status-open",
+			"Replied": "ql-status-replied",
+			"Ordered": "ql-status-ordered",
+			"Lost": "ql-status-lost",
 			"Cancelled": "ql-status-cancelled",
-			"Expired":   "ql-status-expired",
+			"Expired": "ql-status-expired",
 		}[status] || "ql-status-draft";
 	}
 
@@ -486,18 +486,18 @@ class QuoteListPage {
 		$("#support-page-content").removeClass("ql-content-scroll").addClass("ql-content-fixed");
 
 		const customerOptions = Array.from(new Set(this.records.map((r) => String(r.party || "").trim()).filter((n) => n && n !== "-"))).sort();
-		const ownerOptions    = this.ownerOptions.length
+		const ownerOptions = this.ownerOptions.length
 			? this.ownerOptions
 			: Array.from(new Set(this.records.map((r) => String(r.owner || "").trim()).filter(Boolean))).sort().map((o) => ({ value: o, label: o }));
-		const rows            = this.getFilteredRows();
-		const visibleRows     = rows.slice(0, this.pageSize);
-		const appliedCount    = (this.saved_filters || []).length;
-		const amountSortIcon  = this.amountSortDir === "asc" ? "ti-sort-ascending" : this.amountSortDir === "desc" ? "ti-sort-descending" : "ti-arrows-sort";
-		const statusOptions   = ["", ...Array.from(new Set(this.records.map((r) => r.status).filter(Boolean)))];
+		const rows = this.getFilteredRows();
+		const visibleRows = rows.slice(0, this.pageSize);
+		const appliedCount = (this.saved_filters || []).length;
+		const amountSortIcon = this.amountSortDir === "asc" ? "ti-sort-ascending" : this.amountSortDir === "desc" ? "ti-sort-descending" : "ti-arrows-sort";
+		const statusOptions = ["", ...Array.from(new Set(this.records.map((r) => r.status).filter(Boolean)))];
 
 		const tableRows = visibleRows.map((row) => {
-			const safeParty   = this.escapeAttr(row.party || "-");
-			const safeOwner   = this.escapeAttr(row.owner || "-");
+			const safeParty = this.escapeAttr(row.party || "-");
+			const safeOwner = this.escapeAttr(row.owner || "-");
 			const safeSubject = this.escapeAttr(row.subject || "-");
 			return `
 			<tr class="ql-list-row" data-name="${row.id}">
@@ -579,9 +579,9 @@ class QuoteListPage {
 	}
 
 	renderMultiFilter(key, options, selectedValues, placeholder) {
-		const selectedSet   = new Set(selectedValues || []);
+		const selectedSet = new Set(selectedValues || []);
 		const selectedCount = selectedSet.size;
-		const triggerText   = selectedCount ? `${placeholder} (${selectedCount})` : placeholder;
+		const triggerText = selectedCount ? `${placeholder} (${selectedCount})` : placeholder;
 		const sortedOptions = [...(options || [])].sort((a, b) => {
 			const aS = selectedSet.has(String(a?.value || "").trim()) ? 0 : 1;
 			const bS = selectedSet.has(String(b?.value || "").trim()) ? 0 : 1;
@@ -601,15 +601,15 @@ class QuoteListPage {
 					</div>
 					<div class="ql-multi-options">
 						${sortedOptions.map((opt) => {
-							const value = String(opt.value || "").trim();
-							const label = String(opt.label || value).trim();
-							if (!value) return "";
-							return `
+			const value = String(opt.value || "").trim();
+			const label = String(opt.label || value).trim();
+			if (!value) return "";
+			return `
 							<label class="ql-multi-option" data-filter-option="${key}" data-label="${this.escapeAttr(label.toLowerCase())}">
 								<input type="checkbox" class="ql-multi-checkbox" data-filter-check="${key}" value="${this.escapeAttr(value)}" ${selectedSet.has(value) ? "checked" : ""}>
 								<span>${this.escapeAttr(label)}</span>
 							</label>`;
-						}).join("")}
+		}).join("")}
 					</div>
 				</div>
 			</div>
@@ -624,8 +624,8 @@ class QuoteListPage {
 		candidates.push(this.$content ? this.$content.find("#qlOpenFilters") : $("#qlOpenFilters"));
 		candidates.forEach(($btn) => {
 			if (!$btn?.length) return;
-			try { $btn.popover("hide"); } catch (e) {}
-			try { $btn.popover("dispose"); } catch (e) {}
+			try { $btn.popover("hide"); } catch (e) { }
+			try { $btn.popover("dispose"); } catch (e) { }
 			$btn.find(".ql-filter-btn-close").css("display", "none");
 		});
 		$("body > .popover.filter-popover, body > .popover.show").remove();
@@ -650,11 +650,11 @@ class QuoteListPage {
 
 		frappe.model.with_doctype(DOCTYPE, () => {
 			if (!$btn.length || !document.body.contains($btn[0])) return;
-			try { $btn.popover("dispose"); } catch (e) {}
+			try { $btn.popover("dispose"); } catch (e) { }
 
 			const popover_content = $('<div class="filter-area">');
-			const FG = new frappe.ui.FilterGroup({ parent: popover_content, doctype: DOCTYPE, on_change: function () {} });
-			FG.update_filter_button = function () {};
+			const FG = new frappe.ui.FilterGroup({ parent: popover_content, doctype: DOCTYPE, on_change: function () { } });
+			FG.update_filter_button = function () { };
 			setTimeout(() => {
 				if ((me.saved_filters || []).length) FG.add_filters(me.saved_filters);
 				else FG.add_filter(DOCTYPE, "name", "=", "", false);
@@ -744,11 +744,11 @@ class QuoteListPage {
 	}
 
 	getFilterFieldValue(row, field) {
-		if (field === "name" || field === "id")                          return row.id;
-		if (field === "customer_name" || field === "party_name")         return row.party;
-		if (field === "custom_status" )                                  return row.custom_status;
-		if (field === "owner")                                           return row.owner;
-		if (field === "grand_total" || field === "amount")               return row.amount;
+		if (field === "name" || field === "id") return row.id;
+		if (field === "customer_name" || field === "party_name") return row.party;
+		if (field === "custom_status") return row.custom_status;
+		if (field === "owner") return row.owner;
+		if (field === "grand_total" || field === "amount") return row.amount;
 		return "";
 	}
 
@@ -764,28 +764,28 @@ class QuoteListPage {
 	matchStandardFilter(row, rawFilter) {
 		const { field, op, value } = this.normalizeStandardFilter(rawFilter);
 		if (!field) return true;
-		const left  = this.getFilterFieldValue(row, field);
+		const left = this.getFilterFieldValue(row, field);
 		const isAmt = field === "amount" || field === "grand_total";
-		const lt    = String(left || "").toLowerCase();
+		const lt = String(left || "").toLowerCase();
 		const normArr = (v) => Array.isArray(v) ? v.map((i) => String(i || "").trim()).filter(Boolean) : String(v || "").split(",").map((i) => i.trim()).filter(Boolean);
-		if (op === "set")     return left !== null && left !== undefined && String(left).trim() !== "";
+		if (op === "set") return left !== null && left !== undefined && String(left).trim() !== "";
 		if (op === "not set") return !left || String(left).trim() === "";
-		if (op === "in")      return normArr(value).map((i) => i.toLowerCase()).includes(lt);
-		if (op === "not in")  return !normArr(value).map((i) => i.toLowerCase()).includes(lt);
+		if (op === "in") return normArr(value).map((i) => i.toLowerCase()).includes(lt);
+		if (op === "not in") return !normArr(value).map((i) => i.toLowerCase()).includes(lt);
 		if (isAmt && [">", ">=", "<", "<=", "=", "!="].includes(op)) {
 			const lhs = Number(left || 0), rhs = Number(value);
 			if (!Number.isFinite(rhs)) return true;
-			if (op === ">")  return lhs > rhs;  if (op === ">=") return lhs >= rhs;
-			if (op === "<")  return lhs < rhs;  if (op === "<=") return lhs <= rhs;
-			if (op === "=")  return lhs === rhs; if (op === "!=") return lhs !== rhs;
+			if (op === ">") return lhs > rhs; if (op === ">=") return lhs >= rhs;
+			if (op === "<") return lhs < rhs; if (op === "<=") return lhs <= rhs;
+			if (op === "=") return lhs === rhs; if (op === "!=") return lhs !== rhs;
 		}
 		const rt = String(value || "").toLowerCase();
-		if (op === "=")        return lt === rt;
-		if (op === "!=")       return lt !== rt;
-		if (op === "like")     { const p = rt.replace(/%/g, "").trim(); return !p || lt.includes(p); }
+		if (op === "=") return lt === rt;
+		if (op === "!=") return lt !== rt;
+		if (op === "like") { const p = rt.replace(/%/g, "").trim(); return !p || lt.includes(p); }
 		if (op === "not like") { const p = rt.replace(/%/g, "").trim(); return !p || !lt.includes(p); }
-		if (op === ">")  return lt > rt; if (op === ">=") return lt >= rt;
-		if (op === "<")  return lt < rt; if (op === "<=") return lt <= rt;
+		if (op === ">") return lt > rt; if (op === ">=") return lt >= rt;
+		if (op === "<") return lt < rt; if (op === "<=") return lt <= rt;
 		return true;
 	}
 
@@ -793,40 +793,40 @@ class QuoteListPage {
 	bindListActions() {
 		this.$content
 			.off("click.ql", "[data-filter-trigger]")
-			.on("click.ql",  "[data-filter-trigger]", (e) => {
+			.on("click.ql", "[data-filter-trigger]", (e) => {
 				e.preventDefault(); e.stopPropagation();
-				const key   = String($(e.currentTarget).data("filterTrigger") || "");
+				const key = String($(e.currentTarget).data("filterTrigger") || "");
 				const $menu = this.$content.find(`[data-filter-menu='${key}']`);
-				const open  = !$menu.hasClass("open");
+				const open = !$menu.hasClass("open");
 				this.$content.find("[data-filter-menu]").removeClass("open");
 				if (open) $menu.addClass("open");
 			});
 
 		this.$content
 			.off("change.ql", ".ql-multi-checkbox")
-			.on("change.ql",  ".ql-multi-checkbox", (e) => {
-				const key    = String($(e.currentTarget).data("filterCheck") || "");
+			.on("change.ql", ".ql-multi-checkbox", (e) => {
+				const key = String($(e.currentTarget).data("filterCheck") || "");
 				const values = this.$content.find(`.ql-multi-checkbox[data-filter-check='${key}']:checked`).map((_, el) => String(el.value || "").trim()).get().filter(Boolean);
 				if (key === "customer") this.selectedCustomers = values;
-				if (key === "owner")    this.selectedOwners    = values;
+				if (key === "owner") this.selectedOwners = values;
 				this.pageSize = 20; this.renderListView();
 			});
 
 		this.$content
-			.off("input.ql",  ".ql-multi-search")
-			.on("input.ql",   ".ql-multi-search", (e) => {
-				const key   = String($(e.currentTarget).data("filterSearch") || "");
+			.off("input.ql", ".ql-multi-search")
+			.on("input.ql", ".ql-multi-search", (e) => {
+				const key = String($(e.currentTarget).data("filterSearch") || "");
 				const query = String($(e.currentTarget).val() || "").trim().toLowerCase();
 				this.$content.find(`[data-filter-option='${key}']`).each((_, item) => $(item).toggle(!query || String($(item).data("label") || "").toLowerCase().includes(query)));
 			});
 
 		this.$content
-			.off("click.ql",  "#qlOpenFilters .ql-filter-btn-close")
-			.on("click.ql",   "#qlOpenFilters .ql-filter-btn-close", (e) => { e.preventDefault(); e.stopPropagation(); this.closeStandardFilterPopover(this.$content.find("#qlOpenFilters")); });
+			.off("click.ql", "#qlOpenFilters .ql-filter-btn-close")
+			.on("click.ql", "#qlOpenFilters .ql-filter-btn-close", (e) => { e.preventDefault(); e.stopPropagation(); this.closeStandardFilterPopover(this.$content.find("#qlOpenFilters")); });
 
 		this.$content
-			.off("click.ql",  "#qlOpenFilters")
-			.on("click.ql",   "#qlOpenFilters", (e) => {
+			.off("click.ql", "#qlOpenFilters")
+			.on("click.ql", "#qlOpenFilters", (e) => {
 				e.preventDefault(); e.stopPropagation();
 				if ($(e.target).closest(".ql-filter-btn-close").length) { this.closeStandardFilterPopover(e.currentTarget); return; }
 				this.openStandardFilterPopover(e.currentTarget);
@@ -834,32 +834,32 @@ class QuoteListPage {
 
 		this.$content
 			.off("change.ql", "#qlStatusFilter")
-			.on("change.ql",  "#qlStatusFilter", (e) => { this.statusFilter = String($(e.currentTarget).val() || "").trim(); this.renderListView(); });
+			.on("change.ql", "#qlStatusFilter", (e) => { this.statusFilter = String($(e.currentTarget).val() || "").trim(); this.renderListView(); });
 
 		this.$content
-			.off("click.ql",  "#qlClearFilters")
-			.on("click.ql",   "#qlClearFilters", () => { this.selectedCustomers = []; this.selectedOwners = []; this.statusFilter = ""; this.saved_filters = []; this.pageSize = 20; this.renderListView(); });
+			.off("click.ql", "#qlClearFilters")
+			.on("click.ql", "#qlClearFilters", () => { this.selectedCustomers = []; this.selectedOwners = []; this.statusFilter = ""; this.saved_filters = []; this.pageSize = 20; this.renderListView(); });
 
 		this.$content
-			.off("click.ql",  "#qlSortAmount")
-			.on("click.ql",   "#qlSortAmount", (e) => { e.preventDefault(); this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : ""; this.renderListView(); });
+			.off("click.ql", "#qlSortAmount")
+			.on("click.ql", "#qlSortAmount", (e) => { e.preventDefault(); this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : ""; this.renderListView(); });
 
 		this.$content
-			.off("click.ql",  ".ps-btn")
-			.on("click.ql",   ".ps-btn", (e) => { const s = Number($(e.currentTarget).data("size") || 20); if (!Number.isFinite(s) || s <= 0) return; this.pageSize = s; this.renderListView(); });
+			.off("click.ql", ".ps-btn")
+			.on("click.ql", ".ps-btn", (e) => { const s = Number($(e.currentTarget).data("size") || 20); if (!Number.isFinite(s) || s <= 0) return; this.pageSize = s; this.renderListView(); });
 
 		this.$content
-			.off("click.ql",  "#qlLoadMore")
-			.on("click.ql",   "#qlLoadMore", () => { this.pageSize += this.pageStep; this.renderListView(); });
+			.off("click.ql", "#qlLoadMore")
+			.on("click.ql", "#qlLoadMore", () => { this.pageSize += this.pageStep; this.renderListView(); });
 
 		this.$content
-			.off("click.ql",  "#qlNewDoc")
-			.on("click.ql",   "#qlNewDoc", () => frappe.set_route("quote-list", "new"));
+			.off("click.ql", "#qlNewDoc")
+			.on("click.ql", "#qlNewDoc", () => frappe.set_route("quote-list", "new"));
 
 		this.$content
-			.off("click.ql",  ".ql-list-row")
-			.on("click.ql",   ".ql-list-row", (e) => {
-				const name     = String($(e.currentTarget).data("name") || "");
+			.off("click.ql", ".ql-list-row")
+			.on("click.ql", ".ql-list-row", (e) => {
+				const name = String($(e.currentTarget).data("name") || "");
 				const selected = this.records.find((r) => r.id === name);
 				if (!selected) return;
 				this.selectedRecord = selected;
@@ -902,7 +902,7 @@ class QuoteListPage {
 			})
 			.then(() => {
 				const fixHeights = () => {
-					["support-layout","support-layout-row","support-sidebar","support-main","support-page-content"].forEach(id => {
+					["support-layout", "support-layout-row", "support-sidebar", "support-main", "support-page-content"].forEach(id => {
 						const el = document.getElementById(id);
 						if (!el) return;
 						el.style.height = "auto"; el.style.minHeight = "unset"; el.style.alignSelf = "flex-start";
@@ -915,14 +915,14 @@ class QuoteListPage {
 
 	injectDetailHeader() {
 		if (!this.selectedRecord) return;
-		const record     = this.detailRecord || this.selectedRecord;
+		const record = this.detailRecord || this.selectedRecord;
 		const customerName = record.customer_name || record.party_name || this.selectedRecord.party || "-";
-		const status       = record.status || this.selectedRecord.status || "Draft";
+		const status = record.status || this.selectedRecord.status || "Draft";
 		const isDraft = Number(record.docstatus || 0) === 0;
 		this.$content.find("#qlBtnSubmit").toggle(isDraft);
-		
-		
-		
+
+
+
 		const isSubmitted = Number(record.docstatus || 0) === 1;
 		// submitted-only: Create + Connections + PDF
 		this.$content.find("#qlBtnCreate").toggle(isSubmitted);
@@ -981,7 +981,7 @@ class QuoteListPage {
 	}
 
 
-	
+
 
 	injectDetailMeta() {
 		const record = this.detailRecord || this.selectedRecord;
@@ -1035,11 +1035,11 @@ class QuoteListPage {
 
 		const runSearch = () => {
 			const $input = me.$content.find("#qlMetaCompanyInput");
-			const $dd    = me.$content.find("#qlMetaCompanyDD");
-			const q      = ($input.val() || "").trim();
+			const $dd = me.$content.find("#qlMetaCompanyDD");
+			const q = ($input.val() || "").trim();
 			$dd.css({ width: $input.outerWidth() + "px" })
-			   .html(`<div style="padding:10px 12px;font-size:12px;color:#9ca3af;"><i class="ti ti-loader" style="margin-right:6px;"></i>Searching…</div>`)
-			   .show();
+				.html(`<div style="padding:10px 12px;font-size:12px;color:#9ca3af;"><i class="ti ti-loader" style="margin-right:6px;"></i>Searching…</div>`)
+				.show();
 			if (me._dCompanyTimer) clearTimeout(me._dCompanyTimer);
 			me._dCompanyTimer = setTimeout(() => {
 				const filters = q ? [["Company", "name", "like", `%${q}%`]] : [];
@@ -1058,8 +1058,8 @@ class QuoteListPage {
 								<div style="font-size:12px;font-weight:500;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(row.name)}</div>
 							</div>`).join(""));
 						$dd.find(".ql-dcompany-item")
-							.on("mouseenter", function(){ $(this).css("background","rgba(59,126,248,0.06)"); })
-							.on("mouseleave", function(){ $(this).css("background",""); });
+							.on("mouseenter", function () { $(this).css("background", "rgba(59,126,248,0.06)"); })
+							.on("mouseleave", function () { $(this).css("background", ""); });
 					},
 				});
 			}, 250);
@@ -1116,13 +1116,13 @@ class QuoteListPage {
 	injectDetailFinancials() {
 		const record = this.detailRecord || {};
 		const toNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-		const netTotal   = toNum(record.net_total   || record.total);
-		const taxTotal   = toNum(record.total_taxes_and_charges);
-		const grandTotal = toNum(record.grand_total  || record.rounded_total);
-		const discount   = toNum(record.discount_amount);
+		const netTotal = toNum(record.net_total || record.total);
+		const taxTotal = toNum(record.total_taxes_and_charges);
+		const grandTotal = toNum(record.grand_total || record.rounded_total);
+		const discount = toNum(record.discount_amount);
 
 		this.$content.find("#qlNetTotal").text(this.formatCurrency(netTotal));
-	
+
 		this.$content.find("#qlTaxTotal").text(this.formatCurrency(taxTotal));
 		this.$content.find("#qlGrandTotal").text(this.formatCurrency(grandTotal));
 		this.$content.find("#qlDiscount").text(discount ? this.formatCurrency(discount) : "—");
@@ -1130,15 +1130,15 @@ class QuoteListPage {
 
 
 	injectDetailFinancialsSummary() {
-		const me     = this;
+		const me = this;
 		const record = this.detailRecord || {};
-		const toNum  = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-		const fmt    = n => me.formatCurrency(n);
- 
+		const toNum = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+		const fmt = n => me.formatCurrency(n);
+
 		const subtotal = toNum(record.net_total || record.total);
-		const tax      = toNum(record.total_taxes_and_charges);
-		const grand    = toNum(record.grand_total || record.rounded_total);
- 
+		const tax = toNum(record.total_taxes_and_charges);
+		const grand = toNum(record.grand_total || record.rounded_total);
+
 		this.$content.find("#qlSumSubtotal").text(fmt(subtotal));
 		this.$content.find("#qlSumTax").text(fmt(tax));
 		this.$content.find("#qlSumGrandTotal").text(fmt(grand));
@@ -1147,23 +1147,23 @@ class QuoteListPage {
 
 
 	injectDetailContacts(record) {
-		const me     = this;
-		const $list  = this.$content.find("#qlDetailContactsList");
+		const me = this;
+		const $list = this.$content.find("#qlDetailContactsList");
 		const $count = this.$content.find("#qlContactCount");
 		if (!$list.length) return;
 		me._detailPrimaryIdx = undefined;
 
 		const partyName = record.party_name || record.customer_name || "";
-		const colors    = ["#3b7ef8","#16a34a","#d97706","#7c3aed","#dc2626","#0891b2"];
+		const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];
 
 		me._detailContacts = (Array.isArray(record.contact_list) ? record.contact_list : [])
 			.map(c => ({
-				docname:   c.user_name || "",
-				name:      c.user_name || "—",
-				email:     c.email_id  || "",
-				phone:     c.mobile_no || "",
-				role:      c.designation || "",
-				poc:       Number(c.poc) || 0,
+				docname: c.user_name || "",
+				name: c.user_name || "—",
+				email: c.email_id || "",
+				phone: c.mobile_no || "",
+				role: c.designation || "",
+				poc: Number(c.poc) || 0,
 			}));
 
 		if (me._detailPrimaryIdx === undefined) {
@@ -1178,7 +1178,7 @@ class QuoteListPage {
 				return;
 			}
 			$list.html(me._detailContacts.map((c, i) => {
-				const av    = (c.name !== "—" ? c.name : c.user_name || "?").substring(0, 2).toUpperCase();
+				const av = (c.name !== "—" ? c.name : c.user_name || "?").substring(0, 2).toUpperCase();
 				const color = colors[i % colors.length];
 				const isPrimary = (i === me._detailPrimaryIdx);
 				return `
@@ -1233,7 +1233,7 @@ class QuoteListPage {
 				</div>`;
 			}).join(""));
 
-			$list.find(".ql-contact-remove").off("click").on("click", function() {
+			$list.find(".ql-contact-remove").off("click").on("click", function () {
 				const i = parseInt($(this).data("ci"));
 				me._showDeleteConfirm(
 					me._detailContacts[i]?.name || "this contact",
@@ -1241,7 +1241,7 @@ class QuoteListPage {
 				);
 			});
 
-			$list.find(".ql-set-primary").off("click").on("click", function(e) {
+			$list.find(".ql-set-primary").off("click").on("click", function (e) {
 				e.stopPropagation();
 				const i = parseInt($(this).data("ci"));
 				if (!Number.isFinite(i) || !me._detailContacts[i]) return;
@@ -1264,11 +1264,11 @@ class QuoteListPage {
 		const me = this;
 		if (!record?.name) return;
 		const contactList = (me._detailContacts || []).map((c, i) => ({
-			user_name:   c.docname || "",
-			email_id:    c.email || "",
-			mobile_no:   c.phone || "",
-			designation: c.role  || "",
-			poc:         (i === me._detailPrimaryIdx) ? 1 : 0,
+			user_name: c.docname || "",
+			email_id: c.email || "",
+			mobile_no: c.phone || "",
+			designation: c.role || "",
+			poc: (i === me._detailPrimaryIdx) ? 1 : 0,
 		}));
 		frappe.call({
 			method: "frappe.client.get",
@@ -1281,7 +1281,7 @@ class QuoteListPage {
 				const primary = (me._detailContacts || [])[pocIdx];
 				if (primary && primary.docname) {
 					doc.contact_person = primary.docname;
-					doc.contact_email  = primary.email || "";
+					doc.contact_email = primary.email || "";
 				}
 				frappe.call({
 					method: "frappe.client.save",
@@ -1314,17 +1314,17 @@ class QuoteListPage {
 			callback: (r) => {
 				const available = (r.message || []).map(c => ({
 					docname: c.name,
-					name:    [c.first_name, c.last_name].filter(Boolean).join(" ") || c.name,
-					email:   c.email_id || "", phone: c.mobile_no || "", role: c.designation || "",
+					name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.name,
+					email: c.email_id || "", phone: c.mobile_no || "", role: c.designation || "",
 				})).filter(c => !existing.has(String(c.docname).trim()));
 
 				const body = available.length
 					? available.map((c, ci) => `
 						<div class="ql-dcon-pick" data-ci="${ci}" style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
-							<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name||"?")[0].toUpperCase()}</div>
+							<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name || "?")[0].toUpperCase()}</div>
 							<div style="flex:1;min-width:0;">
 								<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(c.name)}</div>
-								${c.role  ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
+								${c.role ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
 								${c.email ? `<div style="font-size:11px;color:#3b7ef8;">${me.escapeAttr(c.email)}</div>` : ""}
 								${c.phone ? `<div style="font-size:11px;color:#374151;">${me.escapeAttr(c.phone)}</div>` : ""}
 							</div>
@@ -1347,7 +1347,7 @@ class QuoteListPage {
 				</div>`);
 				$("body").append($overlay);
 
-				$overlay.on("click", ".ql-dcon-pick", function() {
+				$overlay.on("click", ".ql-dcon-pick", function () {
 					const c = available[parseInt($(this).data("ci"))];
 					if (c) {
 						me._detailContacts = me._detailContacts || [];
@@ -1357,8 +1357,8 @@ class QuoteListPage {
 						me._saveDetailContacts(record);
 					}
 				});
-				$overlay.on("mouseenter", ".ql-dcon-pick", function(){ $(this).css({"border-color":"#3b7ef8","background":"rgba(59,126,248,0.04)"}); })
-						.on("mouseleave", ".ql-dcon-pick", function(){ $(this).css({"border-color":"rgba(0,0,0,0.08)","background":""}); });
+				$overlay.on("mouseenter", ".ql-dcon-pick", function () { $(this).css({ "border-color": "#3b7ef8", "background": "rgba(59,126,248,0.04)" }); })
+					.on("mouseleave", ".ql-dcon-pick", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
 				$overlay.on("click", "#qlDConClose, #qlDConCancel", () => $overlay.remove());
 				$overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
 			},
@@ -1366,20 +1366,20 @@ class QuoteListPage {
 	}
 
 	injectDetailAddress() {
-		const me     = this;
+		const me = this;
 		const record = me.detailRecord || {};
 		me._detailAddrSlots = {
-			billing:  { field: "customer_address",      inputKey: "customer_address",      cardId: "qlDetailBillingCard",  listKey: "_detailCustAddrs", accent: "#3b7ef8", icon: "ti-map-pin",        label: "Billing Address",  empty: "No customer addresses found." },
+			billing: { field: "customer_address", inputKey: "customer_address", cardId: "qlDetailBillingCard", listKey: "_detailCustAddrs", accent: "#3b7ef8", icon: "ti-map-pin", label: "Billing Address", empty: "No customer addresses found." },
 			shipping: { field: "shipping_address_name", inputKey: "shipping_address_name", cardId: "qlDetailShippingCard", listKey: "_detailCustAddrs", accent: "#16a34a", icon: "ti-truck-delivery", label: "Shipping Address", empty: "No customer addresses found." },
-			company:  { field: "company_address",       inputKey: "company_address",       cardId: "qlDetailCompanyCard",  listKey: "_detailCompAddrs", accent: "#d97706", icon: "ti-building",       label: "Company Address",  empty: "No company addresses found." },
+			company: { field: "company_address", inputKey: "company_address", cardId: "qlDetailCompanyCard", listKey: "_detailCompAddrs", accent: "#d97706", icon: "ti-building", label: "Company Address", empty: "No company addresses found." },
 		};
 
 		// current saved values live on detailRecord
-		const party   = record.party_name || record.customer_name || "";
+		const party = record.party_name || record.customer_name || "";
 		const company = record.company || "";
 
 		// fetch both address sets, then render all three slots
-		const renderAll = () => ["billing","shipping","company"].forEach(k => me.renderDetailAddressSlot(k));
+		const renderAll = () => ["billing", "shipping", "company"].forEach(k => me.renderDetailAddressSlot(k));
 
 		me._detailCustAddrs = me._detailCustAddrs || [];
 		me._detailCompAddrs = me._detailCompAddrs || [];
@@ -1409,15 +1409,15 @@ class QuoteListPage {
 	}
 
 	renderDetailAddressSlot(slotKey) {
-		const me   = this;
+		const me = this;
 		const slot = me._detailAddrSlots && me._detailAddrSlots[slotKey];
 		if (!slot) return;
 		const $card = me.$content.find(`#${slot.cardId}`);
 		if (!$card.length) return;
 		const record = me.detailRecord || {};
-		const list   = me[slot.listKey] || [];
-		const name   = (record[slot.field] || "").trim();
-		const addr   = list.find(a => a.name === name);
+		const list = me[slot.listKey] || [];
+		const name = (record[slot.field] || "").trim();
+		const addr = list.find(a => a.name === name);
 
 		if (!name) {
 			$card.html(`
@@ -1430,11 +1430,11 @@ class QuoteListPage {
 
 		// have a name but address details not loaded yet → fetch single value for display
 		const renderCard = (a) => {
-			const clr      = slot.accent;
+			const clr = slot.accent;
 			const cityLine = [a.city, a.state, a.pincode].filter(Boolean).join(", ");
 			const badge = (txt, c) => `<span style="display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:20px;background:${c}1a;font-size:9px;font-weight:700;letter-spacing:.04em;color:${c};">${txt}</span>`;
 			let badges = "";
-			if (a.primary)  badges += badge("PRIMARY",  "#16a34a");
+			if (a.primary) badges += badge("PRIMARY", "#16a34a");
 			if (a.shipping) badges += badge("SHIPPING", "#3b7ef8");
 			$card.html(`
 				<div style="background:#fff;border:1px solid rgba(0,0,0,0.09);border-radius:14px;padding:14px 18px;display:flex;align-items:flex-start;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);position:relative;">
@@ -1456,17 +1456,17 @@ class QuoteListPage {
 		// fallback: fetch the single address's details for display
 		frappe.call({
 			method: "frappe.client.get_value",
-			args: { doctype: "Address", filters: { name }, fieldname: ["address_line1","address_line2","city","state","pincode","is_primary_address","is_shipping_address"] },
+			args: { doctype: "Address", filters: { name }, fieldname: ["address_line1", "address_line2", "city", "state", "pincode", "is_primary_address", "is_shipping_address"] },
 			callback: (r) => {
 				const a = r.message || {};
-				renderCard({ name, line1: a.address_line1||"", line2: a.address_line2||"", city: a.city||"", state: a.state||"", pincode: a.pincode||"", primary: !!a.is_primary_address, shipping: !!a.is_shipping_address });
+				renderCard({ name, line1: a.address_line1 || "", line2: a.address_line2 || "", city: a.city || "", state: a.state || "", pincode: a.pincode || "", primary: !!a.is_primary_address, shipping: !!a.is_shipping_address });
 			},
 			error: () => renderCard({ name }),
 		});
 	}
 
 	openDetailAddressPicker(slotKey) {
-		const me   = this;
+		const me = this;
 		const slot = me._detailAddrSlots && me._detailAddrSlots[slotKey];
 		if (!slot) return;
 		const list = me[slot.listKey] || [];
@@ -1476,7 +1476,7 @@ class QuoteListPage {
 			? list.map((a, i) => {
 				const cityLine = [a.city, a.state, a.pincode].filter(Boolean).join(", ");
 				let tags = "";
-				if (a.primary)  tags += `<span style="font-size:9px;font-weight:700;color:#16a34a;margin-left:6px;">• PRIMARY</span>`;
+				if (a.primary) tags += `<span style="font-size:9px;font-weight:700;color:#16a34a;margin-left:6px;">• PRIMARY</span>`;
 				if (a.shipping) tags += `<span style="font-size:9px;font-weight:700;color:#3b7ef8;margin-left:6px;">• SHIPPING</span>`;
 				return `<div class="ql-daddr-pick" data-ai="${i}" style="display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
 					<div style="width:34px;height:34px;border-radius:50%;background:${slot.accent}1a;display:flex;align-items:center;justify-content:center;color:${slot.accent};flex-shrink:0;"><i class="ti ti-map-pin" style="font-size:15px;"></i></div>
@@ -1505,7 +1505,7 @@ class QuoteListPage {
 		</div>`);
 		$("body").append($overlay);
 
-		$overlay.on("click", ".ql-daddr-pick", function() {
+		$overlay.on("click", ".ql-daddr-pick", function () {
 			const a = list[parseInt($(this).data("ai"))];
 			if (a) {
 				me.detailRecord[slot.field] = a.name;
@@ -1514,8 +1514,8 @@ class QuoteListPage {
 			}
 			$overlay.remove();
 		});
-		$overlay.on("mouseenter", ".ql-daddr-pick", function(){ $(this).css({ "border-color": slot.accent, "background": slot.accent + "0a" }); })
-				.on("mouseleave", ".ql-daddr-pick", function(){ $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
+		$overlay.on("mouseenter", ".ql-daddr-pick", function () { $(this).css({ "border-color": slot.accent, "background": slot.accent + "0a" }); })
+			.on("mouseleave", ".ql-daddr-pick", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
 		$overlay.on("click", "#qlDAddrClose, #qlDAddrCancel", () => $overlay.remove());
 		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
 	}
@@ -1547,11 +1547,11 @@ class QuoteListPage {
 	}
 
 	injectDetailItems() {
-		const me     = this;
+		const me = this;
 		me.$content.find("#qlItemsSaveBar").hide();   // ← reset to hidden on render
 		const record = this.detailRecord || {};
-		const items  = Array.isArray(record.items) ? record.items : [];
-		const $wrap  = this.$content.find("#qlItemsTableBody");
+		const items = Array.isArray(record.items) ? record.items : [];
+		const $wrap = this.$content.find("#qlItemsTableBody");
 		const isDraft = Number(record.docstatus || 0) === 0;
 		const isCancelled = Number(record.docstatus || 0) === 2;
 		const editable = !isCancelled;   // editable in draft AND submitted
@@ -1567,36 +1567,36 @@ class QuoteListPage {
 			return;
 		}
 
-		const typeLabel = { new:"New", renewal:"Renewal", additional:"Additional", "add-on":"Add-on", "monthly usage":"Monthly Usage" };
-		const typeColor = { new:"#3b7ef8", renewal:"#16a34a", additional:"#d97706" };
-		const fmtINR    = n => Number(n||0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
+		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional", "add-on": "Add-on", "monthly usage": "Monthly Usage" };
+		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706" };
+		const fmtINR = n => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 		let cards = "";
 		items.forEach((item, idx) => {
-			const qty     = Number(item.qty || 0);
-			const rate    = Number(item.rate || 0);
-			const amt     = Number(item.amount || (qty * rate));
-			const rstat   = String(item.renewal_status || "new");
-			const tkey    = rstat.toLowerCase();
+			const qty = Number(item.qty || 0);
+			const rate = Number(item.rate || 0);
+			const amt = Number(item.amount || (qty * rate));
+			const rstat = String(item.renewal_status || "new");
+			const tkey = rstat.toLowerCase();
 			const renewId = (tkey === "renewal" || tkey === "additional") ? (item.renewal_id || "") : "";
-			const hasDesc = item.description && String(item.description).replace(/<[^>]*>/g,"").trim().length > 0;
+			const hasDesc = item.description && String(item.description).replace(/<[^>]*>/g, "").trim().length > 0;
 
 			cards += `
 <div class="ql-di-card" data-idx="${idx}">
 	<div class="ql-ic-row1">
-		<div class="ql-ic-num">${idx+1}</div>
+		<div class="ql-ic-num">${idx + 1}</div>
 		<div class="ql-ic-item" style="cursor:default;">
 			<div class="ql-ic-name">${me.escapeAttr(item.item_name || item.item_code || "—")}</div>
 			<div class="ql-ic-sub">
-				${item.item_code ? me.escapeAttr(item.item_code) : ""}${item.item_code ? "  ·  " : ""}<span style="color:${typeColor[tkey]||"#3b7ef8"};font-weight:700;">${typeLabel[tkey]||me.escapeAttr(rstat)}</span>${renewId ? `<span class="ql-ic-renewid"><i class="ti ti-refresh"></i> ${me.escapeAttr(renewId)}</span>` : ""}
+				${item.item_code ? me.escapeAttr(item.item_code) : ""}${item.item_code ? "  ·  " : ""}<span style="color:${typeColor[tkey] || "#3b7ef8"};font-weight:700;">${typeLabel[tkey] || me.escapeAttr(rstat)}</span>${renewId ? `<span class="ql-ic-renewid"><i class="ti ti-refresh"></i> ${me.escapeAttr(renewId)}</span>` : ""}
 			</div>
 		</div>
 
 		<div class="ql-ic-field" style="width:70px;">
 			<label class="ql-ic-label">Qty</label>
 			${editable
-				? `<input class="ql-di-qty ql-ic-input" type="number" min="1" step="1" value="${qty}" style="text-align:right;">`
-				: `<div class="ql-ic-roval" style="text-align:right;">${qty.toLocaleString("en-IN")}</div>`}
+					? `<input class="ql-di-qty ql-ic-input" type="number" min="1" step="1" value="${qty}" style="text-align:right;">`
+					: `<div class="ql-ic-roval" style="text-align:right;">${qty.toLocaleString("en-IN")}</div>`}
 		</div>
 		<div class="ql-ic-field" style="width:80px;">
 			<label class="ql-ic-label">UOM</label>
@@ -1605,8 +1605,8 @@ class QuoteListPage {
 		<div class="ql-ic-field" style="width:140px;">
 			<label class="ql-ic-label">Rate (₹)</label>
 			${editable
-				? `<input class="ql-di-rate ql-ic-input" type="number" min="0" step="0.01" value="${rate}" style="text-align:right;">`
-				: `<div class="ql-ic-roval" style="text-align:right;">₹${fmtINR(rate)}</div>`}
+					? `<input class="ql-di-rate ql-ic-input" type="number" min="0" step="0.01" value="${rate}" style="text-align:right;">`
+					: `<div class="ql-ic-roval" style="text-align:right;">₹${fmtINR(rate)}</div>`}
 		</div>
 		<div class="ql-ic-field" style="width:160px;">
 			<label class="ql-ic-label">Amount (₹)</label>
@@ -1615,7 +1615,7 @@ class QuoteListPage {
 
 		<div class="ql-ic-field" style="width:34px;align-items:center;">
 			<label class="ql-ic-label">Desc</label>
-			<button class="ql-di-desc-btn ${hasDesc?"has-desc":""}" data-idx="${idx}" type="button"><i class="ti ${hasDesc?"ti-file-check":"ti-file-text"}"></i></button>
+			<button class="ql-di-desc-btn ${hasDesc ? "has-desc" : ""}" data-idx="${idx}" type="button"><i class="ti ${hasDesc ? "ti-file-check" : "ti-file-text"}"></i></button>
 		</div>
 		${editable ? `
 		<div class="ql-ic-field" style="width:34px;align-items:center;">
@@ -1658,7 +1658,7 @@ class QuoteListPage {
 			.on("click.qlDIDel", "#qlItemsTableBody .ql-di-del-btn", (e) => {
 				e.stopPropagation();
 				const idx = parseInt($(e.currentTarget).data("idx"));
-				const nm = (items[idx] && (items[idx].item_name || items[idx].item_code)) || `Item ${idx+1}`;
+				const nm = (items[idx] && (items[idx].item_name || items[idx].item_code)) || `Item ${idx + 1}`;
 				me._showDeleteConfirm(nm, () => me._deleteDetailItem(idx));
 			});
 
@@ -1679,14 +1679,14 @@ class QuoteListPage {
 		me._checkDetailItemsMatchOpp().then((check) => {
 			if (!check.ok) {
 				if (!check.ok) {
-				const lines = check.mismatches.map(m =>
-					`<div style="padding:8px 0;border-bottom:1px solid rgba(0,0,0,0.06);font-size:13px;color:#374151;">
+					const lines = check.mismatches.map(m =>
+						`<div style="padding:8px 0;border-bottom:1px solid rgba(0,0,0,0.06);font-size:13px;color:#374151;">
 						<strong style="color:#111827;">${me.escapeAttr(m.name)}</strong><br>
 						Qty: <b style="color:#dc2626;">${m.qty}</b> (opp <span style="color:#3b7ef8;font-weight:600;">${m.oQty}</span>) &nbsp;·&nbsp; Rate: <b style="color:#dc2626;">₹${m.rate}</b> (opp <span style="color:#3b7ef8;font-weight:600;">₹${m.oRate}</span>)
 					</div>`
-				).join("");
-				$("#qlMismatchOverlay").remove();
-				const $ov = $(`
+					).join("");
+					$("#qlMismatchOverlay").remove();
+					const $ov = $(`
 				<div id="qlMismatchOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9500;display:flex;align-items:center;justify-content:center;padding:20px;">
 					<div style="background:#fff;border-radius:16px;width:100%;max-width:460px;box-shadow:0 24px 64px rgba(0,0,0,0.2);overflow:hidden;">
 						<div style="padding:18px 22px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
@@ -1702,75 +1702,75 @@ class QuoteListPage {
 						</div>
 					</div>
 				</div>`);
-				$("body").append($ov);
-				const close = () => $ov.remove();
-				$ov.on("click", "#qlMismatchClose, #qlMismatchOk", close);
-				$ov.on("click", (e) => { if ($(e.target).is($ov)) close(); });
-				return;
-			}  // block the save
+					$("body").append($ov);
+					const close = () => $ov.remove();
+					$ov.on("click", "#qlMismatchClose, #qlMismatchOk", close);
+					$ov.on("click", (e) => { if ($(e.target).is($ov)) close(); });
+					return;
+				}  // block the save
 			}
 
-				frappe.call({
-					method: "frappe.client.get",
-					args: { doctype: "Quotation", name: record.name },
-					callback: (r) => {
-						const doc = r.message;
-						if (!doc) return;
+			frappe.call({
+				method: "frappe.client.get",
+				args: { doctype: "Quotation", name: record.name },
+				callback: (r) => {
+					const doc = r.message;
+					if (!doc) return;
 
-						// (removed doc.ignore_pricing_rule — can't change after submit)
+					// (removed doc.ignore_pricing_rule — can't change after submit)
 
-						let netTotal = 0;
-						doc.items.forEach((row, i) => {
-							if (editedItems[i]) {
-								row.qty         = editedItems[i].qty;
-								row.rate        = editedItems[i].rate;
-								row.amount      = editedItems[i].qty * editedItems[i].rate;
-								row.net_rate    = editedItems[i].rate;
-								row.net_amount  = editedItems[i].qty * editedItems[i].rate;
-								row.base_rate   = editedItems[i].rate;
-								row.base_amount = editedItems[i].qty * editedItems[i].rate;
-								row.base_net_rate = editedItems[i].rate;
-								row.base_net_amount = editedItems[i].qty * editedItems[i].rate;
+					let netTotal = 0;
+					doc.items.forEach((row, i) => {
+						if (editedItems[i]) {
+							row.qty = editedItems[i].qty;
+							row.rate = editedItems[i].rate;
+							row.amount = editedItems[i].qty * editedItems[i].rate;
+							row.net_rate = editedItems[i].rate;
+							row.net_amount = editedItems[i].qty * editedItems[i].rate;
+							row.base_rate = editedItems[i].rate;
+							row.base_amount = editedItems[i].qty * editedItems[i].rate;
+							row.base_net_rate = editedItems[i].rate;
+							row.base_net_amount = editedItems[i].qty * editedItems[i].rate;
+						}
+						netTotal += Number(row.amount || 0);
+					});
+
+					doc.total = doc.net_total = doc.base_total = doc.base_net_total = netTotal;
+
+					let totalTax = 0;
+					(doc.taxes || []).forEach(t => {
+						if (t.charge_type === "On Net Total") {
+							const amt = netTotal * Number(t.rate || 0) / 100;
+							t.tax_amount = amt;
+							t.base_tax_amount = amt;
+							totalTax += amt;
+							t.total = netTotal + totalTax;
+							t.base_total = netTotal + totalTax;
+							t.tax_amount_after_discount_amount = amt;
+							t.base_tax_amount_after_discount_amount = amt;
+						}
+					});
+
+					doc.total_taxes_and_charges = doc.base_total_taxes_and_charges = totalTax;
+					doc.grand_total = doc.base_grand_total = netTotal + totalTax;
+					doc.rounded_total = doc.base_rounded_total = Math.round(netTotal + totalTax);
+
+					frappe.call({
+						method: "frappe.client.save",
+						args: { doc },
+						callback: (r2) => {
+							if (r2.message) {
+								me.detailRecord = r2.message;
+								me.$content.find("#qlItemsSaveBar").hide();
+								me.injectDetailItems();
+								frappe.show_alert({ message: "Updated.", indicator: "green" });
 							}
-							netTotal += Number(row.amount || 0);
-						});
-
-						doc.total = doc.net_total = doc.base_total = doc.base_net_total = netTotal;
-
-						let totalTax = 0;
-						(doc.taxes || []).forEach(t => {
-							if (t.charge_type === "On Net Total") {
-								const amt = netTotal * Number(t.rate || 0) / 100;
-								t.tax_amount = amt;
-								t.base_tax_amount = amt;
-								totalTax += amt;
-								t.total = netTotal + totalTax;
-								t.base_total = netTotal + totalTax;
-								t.tax_amount_after_discount_amount = amt;
-								t.base_tax_amount_after_discount_amount = amt;
-							}
-						});
-
-						doc.total_taxes_and_charges = doc.base_total_taxes_and_charges = totalTax;
-						doc.grand_total = doc.base_grand_total = netTotal + totalTax;
-						doc.rounded_total = doc.base_rounded_total = Math.round(netTotal + totalTax);
-
-						frappe.call({
-							method: "frappe.client.save",
-							args: { doc },
-							callback: (r2) => {
-								if (r2.message) {
-									me.detailRecord = r2.message;
-									me.$content.find("#qlItemsSaveBar").hide();
-									me.injectDetailItems();
-									frappe.show_alert({ message: "Updated.", indicator: "green" });
-								}
-							},
-							error: () => frappe.show_alert({ message: "Save failed.", indicator: "red" }),
-						});
-					},
-				});
-		});	
+						},
+						error: () => frappe.show_alert({ message: "Save failed.", indicator: "red" }),
+					});
+				},
+			});
+		});
 	}
 
 	_checkDetailItemsMatchOpp() {
@@ -1797,11 +1797,11 @@ class QuoteListPage {
 					items.forEach((it, i) => {
 						const link = it.opportunity_item || "";
 						if (!link || !oppMap[link]) return;   // only items linked to an opp item
-						const qty  = Number(it.qty  || 0);
+						const qty = Number(it.qty || 0);
 						const rate = Number(it.rate || 0);
 						const o = oppMap[link];
 						if (qty !== o.qty || rate !== o.rate) {
-							mismatches.push({ name: it.item_name || it.item_code || `Item ${i+1}`, qty, rate, oQty: o.qty, oRate: o.rate });
+							mismatches.push({ name: it.item_name || it.item_code || `Item ${i + 1}`, qty, rate, oQty: o.qty, oRate: o.rate });
 						}
 					});
 					resolve({ ok: mismatches.length === 0, mismatches });
@@ -1858,9 +1858,9 @@ class QuoteListPage {
 		$body.html(html);
 
 		// click → open the linked doc
-		$body.off("click.qlConn", ".ql-conn-chip").on("click.qlConn", ".ql-conn-chip", function() {
+		$body.off("click.qlConn", ".ql-conn-chip").on("click.qlConn", ".ql-conn-chip", function () {
 			const route = $(this).data("route");
-			const name  = $(this).data("name");
+			const name = $(this).data("name");
 			if (route === "sales-order") {
 				frappe.set_route("Form", "Sales Order", name);   // standard SO form
 			} else {
@@ -1871,7 +1871,7 @@ class QuoteListPage {
 
 
 
-	
+
 
 
 	_deleteDetailItem(idx) {
@@ -1901,10 +1901,10 @@ class QuoteListPage {
 	}
 
 	injectPaymentSchedule() {
-		const me     = this;
+		const me = this;
 		const record = this.detailRecord || {};
-		const $body  = this.$content.find("#qlPaymentScheduleBody");
-		const $name  = this.$content.find("#qlPayTermsName");
+		const $body = this.$content.find("#qlPaymentScheduleBody");
+		const $name = this.$content.find("#qlPayTermsName");
 		if (!$body.length) return;
 		$name.text(record.payment_terms_template || "");
 
@@ -1912,20 +1912,20 @@ class QuoteListPage {
 		const combos = me._payComboConfig();
 		const describe = (c) => {
 			const parts = [];
-			if (c.adv)   parts.push(`Advance ${c.adv}%`);
-			if (c.del)   parts.push(`On Delivery ${c.del}%`);
+			if (c.adv) parts.push(`Advance ${c.adv}%`);
+			if (c.del) parts.push(`On Delivery ${c.del}%`);
 			if (c.after) parts.push(`After Delivery ${c.after}%`);
 			return parts.join(" / ");
 		};
 
 		// working state — seed from saved schedule if present
 		if (me._detailPayCombo === undefined) me._detailPayCombo = "";
-		if (me._detailPayDays === undefined)  me._detailPayDays = 0;
+		if (me._detailPayDays === undefined) me._detailPayDays = 0;
 		me._paySched = (Array.isArray(record.payment_schedule) ? record.payment_schedule : []).map(p => ({
-			description:     p.description || p.payment_term || "",
-			credit_days:     Number(p.credit_days || 0),
+			description: p.description || p.payment_term || "",
+			credit_days: Number(p.credit_days || 0),
 			invoice_portion: Number(p.invoice_portion || 0),
-			payment_amount:  Number(p.payment_amount || 0),
+			payment_amount: Number(p.payment_amount || 0),
 		}));
 
 		// detect which combo the saved schedule matches, and pre-select it
@@ -1935,9 +1935,9 @@ class QuoteListPage {
 			let adv = 0, del = 0, after = 0, afterDays = 0;
 			me._paySched.forEach(p => {
 				const d = String(p.description || "").toLowerCase();
-				if (d.includes("advance"))       adv   = p.invoice_portion;
+				if (d.includes("advance")) adv = p.invoice_portion;
 				else if (d.includes("on delivery")) del = p.invoice_portion;
-				else if (d.includes("after"))    { after = p.invoice_portion; afterDays = p.credit_days || 0; }
+				else if (d.includes("after")) { after = p.invoice_portion; afterDays = p.credit_days || 0; }
 			});
 			const combos = me._payComboConfig();
 			const hit = Object.keys(combos).find(k => {
@@ -1968,7 +1968,7 @@ class QuoteListPage {
 			}
 			return me._paySched.map((p, i) => `
 				<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-					<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i+1}</td>
+					<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
 					<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(p.description)}</td>
 					<td style="padding:9px 10px;font-size:12px;color:#374151;text-align:right;">${p.credit_days > 0 ? p.credit_days + " days" : "On invoice"}</td>
 					<td style="padding:9px 10px;font-size:12px;color:#374151;text-align:right;">${p.invoice_portion}%</td>
@@ -1987,7 +1987,7 @@ class QuoteListPage {
 					<div id="qlPayDaysWrap" style="display:${showDays ? "flex" : "none"};align-items:center;gap:6px;">
 						<label style="font-size:11px;color:#6b7280;font-weight:600;">After Delivery:</label>
 						<select id="qlPayDaysDetail" class="ql-field-input" style="height:38px;width:110px;">
-							${[0,15,30,45,60].map(d => `<option value="${d}" ${Number(me._detailPayDays) === d ? "selected" : ""}>${d} days</option>`).join("")}
+							${[0, 15, 30, 45, 60].map(d => `<option value="${d}" ${Number(me._detailPayDays) === d ? "selected" : ""}>${d} days</option>`).join("")}
 						</select>
 					</div>
 				</div>
@@ -2046,11 +2046,11 @@ class QuoteListPage {
 				const doc = r.message;
 				if (!doc) return;
 				doc.payment_schedule = me._paySched.map(p => ({
-					description:       p.description || "",
+					description: p.description || "",
 					due_date_based_on: "Day(s) after invoice date",
-					credit_days:       Number(p.credit_days || 0),
-					invoice_portion:   Number(p.invoice_portion || 0),
-					payment_amount:    Number(p.payment_amount || 0),
+					credit_days: Number(p.credit_days || 0),
+					invoice_portion: Number(p.invoice_portion || 0),
+					payment_amount: Number(p.payment_amount || 0),
 				}));
 				frappe.call({
 					method: "frappe.client.save",
@@ -2067,10 +2067,10 @@ class QuoteListPage {
 			},
 		});
 	}
- 
+
 
 	injectDetailActivities() {
-		const me    = this;
+		const me = this;
 		const $list = this.$content.find("#activityList");
 		if (!$list.length) return;
 		$list.empty();
@@ -2080,11 +2080,11 @@ class QuoteListPage {
 			return;
 		}
 
-		const iconMap  = { Note:"ti-notes", Call:"ti-phone", Task:"ti-checklist", Comment:"ti-message-circle" };
-		const colorMap = { Note:"#3b7ef8",  Call:"#16a34a",  Task:"#dc2626",      Comment:"#7c3aed" };
+		const iconMap = { Note: "ti-notes", Call: "ti-phone", Task: "ti-checklist", Comment: "ti-message-circle" };
+		const colorMap = { Note: "#3b7ef8", Call: "#16a34a", Task: "#dc2626", Comment: "#7c3aed" };
 
 		this.detailActivities.forEach((a) => {
-			const icon  = iconMap[a.type]  || "ti-notes";
+			const icon = iconMap[a.type] || "ti-notes";
 			const color = colorMap[a.type] || "#9ca3af";
 			$list.append(`
 			<div class="act-item" data-tab="${a.tab}" data-status="${a.status}"
@@ -2107,13 +2107,13 @@ class QuoteListPage {
 	}
 
 	injectDetailAttachments() {
-		const me    = this;
+		const me = this;
 		const $list = this.$content.find("#qlAttFileList");
 		if (!$list.length) return;
 
 		const extIcon = (name) => {
 			const ext = (name || "").split(".").pop().toLowerCase();
-			return { pdf:"ti-file-type-pdf", doc:"ti-file-type-doc", docx:"ti-file-type-doc", xls:"ti-file-spreadsheet", xlsx:"ti-file-spreadsheet", png:"ti-photo", jpg:"ti-photo", jpeg:"ti-photo" }[ext] || "ti-file";
+			return { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo", jpeg: "ti-photo" }[ext] || "ti-file";
 		};
 		const fmtSize = (b) => {
 			if (!b) return "";
@@ -2202,8 +2202,8 @@ class QuoteListPage {
 	// 	this.applyFilter();
 	// }
 	bindActivityFilters() {
-		const me      = this;
-		const $tabs   = this.$content.find("#actTabs");
+		const me = this;
+		const $tabs = this.$content.find("#actTabs");
 		const $filter = this.$content.find("#actFilter");
 		const $actHeader = $tabs.closest(".card");
 
@@ -2258,8 +2258,8 @@ class QuoteListPage {
 
 		if (!isAttach) {
 			this.$content.find("#activityList .act-item").each((_, item) => {
-				const $item  = $(item);
-				const tabOk  = isActivity || $item.data("tab") === this.activeTab;
+				const $item = $(item);
+				const tabOk = isActivity || $item.data("tab") === this.activeTab;
 				const filtOk = this.activeFilter === "all" || $item.data("status") === this.activeFilter;
 				$item.css("display", tabOk && filtOk ? "flex" : "none");
 			});
@@ -2270,7 +2270,7 @@ class QuoteListPage {
 	}
 
 	renderBottomBtn() {
-		const cfg     = this.tabConfig[this.activeTab];
+		const cfg = this.tabConfig[this.activeTab];
 		const $bottom = this.$content.find("#actBottom");
 		if (!cfg || !cfg.label) { $bottom.empty(); return; }
 		$bottom.html(`<button class="add-btn" type="button" data-toggle-input="${this.activeTab}"><i class="ti ${cfg.icon}"></i> ${cfg.label}</button>`);
@@ -2339,7 +2339,7 @@ class QuoteListPage {
 		});
 		this.$content.on("click.qlD", "#qlSaveItemsBtn", () => this.saveDetailItems());
 
-		
+
 
 		this.$content.on("click.qlD", "#qlBtnPdf", () => this.openPdfPreview());
 
@@ -2352,25 +2352,25 @@ class QuoteListPage {
 			this.runQuoteToCofGate(record, () => {
 				// stash full quote data for the cof-list new form to pre-fill
 				frappe._cofFromQuotation = {
-					quotation_id:   record.name,
-					title:          record.title || record.name,
-					customer:       record.party_name,
-					customer_name:  record.customer_name,
-					company:        record.company,
+					quotation_id: record.name,
+					title: record.title || record.name,
+					customer: record.party_name,
+					customer_name: record.customer_name,
+					company: record.company,
 					transaction_date: record.transaction_date,
 					customer_address: record.customer_address,
 					shipping_address_name: record.shipping_address_name,
 					company_address: record.company_address,
 					contact_person: record.contact_person,
-					contact_email:  record.contact_email,
-					contact_list:   record.contact_list || [],
-					tax_category:   record.tax_category,
+					contact_email: record.contact_email,
+					contact_list: record.contact_list || [],
+					tax_category: record.tax_category,
 					taxes_and_charges: record.taxes_and_charges,
-					taxes:          record.taxes || [],
-					tc_name:        record.tc_name,
-					terms:          record.terms,
+					taxes: record.taxes || [],
+					tc_name: record.tc_name,
+					terms: record.terms,
 					payment_terms_template: record.payment_terms_template,
-					sales_team:     record.sales_team || [],
+					sales_team: record.sales_team || [],
 					items: (record.items || []).map(it => ({
 						item_code: it.item_code, item_name: it.item_name, description: it.description,
 						qty: it.qty, rate: it.rate, uom: it.uom, amount: it.amount,
@@ -2381,7 +2381,7 @@ class QuoteListPage {
 			});
 		});
 
-		
+
 
 		// Connections dropdown
 		this.$content.on("click.qlD", "#qlBtnConnections", (e) => {
@@ -2416,11 +2416,11 @@ class QuoteListPage {
 
 				if (tab === "calls") {
 					const record = this.detailRecord || this.selectedRecord;
-					const today  = new Date().toISOString().split("T")[0];
-					const now    = new Date().toTimeString().slice(0, 5);
+					const today = new Date().toISOString().split("T")[0];
+					const now = new Date().toTimeString().slice(0, 5);
 					if (!this.$content.find("#callStartDate").val()) this.$content.find("#callStartDate").val(today);
 					if (!this.$content.find("#callStartTime").val()) this.$content.find("#callStartTime").val(now);
-					if (!this.$content.find("#callEndDate").val())   this.$content.find("#callEndDate").val(today);
+					if (!this.$content.find("#callEndDate").val()) this.$content.find("#callEndDate").val(today);
 					const custName = record?.party_name || record?.customer_name || this.selectedRecord?.party || "";
 					this.$content.find("#callRelatedTo").val(custName);
 				}
@@ -2443,10 +2443,10 @@ class QuoteListPage {
 
 		// ── Save Note ────────────────────────────────────
 		this.$content.on("click.qlD", "[data-action='save-note']", () => {
-			const me     = this;
+			const me = this;
 			const record = me.detailRecord || me.selectedRecord;
-			const $note  = me.$content.find("#noteText");
-			const txt    = ($note.val() || "").trim();
+			const $note = me.$content.find("#noteText");
+			const txt = ($note.val() || "").trim();
 			if (!txt) return;
 			frappe.call({
 				method: "frappe.client.insert",
@@ -2467,13 +2467,13 @@ class QuoteListPage {
 
 		// ── Save Call ─────────────────────────────────────
 		this.$content.on("click.qlD", "[data-action='save-call']", () => {
-			const me        = this;
-			const record    = me.detailRecord || me.selectedRecord;
-			const subject   = me.$content.find("#callSubject").val().trim();
+			const me = this;
+			const record = me.detailRecord || me.selectedRecord;
+			const subject = me.$content.find("#callSubject").val().trim();
 			const startDate = me.$content.find("#callStartDate").val().trim();
 			const startTime = me.$content.find("#callStartTime").val().trim();
-			const endDate   = me.$content.find("#callEndDate").val().trim();
-			const endTime   = me.$content.find("#callEndTime").val().trim();
+			const endDate = me.$content.find("#callEndDate").val().trim();
+			const endTime = me.$content.find("#callEndTime").val().trim();
 			const relatedTo = me.$content.find("#callRelatedTo").val().trim();
 			if (!subject) { frappe.show_alert({ message: "Subject is required.", indicator: "orange" }); return; }
 			frappe.call({
@@ -2528,23 +2528,25 @@ class QuoteListPage {
 			const subject = me.$content.find("#taskSubject").val().trim();
 			if (!subject) { frappe.show_alert({ message: "Subject is required.", indicator: "orange" }); return; }
 			const priority = me.$content.find("#taskPriority").val() || "Medium";
-			const endRaw   = me.$content.find("#taskEndDate").val();
-			const endVal   = endRaw ? endRaw.replace("T", " ") + ":00" : "";
-			const desc     = me._taskDescCtrl ? (me._taskDescCtrl.get_value() || "") : "";
-			const users    = me.$content.find(".ql-task-user:checked").map((_, el) => ({ user: el.value })).get();
+			const endRaw = me.$content.find("#taskEndDate").val();
+			const endVal = endRaw ? endRaw.replace("T", " ") + ":00" : "";
+			const desc = me._taskDescCtrl ? (me._taskDescCtrl.get_value() || "") : "";
+			const users = me.$content.find(".ql-task-user:checked").map((_, el) => ({ user: el.value })).get();
 
 			frappe.call({
 				method: "frappe.client.insert",
-				args: { doc: {
-					doctype: "Task", subject, priority,
-					exp_end_date: endVal, description: desc,
-					reference: "Quotation", reference_to: record?.name || "",
-					custom_users: users, status: "Open",
-				}},
+				args: {
+					doc: {
+						doctype: "Task", subject, priority,
+						exp_end_date: endVal, description: desc,
+						reference: "Quotation", reference_to: record?.name || "",
+						custom_users: users, status: "Open",
+					}
+				},
 				callback: (r) => {
 					if (r.message) {
 						const today = frappe.datetime.get_today();
-						const endDay = endVal ? endVal.slice(0,10) : "";
+						const endDay = endVal ? endVal.slice(0, 10) : "";
 						me.detailActivities.unshift({
 							id: r.message.name, title: subject, type: "Task", tab: "tasks",
 							owner: frappe.session.user, created: "Just now",
@@ -2567,10 +2569,10 @@ class QuoteListPage {
 
 		// ── Save Comment ──────────────────────────────────
 		this.$content.on("click.qlD", "[data-action='save-comment']", () => {
-			const me      = this;
-			const record  = me.detailRecord || me.selectedRecord;
+			const me = this;
+			const record = me.detailRecord || me.selectedRecord;
 			const $comment = me.$content.find("#commentText");
-			const txt      = ($comment.val() || "").trim();
+			const txt = ($comment.val() || "").trim();
 			if (!txt) return;
 			frappe.call({
 				method: "frappe.client.insert",
@@ -2639,12 +2641,12 @@ class QuoteListPage {
 		(me.wizardItems || []).forEach((it, i) => {
 			// only items that originated from the opportunity carry _oppQty/_oppRate
 			if (it._oppQty === undefined && it._oppRate === undefined) return;
-			const qty  = Number(it.qty || 0);
-			const rate = Number(it.sp  || 0);
-			const oQty  = Number(it._oppQty  || 0);
+			const qty = Number(it.qty || 0);
+			const rate = Number(it.sp || 0);
+			const oQty = Number(it._oppQty || 0);
 			const oRate = Number(it._oppRate || 0);
 			if (qty !== oQty || rate !== oRate) {
-				mismatches.push({ name: it.name || `Item ${i+1}`, qty, rate, oQty, oRate });
+				mismatches.push({ name: it.name || `Item ${i + 1}`, qty, rate, oQty, oRate });
 			}
 		});
 		return { ok: mismatches.length === 0, mismatches };
@@ -2661,16 +2663,16 @@ class QuoteListPage {
 		if (!record?.name) return;
 		me._showPdfPreviewModal(record.name);
 	}
- 
+
 	_showPdfPreviewModal(docname) {
 		const me = this;
 		$("#qlPdfPreviewOverlay").remove();
- 
+
 		// standard print view URL (default format, no auto-trigger print)
-		const printUrl    = `/printview?doctype=Quotation&name=${encodeURIComponent(docname)}&trigger_print=0`;
+		const printUrl = `/printview?doctype=Quotation&name=${encodeURIComponent(docname)}&trigger_print=0`;
 		// direct PDF download URL (default format → omit &format=)
 		const downloadUrl = `/api/method/frappe.utils.print_format.download_pdf?doctype=Quotation&name=${encodeURIComponent(docname)}`;
- 
+
 		const $overlay = $(`
 		<div id="qlPdfPreviewOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
 			<div style="background:#fff;border-radius:14px;width:100%;max-width:880px;height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.28);overflow:hidden;">
@@ -2695,7 +2697,7 @@ class QuoteListPage {
 		</div>
 		<style>@keyframes qlspin{to{transform:rotate(360deg);}}</style>`);
 		$("body").append($overlay);
- 
+
 		const close = () => $overlay.remove();
 		$overlay.on("click", "#qlPdfClose", close);
 		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) close(); });
@@ -2734,7 +2736,7 @@ class QuoteListPage {
 			: `<div style="padding:18px 16px;text-align:center;color:#9ca3af;font-size:12px;">No linked documents</div>`;
 
 		const $dd = $(`
-			<div id="qlConnectionsDropdown" style="position:fixed;top:${rect.bottom+6}px;left:${rect.left}px;min-width:240px;max-width:320px;max-height:340px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.15);z-index:9999;">
+			<div id="qlConnectionsDropdown" style="position:fixed;top:${rect.bottom + 6}px;left:${rect.left}px;min-width:240px;max-width:320px;max-height:340px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.15);z-index:9999;">
 				${inner}
 			</div>`);
 		$("body").append($dd);
@@ -2745,12 +2747,12 @@ class QuoteListPage {
 			$dd.css({ left: "auto", right: (window.innerWidth - rect.right) + "px" });
 		}
 
-		$dd.on("mouseenter", ".ql-conn-item", function(){ $(this).css("background", "#f1f5f9"); });
-		$dd.on("mouseleave", ".ql-conn-item", function(){ $(this).css("background", "transparent"); });
+		$dd.on("mouseenter", ".ql-conn-item", function () { $(this).css("background", "#f1f5f9"); });
+		$dd.on("mouseleave", ".ql-conn-item", function () { $(this).css("background", "transparent"); });
 
-		$dd.on("click", ".ql-conn-item", function() {
+		$dd.on("click", ".ql-conn-item", function () {
 			const route = $(this).data("route");
-			const name  = $(this).data("name");
+			const name = $(this).data("name");
 			$dd.remove();
 			if (route === "sales-order") {
 				frappe.set_route("Form", "Sales Order", name);
@@ -2769,7 +2771,7 @@ class QuoteListPage {
 			});
 		}, 0);
 	}
- 
+
 
 
 
@@ -2809,25 +2811,25 @@ class QuoteListPage {
 
 	initWizard() {
 		const me = this;
-		me.wizardStep       = 1;
-		me.wizardItems      = [];
-		me.wizardFiles      = [];
-		me.wizardContacts   = [];
-		me.wizardCustomers  = [];
-		me.wizardERP_Items  = [];
+		me.wizardStep = 1;
+		me.wizardItems = [];
+		me.wizardFiles = [];
+		me.wizardContacts = [];
+		me.wizardCustomers = [];
+		me.wizardERP_Items = [];
 		me.customerAddresses = [];
-		me.companyAddresses  = [];
-		
+		me.companyAddresses = [];
+
 		me._addrSlots = {
-    billing:  { label: "Billing Address",  inputId: "qlFAddress",        cardId: "qlAddrCard",        listKey: "customerAddresses", accent: "#3b7ef8", icon: "ti-map-pin",        empty: "Select a customer first to load addresses." },
-    shipping: { label: "Shipping Address", inputId: "qlFShipAddress",    cardId: "qlShipAddrCard",    listKey: "customerAddresses", accent: "#16a34a", icon: "ti-truck-delivery", empty: "Select a customer first to load addresses." },
-    company:  { label: "Company Address",  inputId: "qlFCompanyAddress", cardId: "qlCompanyAddrCard", listKey: "companyAddresses",  accent: "#d97706", icon: "ti-building",       empty: "Select a company first to load addresses." },
-};
-["billing", "shipping", "company"].forEach(k => me.renderAddressSlot(k));
+			billing: { label: "Billing Address", inputId: "qlFAddress", cardId: "qlAddrCard", listKey: "customerAddresses", accent: "#3b7ef8", icon: "ti-map-pin", empty: "Select a customer first to load addresses." },
+			shipping: { label: "Shipping Address", inputId: "qlFShipAddress", cardId: "qlShipAddrCard", listKey: "customerAddresses", accent: "#16a34a", icon: "ti-truck-delivery", empty: "Select a customer first to load addresses." },
+			company: { label: "Company Address", inputId: "qlFCompanyAddress", cardId: "qlCompanyAddrCard", listKey: "companyAddresses", accent: "#d97706", icon: "ti-building", empty: "Select a company first to load addresses." },
+		};
+		["billing", "shipping", "company"].forEach(k => me.renderAddressSlot(k));
 		me.selectedCustomerDoc = null;
-		me._payCombo     = "";
+		me._payCombo = "";
 		me._payAfterDays = 0;
-		me._payApproved  = false;
+		me._payApproved = false;
 		me.itemLookupReqSeq = 0;
 		me.defaultCompanyName = "64 Network Security Pvt Ltd - TG";
 
@@ -2910,8 +2912,8 @@ class QuoteListPage {
 		me.$content.on("mousedown.qlNew", ".ql-sp-item", (e) => {
 			e.preventDefault();
 			const $item = $(e.currentTarget);
-			const name  = $item.data("label");
-			const doc   = $item.data("docname");
+			const name = $item.data("label");
+			const doc = $item.data("docname");
 			me.$content.find("#qlFSalesperson").val(name).attr("data-docname", doc);
 			me.$content.find("#qlSpDD").removeClass("open");
 			me.fillSpCard(name, "", "");
@@ -2962,18 +2964,18 @@ class QuoteListPage {
 			me.$content.find("#qlTaxesDD").removeClass("open");
 			me.renderTaxBreakdown(tpl);    // ← show the tax rows
 		});
-		
+
 		me.$content.on("click.qlNew", ".ql-addr-add, .ql-addr-change", (e) => {
-    me.openAddressPicker(String($(e.currentTarget).data("addrSlot")));
-});
-me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
-    const slotKey = String($(e.currentTarget).data("addrSlot"));
-    const slot = me._addrSlots[slotKey];
-    if (!slot) return;
-    me.$content.find(`#${slot.inputId}`).val("");
-    me.renderAddressSlot(slotKey);
-});
-		
+			me.openAddressPicker(String($(e.currentTarget).data("addrSlot")));
+		});
+		me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
+			const slotKey = String($(e.currentTarget).data("addrSlot"));
+			const slot = me._addrSlots[slotKey];
+			if (!slot) return;
+			me.$content.find(`#${slot.inputId}`).val("");
+			me.renderAddressSlot(slotKey);
+		});
+
 		// // Customer Address — list restricted to selected customer's addresses
 		// me.$content.on("focus.qlNew input.qlNew", "#qlFAddress", (e) =>
 		// 	me.renderAddressOptions($(e.currentTarget), "#qlAddressDD", me.customerAddresses, "ql-address-item", "Select a customer first to load its addresses."));
@@ -2984,25 +2986,25 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 		// 	me._syncAddressCard("#qlFAddress", "#qlAddrCard", me.customerAddresses);   // ← add
 		// });
 
-// 		// Shipping Address — list restricted to selected customer's addresses
-// 		me.$content.on("focus.qlNew input.qlNew", "#qlFShipAddress", (e) =>
-// 			me.renderAddressOptions($(e.currentTarget), "#qlShipAddressDD", me.customerAddresses, "ql-shipaddress-item", "Select a customer first to load its addresses."));
-// 		me.$content.on("mousedown.qlNew", ".ql-shipaddress-item", (e) => {
-//     e.preventDefault();
-//     me.$content.find("#qlFShipAddress").val($(e.currentTarget).data("name"));
-//     me.$content.find("#qlShipAddressDD").removeClass("open");
-//     me._syncAddressCard("#qlFShipAddress", "#qlShipAddrCard", me.customerAddresses);   // ← add
-// });
+		// 		// Shipping Address — list restricted to selected customer's addresses
+		// 		me.$content.on("focus.qlNew input.qlNew", "#qlFShipAddress", (e) =>
+		// 			me.renderAddressOptions($(e.currentTarget), "#qlShipAddressDD", me.customerAddresses, "ql-shipaddress-item", "Select a customer first to load its addresses."));
+		// 		me.$content.on("mousedown.qlNew", ".ql-shipaddress-item", (e) => {
+		//     e.preventDefault();
+		//     me.$content.find("#qlFShipAddress").val($(e.currentTarget).data("name"));
+		//     me.$content.find("#qlShipAddressDD").removeClass("open");
+		//     me._syncAddressCard("#qlFShipAddress", "#qlShipAddrCard", me.customerAddresses);   // ← add
+		// });
 
-// 		// Company Address — list restricted to selected company's addresses
-// 		me.$content.on("focus.qlNew input.qlNew", "#qlFCompanyAddress", (e) =>
-// 			me.renderAddressOptions($(e.currentTarget), "#qlCompanyAddressDD", me.companyAddresses, "ql-companyaddress-item", "Select a company first to load its addresses."));
-// 		me.$content.on("mousedown.qlNew", ".ql-companyaddress-item", (e) => {
-//     e.preventDefault();
-//     me.$content.find("#qlFCompanyAddress").val($(e.currentTarget).data("name"));
-//     me.$content.find("#qlCompanyAddressDD").removeClass("open");
-//     me._syncAddressCard("#qlFCompanyAddress", "#qlCompanyAddrCard", me.companyAddresses);   // ← add
-// });
+		// 		// Company Address — list restricted to selected company's addresses
+		// 		me.$content.on("focus.qlNew input.qlNew", "#qlFCompanyAddress", (e) =>
+		// 			me.renderAddressOptions($(e.currentTarget), "#qlCompanyAddressDD", me.companyAddresses, "ql-companyaddress-item", "Select a company first to load its addresses."));
+		// 		me.$content.on("mousedown.qlNew", ".ql-companyaddress-item", (e) => {
+		//     e.preventDefault();
+		//     me.$content.find("#qlFCompanyAddress").val($(e.currentTarget).data("name"));
+		//     me.$content.find("#qlCompanyAddressDD").removeClass("open");
+		//     me._syncAddressCard("#qlFCompanyAddress", "#qlCompanyAddrCard", me.companyAddresses);   // ← add
+		// });
 
 		// Terms & Conditions live search
 		me.$content.on("input.qlNew focus.qlNew", "#qlFTerms", (e) => me.searchLiveLink($(e.currentTarget), "#qlTermsDD", "Terms and Conditions", "name", ".ql-terms-item", "ti-file-text"));
@@ -3050,8 +3052,8 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 			const idx = parseInt($(e.currentTarget).closest("tr").data("idx"));
 			if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
 			me.wizardItems[idx].qty = parseFloat(me.$content.find(`[data-idx="${idx}"] .ql-item-qty`).val()) || 1;
-			me.wizardItems[idx].sp  = parseFloat(me.$content.find(`[data-idx="${idx}"] .ql-item-sp`).val())  || 0;
-			me.wizardItems[idx].bp  = parseFloat(me.$content.find(`[data-idx="${idx}"] .ql-item-bp`).val())  || 0;
+			me.wizardItems[idx].sp = parseFloat(me.$content.find(`[data-idx="${idx}"] .ql-item-sp`).val()) || 0;
+			me.wizardItems[idx].bp = parseFloat(me.$content.find(`[data-idx="${idx}"] .ql-item-bp`).val()) || 0;
 			me.calcTotals();
 		});
 
@@ -3060,7 +3062,7 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 
 		// Submit
 		me.$content.on("click.qlNew", "#qlSubmitForm", () => me.submitWizard());
-		me.$content.on("click.qlNew", "#qlSaveDraft",  () => frappe.show_alert({ message: "Draft saved!", indicator: "blue" }));
+		me.$content.on("click.qlNew", "#qlSaveDraft", () => frappe.show_alert({ message: "Draft saved!", indicator: "blue" }));
 
 		// Pre-fill company
 		if (!me.$content.find("#qlFCompany").val().trim()) {
@@ -3125,35 +3127,35 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 				const oppContacts = Array.isArray(opp.contact_list) ? opp.contact_list : [];
 				me.wizardContacts = oppContacts.map(c => ({
 					docname: c.user_name || "",      // Contact docname (Link field)
-					name:    c.user_name || "—",     // display
-					email:   c.email_id  || "",
-					phone:   c.mobile_no || "",
-					role:    c.designation || "",
+					name: c.user_name || "—",     // display
+					email: c.email_id || "",
+					phone: c.mobile_no || "",
+					role: c.designation || "",
 				}));
 				// set POC index from the row with poc===1
 				const pocPos = oppContacts.findIndex(c => Number(c.poc) === 1);
-				me.wizardPocIndex = pocPos >= 0 ? pocPos : 0;	
+				me.wizardPocIndex = pocPos >= 0 ? pocPos : 0;
 
 				me.wizardItems = items.map(it => ({
-					name:            it.item_name || it.item_code || "—",
-					code:            it.item_code || "",
-					brand:           it.brand || "—",
-					group:           it.item_group || "General",
-					description:     it.description || "",
-					renewal_status:  (it.opportunity_type || "new").toLowerCase(),  // type field
-					type:            (it.opportunity_type || "new").toLowerCase(),   // in-memory
-					qty:             Number(it.qty || 1),
-					uom:             it.uom || it.stock_uom || "Nos",
-					sp:              Number(it.rate || 0),
-					_oppQty:         Number(it.qty || 1),
-					_oppRate:        Number(it.rate || 0),
-					bp:              Number(it.spq_rate || 0),
-					discount:        0,
-					orc:             !!(it.orc),
+					name: it.item_name || it.item_code || "—",
+					code: it.item_code || "",
+					brand: it.brand || "—",
+					group: it.item_group || "General",
+					description: it.description || "",
+					renewal_status: (it.opportunity_type || "new").toLowerCase(),  // type field
+					type: (it.opportunity_type || "new").toLowerCase(),   // in-memory
+					qty: Number(it.qty || 1),
+					uom: it.uom || it.stock_uom || "Nos",
+					sp: Number(it.rate || 0),
+					_oppQty: Number(it.qty || 1),
+					_oppRate: Number(it.rate || 0),
+					bp: Number(it.spq_rate || 0),
+					discount: 0,
+					orc: !!(it.orc),
 					commission_type: it.commission_type || "",
-					rate_value:      Number(it.rate_value || 0),
-					renewal_id:         it.renewal_id || "",                            // renewal id
-					_oppItemName:    it.name || "",          // ← capture the Opportunity Item row name
+					rate_value: Number(it.rate_value || 0),
+					renewal_id: it.renewal_id || "",                            // renewal id
+					_oppItemName: it.name || "",          // ← capture the Opportunity Item row name
 				}));
 
 				// DEBUG: what got mapped into the cards
@@ -3171,7 +3173,7 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 				const party = opp.party_name || "";
 				if (party && (opp.opportunity_from === "Customer" || !opp.opportunity_from)) {
 					me.$content.find("#qlFCustomer").val(opp.customer_name || party);
-					me._prefillContactPerson =  "";
+					me._prefillContactPerson = "";
 					me.onCustomerSelected(party, { skipCompany: !!opp.company });
 				} else if (party) {
 					me.$content.find("#qlFCustomer").val(opp.customer_name || party);
@@ -3180,7 +3182,7 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 				// Carry sales team from opportunity
 				const oppSalesTeam = Array.isArray(opp.sales_team) ? opp.sales_team : [];
 				me._quoteSalesTeam = oppSalesTeam.map(st => ({
-					sales_person:         st.sales_person,
+					sales_person: st.sales_person,
 					allocated_percentage: st.allocated_percentage || 100,
 				}));
 				// also fill the salesperson display field if you have one
@@ -3212,7 +3214,7 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 			</div>
 		</div>`);
 		$("body").append($overlay);
-		const close   = () => $overlay.remove();
+		const close = () => $overlay.remove();
 		const confirm = () => { close(); onConfirm(); };
 		$overlay.on("click", "#qlDelCancel", close);
 		$overlay.on("click", "#qlDelConfirm", confirm);
@@ -3241,7 +3243,7 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 				me.fetchDefaultTaxes();   // ← add this
 				const salesTeam = Array.isArray(doc.sales_team) ? doc.sales_team : [];
 				if (salesTeam.length) {
-					const sp   = salesTeam[0];
+					const sp = salesTeam[0];
 					const spId = sp.sales_person || "";
 					const spNm = sp.sales_person_name || spId;
 					me.$content.find("#qlFSalesperson").val(spNm || spId).attr("data-docname", spId);
@@ -3309,27 +3311,27 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 		const me = this;
 		if (!customerDocname) { me.customerAddresses = []; return; }
 		me._fetchAddresses("Customer", customerDocname, (list) => {
-    me.customerAddresses = list;
-    me._autoFillAddress("#qlFAddress",     list, [a => a.primary]);
-    me._autoFillAddress("#qlFShipAddress", list, [a => a.shipping, a => a.primary]);
-    me.renderAddressSlot("billing");
-    me.renderAddressSlot("shipping");
-	me.autoSetTaxCategory();
-	// in loadCustomerAddresses callback, after renderAddressSlot("billing"):
-	me.autoSetTaxCategory();
+			me.customerAddresses = list;
+			me._autoFillAddress("#qlFAddress", list, [a => a.primary]);
+			me._autoFillAddress("#qlFShipAddress", list, [a => a.shipping, a => a.primary]);
+			me.renderAddressSlot("billing");
+			me.renderAddressSlot("shipping");
+			me.autoSetTaxCategory();
+			// in loadCustomerAddresses callback, after renderAddressSlot("billing"):
+			me.autoSetTaxCategory();
 
-	
-});
+
+		});
 	}
 
 	loadCompanyAddresses(company) {
 		const me = this;
 		if (!company) { me.companyAddresses = []; return; }
 		me._fetchAddresses("Company", company, (list) => {
-    me.companyAddresses = list;
-    me._autoFillAddress("#qlFCompanyAddress", list, [a => a.primary]);
-    me.renderAddressSlot("company");
-});
+			me.companyAddresses = list;
+			me._autoFillAddress("#qlFCompanyAddress", list, [a => a.primary]);
+			me.renderAddressSlot("company");
+		});
 	}
 
 	_fetchAddresses(linkDoctype, linkName, cb) {
@@ -3340,20 +3342,20 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 				fields: ["name", "address_line1", "address_line2", "city", "state", "pincode", "is_primary_address", "is_shipping_address"],
 				filters: [
 					["Dynamic Link", "link_doctype", "=", linkDoctype],
-					["Dynamic Link", "link_name",    "=", linkName],
+					["Dynamic Link", "link_name", "=", linkName],
 				],
 				limit_page_length: 50,
 				order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
 			},
 			callback: (r) => cb((r.message || []).map(a => ({
-				name:     a.name,
-				label:    [a.address_line1, a.address_line2, a.city, a.state, a.pincode].filter(Boolean).join(", ") || a.name,
-				line1:    a.address_line1 || "",
-				line2:    a.address_line2 || "",
-				city:     a.city    || "",
-				state:    a.state   || "",
-				pincode:  a.pincode || "",
-				primary:  !!a.is_primary_address,
+				name: a.name,
+				label: [a.address_line1, a.address_line2, a.city, a.state, a.pincode].filter(Boolean).join(", ") || a.name,
+				line1: a.address_line1 || "",
+				line2: a.address_line2 || "",
+				city: a.city || "",
+				state: a.state || "",
+				pincode: a.pincode || "",
+				primary: !!a.is_primary_address,
 				shipping: !!a.is_shipping_address,
 			}))),
 			error: () => cb([]),
@@ -3372,32 +3374,32 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
 	}
 
 	renderAddressSlot(slotKey) {
-    const me   = this;
-    const slot = me._addrSlots && me._addrSlots[slotKey];
-    if (!slot) return;
-    const $card = me.$content.find(`#${slot.cardId}`);
-    if (!$card.length) return;
-    const list = me[slot.listKey] || [];
-    const name = (me.$content.find(`#${slot.inputId}`).val() || "").trim();
-    const addr = list.find(a => a.name === name);
+		const me = this;
+		const slot = me._addrSlots && me._addrSlots[slotKey];
+		if (!slot) return;
+		const $card = me.$content.find(`#${slot.cardId}`);
+		if (!$card.length) return;
+		const list = me[slot.listKey] || [];
+		const name = (me.$content.find(`#${slot.inputId}`).val() || "").trim();
+		const addr = list.find(a => a.name === name);
 
-    if (!name || !addr) {
-        $card.html(`
+		if (!name || !addr) {
+			$card.html(`
             <button type="button" class="ql-addr-add" data-addr-slot="${slotKey}"
                 style="width:100%;border:2px dashed rgba(0,0,0,0.14);border-radius:12px;padding:18px;display:flex;align-items:center;justify-content:center;gap:8px;background:#f7f8fa;color:#6b7280;cursor:pointer;font-size:13px;font-weight:500;">
                 <i class="ti ti-plus" style="font-size:16px;color:${slot.accent};"></i> Add ${me.escapeAttr(slot.label)}
             </button>`);
-        return;
-    }
+			return;
+		}
 
-    const clr      = slot.accent;
-    const cityLine = [addr.city, addr.state, addr.pincode].filter(Boolean).join(", ");
-    const badge = (txt, c) => `<span style="display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:20px;background:${c}1a;font-size:9px;font-weight:700;letter-spacing:.04em;color:${c};">${txt}</span>`;
-    let badges = "";
-    if (addr.primary)  badges += badge("PRIMARY",  "#16a34a");
-    if (addr.shipping) badges += badge("SHIPPING", "#3b7ef8");
+		const clr = slot.accent;
+		const cityLine = [addr.city, addr.state, addr.pincode].filter(Boolean).join(", ");
+		const badge = (txt, c) => `<span style="display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:20px;background:${c}1a;font-size:9px;font-weight:700;letter-spacing:.04em;color:${c};">${txt}</span>`;
+		let badges = "";
+		if (addr.primary) badges += badge("PRIMARY", "#16a34a");
+		if (addr.shipping) badges += badge("SHIPPING", "#3b7ef8");
 
-    $card.html(`
+		$card.html(`
         <div style="background:#fff;border:1px solid rgba(0,0,0,0.09);border-radius:14px;padding:14px 18px;display:flex;align-items:flex-start;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);position:relative;">
             <div style="width:42px;height:42px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;color:${clr};flex-shrink:0;">
                 <i class="ti ${slot.icon}" style="font-size:18px;"></i>
@@ -3406,30 +3408,30 @@ me.$content.on("click.qlNew", ".ql-addr-remove", (e) => {
                 <div style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(addr.name)}${badges}</div>
                 ${addr.line1 ? `<div style="font-size:12px;color:#374151;margin-top:4px;">${me.escapeAttr(addr.line1)}</div>` : ""}
                 ${addr.line2 ? `<div style="font-size:12px;color:#374151;margin-top:2px;">${me.escapeAttr(addr.line2)}</div>` : ""}
-                ${cityLine   ? `<div style="font-size:12px;color:#6b7280;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-building-community" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(cityLine)}</div>` : ""}
+                ${cityLine ? `<div style="font-size:12px;color:#6b7280;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-building-community" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(cityLine)}</div>` : ""}
                 <button type="button" class="ql-addr-change" data-addr-slot="${slotKey}" style="margin-top:8px;background:transparent;border:none;color:${clr};font-size:11px;font-weight:600;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:4px;"><i class="ti ti-switch-horizontal" style="font-size:12px;"></i> Change</button>
             </div>
             <button type="button" class="ql-addr-remove" data-addr-slot="${slotKey}" style="position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:1px solid rgba(0,0,0,0.08);background:transparent;color:#9ca3af;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px;" title="Remove"><i class="ti ti-x"></i></button>
         </div>`);
-}
+	}
 
 
 
 
-openAddressPicker(slotKey) {
-    const me   = this;
-    const slot = me._addrSlots && me._addrSlots[slotKey];
-    if (!slot) return;
-    const list = me[slot.listKey] || [];
-    $("#qlAddrPickerOverlay").remove();
+	openAddressPicker(slotKey) {
+		const me = this;
+		const slot = me._addrSlots && me._addrSlots[slotKey];
+		if (!slot) return;
+		const list = me[slot.listKey] || [];
+		$("#qlAddrPickerOverlay").remove();
 
-    const rows = list.length
-        ? list.map((a, i) => {
-            const cityLine = [a.city, a.state, a.pincode].filter(Boolean).join(", ");
-            let tags = "";
-            if (a.primary)  tags += `<span style="font-size:9px;font-weight:700;color:#16a34a;margin-left:6px;">• PRIMARY</span>`;
-            if (a.shipping) tags += `<span style="font-size:9px;font-weight:700;color:#3b7ef8;margin-left:6px;">• SHIPPING</span>`;
-            return `<div class="ql-addr-pick-item" data-ai="${i}" style="display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
+		const rows = list.length
+			? list.map((a, i) => {
+				const cityLine = [a.city, a.state, a.pincode].filter(Boolean).join(", ");
+				let tags = "";
+				if (a.primary) tags += `<span style="font-size:9px;font-weight:700;color:#16a34a;margin-left:6px;">• PRIMARY</span>`;
+				if (a.shipping) tags += `<span style="font-size:9px;font-weight:700;color:#3b7ef8;margin-left:6px;">• SHIPPING</span>`;
+				return `<div class="ql-addr-pick-item" data-ai="${i}" style="display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
                 <div style="width:34px;height:34px;border-radius:50%;background:${slot.accent}1a;display:flex;align-items:center;justify-content:center;color:${slot.accent};flex-shrink:0;"><i class="ti ti-map-pin" style="font-size:15px;"></i></div>
                 <div style="flex:1;min-width:0;">
                     <div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(a.name)}${tags}</div>
@@ -3438,10 +3440,10 @@ openAddressPicker(slotKey) {
                 </div>
                 <i class="ti ti-plus" style="font-size:16px;color:${slot.accent};flex-shrink:0;"></i>
             </div>`;
-        }).join("")
-        : `<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;"><i class="ti ti-map-pin-off" style="font-size:24px;display:block;margin-bottom:8px;"></i>${me.escapeAttr(slot.empty)}</div>`;
+			}).join("")
+			: `<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;"><i class="ti ti-map-pin-off" style="font-size:24px;display:block;margin-bottom:8px;"></i>${me.escapeAttr(slot.empty)}</div>`;
 
-    const $overlay = $(`
+		const $overlay = $(`
     <div id="qlAddrPickerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
         <div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
             <div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
@@ -3454,38 +3456,38 @@ openAddressPicker(slotKey) {
             </div>
         </div>
     </div>`);
-    $("body").append($overlay);
+		$("body").append($overlay);
 
-    $overlay.on("click", ".ql-addr-pick-item", function() {
-		const a = list[parseInt($(this).data("ai"))];
-		if (a) { me.$content.find(`#${slot.inputId}`).val(a.name); me.renderAddressSlot(slotKey); }
-		$overlay.remove();
-		if (slotKey === "billing") me.autoSetTaxCategory();   // ← re-determine taxes
-		
-	});
-    $overlay.on("mouseenter", ".ql-addr-pick-item", function() { $(this).css({ "border-color": slot.accent, "background": slot.accent + "0a" }); })
-            .on("mouseleave", ".ql-addr-pick-item", function() { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
-    $overlay.on("click", "#qlAddrPickerClose, #qlAddrPickerCancel", () => $overlay.remove());
-    $overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
-}
+		$overlay.on("click", ".ql-addr-pick-item", function () {
+			const a = list[parseInt($(this).data("ai"))];
+			if (a) { me.$content.find(`#${slot.inputId}`).val(a.name); me.renderAddressSlot(slotKey); }
+			$overlay.remove();
+			if (slotKey === "billing") me.autoSetTaxCategory();   // ← re-determine taxes
+
+		});
+		$overlay.on("mouseenter", ".ql-addr-pick-item", function () { $(this).css({ "border-color": slot.accent, "background": slot.accent + "0a" }); })
+			.on("mouseleave", ".ql-addr-pick-item", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
+		$overlay.on("click", "#qlAddrPickerClose, #qlAddrPickerCancel", () => $overlay.remove());
+		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
+	}
 
 	// Render the formatted details card for whatever address is in the input.
-_syncAddressCard(inputSel, cardSel, list) {
-    const me    = this;
-    const $card = me.$content.find(cardSel);
-    if (!$card.length) return;
-    const name = (me.$content.find(inputSel).val() || "").trim();
-    const addr = (list || []).find(a => a.name === name);
-    if (!name || !addr) { $card.hide().empty(); return; }
+	_syncAddressCard(inputSel, cardSel, list) {
+		const me = this;
+		const $card = me.$content.find(cardSel);
+		if (!$card.length) return;
+		const name = (me.$content.find(inputSel).val() || "").trim();
+		const addr = (list || []).find(a => a.name === name);
+		if (!name || !addr) { $card.hide().empty(); return; }
 
-    const cityLine = [addr.city, addr.state, addr.pincode].filter(Boolean).join(", ");
-    const badge = (txt, clr) =>
-        `<span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:${clr};background:${clr}1a;padding:1px 6px;border-radius:10px;margin-left:6px;vertical-align:middle;">${txt}</span>`;
-    let badges = "";
-    if (addr.primary)  badges += badge("PRIMARY",  "#16a34a");
-    if (addr.shipping) badges += badge("SHIPPING", "#3b7ef8");
+		const cityLine = [addr.city, addr.state, addr.pincode].filter(Boolean).join(", ");
+		const badge = (txt, clr) =>
+			`<span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:${clr};background:${clr}1a;padding:1px 6px;border-radius:10px;margin-left:6px;vertical-align:middle;">${txt}</span>`;
+		let badges = "";
+		if (addr.primary) badges += badge("PRIMARY", "#16a34a");
+		if (addr.shipping) badges += badge("SHIPPING", "#3b7ef8");
 
-    $card.html(`
+		$card.html(`
         <div style="display:flex;align-items:flex-start;gap:10px;">
             <div style="width:30px;height:30px;border-radius:8px;background:rgba(59,126,248,0.1);color:#3b7ef8;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                 <i class="ti ti-map-pin" style="font-size:15px;"></i>
@@ -3494,10 +3496,10 @@ _syncAddressCard(inputSel, cardSel, list) {
                 <div style="font-size:12px;font-weight:700;color:#111827;font-family:'Syne',sans-serif;">${me.escapeAttr(addr.name)}${badges}</div>
                 ${addr.line1 ? `<div style="font-size:12px;color:#374151;margin-top:3px;">${me.escapeAttr(addr.line1)}</div>` : ""}
                 ${addr.line2 ? `<div style="font-size:12px;color:#374151;">${me.escapeAttr(addr.line2)}</div>` : ""}
-                ${cityLine   ? `<div style="font-size:12px;color:#6b7280;margin-top:2px;">${me.escapeAttr(cityLine)}</div>` : ""}
+                ${cityLine ? `<div style="font-size:12px;color:#6b7280;margin-top:2px;">${me.escapeAttr(cityLine)}</div>` : ""}
             </div>
         </div>`).css("display", "block");
-}
+	}
 
 	// renderAddressOptions($input, ddSel, list, itemClass, emptyMsg) {
 	// 	const me  = this;
@@ -3531,13 +3533,13 @@ _syncAddressCard(inputSel, cardSel, list) {
 		me.wizardStep = n;
 		me.$content.find(".ql-wiz-panel").removeClass("active");
 		me.$content.find(`#qlPanel${n}`).addClass("active");
-		me.$content.find(".ql-step").each(function() {
+		me.$content.find(".ql-step").each(function () {
 			const sn = parseInt($(this).data("step"));
 			$(this).removeClass("active done");
 			const $c = $(this).find(".ql-step-circle");
-			if (sn === n)    { $(this).addClass("active"); $c.html(sn); }
+			if (sn === n) { $(this).addClass("active"); $c.html(sn); }
 			else if (sn < n) { $(this).addClass("done"); $c.html('<i class="ti ti-check" style="font-size:13px;"></i>'); }
-			else             { $c.html(sn); }
+			else { $c.html(sn); }
 		});
 		me.$content.find("#qlProgressFill").css("width", (n / 7 * 100) + "%");
 		if (n === 2) me.renderContactCards();
@@ -3548,7 +3550,7 @@ _syncAddressCard(inputSel, cardSel, list) {
 	validateWizardStep(n) {
 		const me = this;
 		if (n === 1) {
-			if (!me.$content.find("#qlFSubject").val().trim())  { frappe.msgprint("Please enter a Subject.");  return false; }
+			if (!me.$content.find("#qlFSubject").val().trim()) { frappe.msgprint("Please enter a Subject."); return false; }
 			if (!me.$content.find("#qlFCustomer").val().trim()) { frappe.msgprint("Please select a Customer."); return false; }
 		}
 		return true;
@@ -3556,119 +3558,119 @@ _syncAddressCard(inputSel, cardSel, list) {
 
 	// ── Live link search ────────────────────────────────────
 	// Generic live link search — works for Customer, Company, Sales Person
-// Generic live link search — works for Customer, Company, Sales Person
-searchLiveLink($input, ddSel, doctype, labelField, itemClass, icon) {
-	const me  = this;
-	const q   = ($input.val() || "").trim();
-	const $dd = me.$content.find(ddSel);
-	const sizeDD = () => {
-	if ($input && $input.length) {
-		$dd.css({ width: $input.outerWidth() + "px", minWidth: "0", maxWidth: "none" });
-	}
-};
+	// Generic live link search — works for Customer, Company, Sales Person
+	searchLiveLink($input, ddSel, doctype, labelField, itemClass, icon) {
+		const me = this;
+		const q = ($input.val() || "").trim();
+		const $dd = me.$content.find(ddSel);
+		const sizeDD = () => {
+			if ($input && $input.length) {
+				$dd.css({ width: $input.outerWidth() + "px", minWidth: "0", maxWidth: "none" });
+			}
+		};
 
-	$dd.html(`<div style="padding:10px 12px;font-size:12px;color:#9ca3af;"><i class="ti ti-loader" style="margin-right:6px;"></i>Searching...</div>`).addClass("open");
+		$dd.html(`<div style="padding:10px 12px;font-size:12px;color:#9ca3af;"><i class="ti ti-loader" style="margin-right:6px;"></i>Searching...</div>`).addClass("open");
 
-	const timerKey = `_liveSearchTimer_${doctype}`;
-	if (me[timerKey]) clearTimeout(me[timerKey]);
+		const timerKey = `_liveSearchTimer_${doctype}`;
+		if (me[timerKey]) clearTimeout(me[timerKey]);
 
-	me[timerKey] = setTimeout(() => {
-		const filters = q ? [[doctype, labelField, "like", `%${q}%`]] : [];
-		const fields  = doctype === "Customer"
-			? ["name", "customer_name", "customer_group", "territory", "industry"]
-			: doctype === "Sales Person"
-				? ["name", "sales_person_name", "employee"]
-				: ["name"];
+		me[timerKey] = setTimeout(() => {
+			const filters = q ? [[doctype, labelField, "like", `%${q}%`]] : [];
+			const fields = doctype === "Customer"
+				? ["name", "customer_name", "customer_group", "territory", "industry"]
+				: doctype === "Sales Person"
+					? ["name", "sales_person_name", "employee"]
+					: ["name"];
 
-		frappe.call({
-			method: "frappe.client.get_list",
-			args: { doctype, fields, filters, limit_page_length: 12, order_by: `${labelField} asc` },
-			callback: (r) => {
-				const rows = r.message || [];
-				if (!rows.length) {
-					$dd.html(`<div style="padding:12px;text-align:center;font-size:12px;color:#9ca3af;"><i class="ti ti-search-off"></i> No ${doctype} found</div>`);
-					return;
-				}
+			frappe.call({
+				method: "frappe.client.get_list",
+				args: { doctype, fields, filters, limit_page_length: 12, order_by: `${labelField} asc` },
+				callback: (r) => {
+					const rows = r.message || [];
+					if (!rows.length) {
+						$dd.html(`<div style="padding:12px;text-align:center;font-size:12px;color:#9ca3af;"><i class="ti ti-search-off"></i> No ${doctype} found</div>`);
+						return;
+					}
 
-				// For Customer: batch-fetch sales_team child rows, then render.
-				// For others: render immediately.
-				if (doctype === "Customer") {
-					const custNames = rows.map(row => row.name);
-					frappe.call({
-						method: "frappe.client.get_list",
-						args: {
-							doctype: "Sales Team",
-							parent:  "Customer",
-							fields:  ["parent", "sales_person", "allocated_percentage"],
-							filters: [
-								["Sales Team", "parenttype", "=", "Customer"],
-								["Sales Team", "parent", "in", custNames],
-							],
-							limit_page_length: 0,
-							order_by: "idx asc",
-						},
-						callback: (rt) => {
-							// Map each customer → first salesperson encountered
-							const spMap = {};
-							(rt.message || []).forEach(t => {
-								if (!spMap[t.parent] && t.sales_person) {
-									spMap[t.parent] = t.sales_person;
-								}
-							});
-							me._renderCustomerDropdown($dd, rows, spMap, itemClass,$input);
-						},
-						error: () => me._renderCustomerDropdown($dd, rows, {}, itemClass),
-					});
-					return;
-				}
+					// For Customer: batch-fetch sales_team child rows, then render.
+					// For others: render immediately.
+					if (doctype === "Customer") {
+						const custNames = rows.map(row => row.name);
+						frappe.call({
+							method: "frappe.client.get_list",
+							args: {
+								doctype: "Sales Team",
+								parent: "Customer",
+								fields: ["parent", "sales_person", "allocated_percentage"],
+								filters: [
+									["Sales Team", "parenttype", "=", "Customer"],
+									["Sales Team", "parent", "in", custNames],
+								],
+								limit_page_length: 0,
+								order_by: "idx asc",
+							},
+							callback: (rt) => {
+								// Map each customer → first salesperson encountered
+								const spMap = {};
+								(rt.message || []).forEach(t => {
+									if (!spMap[t.parent] && t.sales_person) {
+										spMap[t.parent] = t.sales_person;
+									}
+								});
+								me._renderCustomerDropdown($dd, rows, spMap, itemClass, $input);
+							},
+							error: () => me._renderCustomerDropdown($dd, rows, {}, itemClass),
+						});
+						return;
+					}
 
-				// ── Company / Sales Person: original two-line display ──
-				$dd.html(rows.map(row => {
-					const label = row.sales_person_name || row.name;
-					const av    = label.substring(0, 2).toUpperCase();
-					const sub   = row.name;
-					return `
-					<div class="${itemClass.replace(".","")}" style="display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;transition:0.12s;"
+					// ── Company / Sales Person: original two-line display ──
+					$dd.html(rows.map(row => {
+						const label = row.sales_person_name || row.name;
+						const av = label.substring(0, 2).toUpperCase();
+						const sub = row.name;
+						return `
+					<div class="${itemClass.replace(".", "")}" style="display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;transition:0.12s;"
 						data-label="${me.escapeAttr(label)}"
 						data-docname="${me.escapeAttr(row.name)}"
-						data-email="${me.escapeAttr(row.email_id||"")}"
-						data-mobile="${me.escapeAttr(row.mobile_no||"")}">
+						data-email="${me.escapeAttr(row.email_id || "")}"
+						data-mobile="${me.escapeAttr(row.mobile_no || "")}">
 						<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:11px;font-weight:700;flex-shrink:0;">${av}</div>
 						<div style="flex:1;min-width:0;">
 							<div style="font-size:12px;font-weight:500;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(label)}</div>
 							${sub && sub !== label ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(sub)}</div>` : ""}
 						</div>
 					</div>`;
-				}).join("")).addClass("open");
+					}).join("")).addClass("open");
 
-				$dd.find(`${itemClass}`).on("mouseenter", function() {
-					$(this).css("background","rgba(59,126,248,0.06)");
-				}).on("mouseleave", function() {
-					$(this).css("background","");
-				});
-			}
-		});
-	}, 250);
-}
+					$dd.find(`${itemClass}`).on("mouseenter", function () {
+						$(this).css("background", "rgba(59,126,248,0.06)");
+					}).on("mouseleave", function () {
+						$(this).css("background", "");
+					});
+				}
+			});
+		}, 250);
+	}
 
-// Render the Customer dropdown rows with sales person from sales_team
-_renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
-	const me = this;
-	const w = ($input && $input.length) ? $input.outerWidth() : 260;
-	$dd.css({ width: w + "px", minWidth: "0", maxWidth: "none" });
-	$dd.html(rows.map(row => {
-		const label = row.customer_name || row.name;
-		const av    = label.substring(0, 2).toUpperCase();
-		const sp    = spMap[row.name] || "";
+	// Render the Customer dropdown rows with sales person from sales_team
+	_renderCustomerDropdown($dd, rows, spMap, itemClass, $input) {
+		const me = this;
+		const w = ($input && $input.length) ? $input.outerWidth() : 260;
+		$dd.css({ width: w + "px", minWidth: "0", maxWidth: "none" });
+		$dd.html(rows.map(row => {
+			const label = row.customer_name || row.name;
+			const av = label.substring(0, 2).toUpperCase();
+			const sp = spMap[row.name] || "";
 
-		const meta = [];
-		if (sp)                 meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-user-check" style="font-size:10px;color:#3b7ef8;"></i>${me.escapeAttr(sp)}</span>`);
-		if (row.territory)      meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-map-pin" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.territory)}</span>`);
-		if (row.industry)       meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-building-factory-2" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.industry)}</span>`);
-		if (row.customer_group) meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-users" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.customer_group)}</span>`);
+			const meta = [];
+			if (sp) meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-user-check" style="font-size:10px;color:#3b7ef8;"></i>${me.escapeAttr(sp)}</span>`);
+			if (row.territory) meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-map-pin" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.territory)}</span>`);
+			if (row.industry) meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-building-factory-2" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.industry)}</span>`);
+			if (row.customer_group) meta.push(`<span style="display:inline-flex;align-items:center;gap:3px;"><i class="ti ti-users" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(row.customer_group)}</span>`);
 
-		return `
-		<div class="${itemClass.replace(".","")}" style="display:flex;align-items:flex-start;gap:10px;padding:9px 12px;cursor:pointer;transition:0.12s;"
+			return `
+		<div class="${itemClass.replace(".", "")}" style="display:flex;align-items:flex-start;gap:10px;padding:9px 12px;cursor:pointer;transition:0.12s;"
 			data-label="${me.escapeAttr(label)}"
 			data-docname="${me.escapeAttr(row.name)}">
 			<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:11px;font-weight:700;flex-shrink:0;margin-top:1px;">${av}</div>
@@ -3677,14 +3679,14 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				${meta.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:3px;font-size:10px;color:#6b7280;">${meta.join("")}</div>` : ""}
 			</div>
 		</div>`;
-	}).join("")).addClass("open");
+		}).join("")).addClass("open");
 
-	$dd.find(`${itemClass}`).on("mouseenter", function() {
-		$(this).css("background","rgba(59,126,248,0.06)");
-	}).on("mouseleave", function() {
-		$(this).css("background","");
-	});
-}
+		$dd.find(`${itemClass}`).on("mouseenter", function () {
+			$(this).css("background", "rgba(59,126,248,0.06)");
+		}).on("mouseleave", function () {
+			$(this).css("background", "");
+		});
+	}
 
 	fillSpCard(name, email, phone) {
 		const me = this;
@@ -3693,20 +3695,20 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		me.$content.find("#qlSpCardName").text(name || "");
 		me.$content.find("#qlFSpEmail").val(email || "");
 		me.$content.find("#qlFSpPhone").val(phone || "");
-		if (email) me.$content.find("#qlSpCardEmail").css("display","flex").find("span").text(email);
-		else        me.$content.find("#qlSpCardEmail").hide();
-		if (phone) me.$content.find("#qlSpCardPhone").css("display","flex").find("span").text(phone);
-		else        me.$content.find("#qlSpCardPhone").hide();
-		me.$content.find("#qlSpCard").css("display","flex");
+		if (email) me.$content.find("#qlSpCardEmail").css("display", "flex").find("span").text(email);
+		else me.$content.find("#qlSpCardEmail").hide();
+		if (phone) me.$content.find("#qlSpCardPhone").css("display", "flex").find("span").text(phone);
+		else me.$content.find("#qlSpCardPhone").hide();
+		me.$content.find("#qlSpCard").css("display", "flex");
 	}
 
 	linkKeyNav(e, ddSel) {
-		const $dd    = this.$content.find(ddSel || ".ql-link-dd");
+		const $dd = this.$content.find(ddSel || ".ql-link-dd");
 		if (!$dd.hasClass("open")) return;
 		const $items = $dd.find(".ql-link-item");
 		let idx = $items.index($items.filter(".hi"));
-		if (e.key === "ArrowDown")  { e.preventDefault(); idx = Math.min(idx + 1, $items.length - 1); }
-		else if (e.key === "ArrowUp")   { e.preventDefault(); idx = Math.max(idx - 1, 0); }
+		if (e.key === "ArrowDown") { e.preventDefault(); idx = Math.min(idx + 1, $items.length - 1); }
+		else if (e.key === "ArrowUp") { e.preventDefault(); idx = Math.max(idx - 1, 0); }
 		else if (e.key === "Enter" && idx >= 0) { e.preventDefault(); $items.eq(idx).trigger("mousedown"); return; }
 		else if (e.key === "Escape") { $dd.removeClass("open"); return; }
 		$items.removeClass("hi").eq(idx).addClass("hi");
@@ -3714,7 +3716,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 	// ── Contact cards (Step 2) ──────────────────────────────
 	renderContactCards() {
-		const me      = this;
+		const me = this;
 		const contacts = (me.selectedCustomerDoc && me.selectedCustomerDoc.contacts) || [];
 		const custName = me.$content.find("#qlFCustomer").val() || "—";
 		me.$content.find("#qlContactsHeading").text(`Contacts — ${custName}`);
@@ -3747,7 +3749,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	}
 
 	_renderContactCardsList() {
-		const me    = this;
+		const me = this;
 		const $wrap = me.$content.find("#qlContactCardsWrap");
 		if (!$wrap.length) return;
 		if (!me.wizardContacts.length) {
@@ -3759,23 +3761,23 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			return;
 		}
 		if (!Number.isFinite(me.wizardPocIndex)) me.wizardPocIndex = 0;
-		const colors = ["#3b7ef8","#16a34a","#d97706","#7c3aed","#dc2626"];
+		const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626"];
 		$wrap.html(me.wizardContacts.map((c, idx) => {
-			const av  = (c.name || "?")[0].toUpperCase();
+			const av = (c.name || "?")[0].toUpperCase();
 			const clr = colors[idx % colors.length];
 			const isPoc = (idx === me.wizardPocIndex);
-			return `<div style="background:${isPoc?"rgba(59,126,248,0.05)":"#fff"};border:${isPoc?"2px solid #3b7ef8":"1px solid rgba(0,0,0,0.09)"};border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);position:relative;">
+			return `<div style="background:${isPoc ? "rgba(59,126,248,0.05)" : "#fff"};border:${isPoc ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.09)"};border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);position:relative;">
 				<div style="position:relative;width:42px;height:42px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:${clr};flex-shrink:0;">${av}
-					${isPoc?`<span style="position:absolute;bottom:-1px;right:-1px;width:13px;height:13px;border-radius:50%;background:#3b7ef8;border:2px solid #fff;"></span>`:""}
+					${isPoc ? `<span style="position:absolute;bottom:-1px;right:-1px;width:13px;height:13px;border-radius:50%;background:#3b7ef8;border:2px solid #fff;"></span>` : ""}
 				</div>
 				<div style="flex:1;min-width:0;">
 					<div style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(c.name || "—")}</div>
 					${c.email ? `<div style="font-size:12px;color:#3b7ef8;margin-top:4px;display:flex;align-items:center;gap:6px;"><i class="ti ti-mail" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(c.email)}</div>` : ""}
 					${c.phone ? `<div style="font-size:12px;color:#374151;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-device-mobile" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(c.phone)}</div>` : ""}
-					${c.role  ? `<div style="display:inline-flex;align-items:center;margin-top:6px;padding:2px 8px;border-radius:20px;background:rgba(59,126,248,0.08);font-size:10px;font-weight:600;color:#3b7ef8;">${me.escapeAttr(c.role)}</div>` : ""}
+					${c.role ? `<div style="display:inline-flex;align-items:center;margin-top:6px;padding:2px 8px;border-radius:20px;background:rgba(59,126,248,0.08);font-size:10px;font-weight:600;color:#3b7ef8;">${me.escapeAttr(c.role)}</div>` : ""}
 					<label class="ql-poc-toggle" style="display:inline-flex;align-items:center;gap:5px;margin-top:8px;cursor:pointer;">
-						<input type="checkbox" class="ql-poc-check" data-poc-idx="${idx}" ${isPoc?"checked":""} style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-						<span style="font-size:11px;font-weight:600;color:${isPoc?"#3b7ef8":"#9ca3af"};">${isPoc?"✓ Point of Contact":"Set as Point of Contact"}</span>
+						<input type="checkbox" class="ql-poc-check" data-poc-idx="${idx}" ${isPoc ? "checked" : ""} style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
+						<span style="font-size:11px;font-weight:600;color:${isPoc ? "#3b7ef8" : "#9ca3af"};">${isPoc ? "✓ Point of Contact" : "Set as Point of Contact"}</span>
 					</label>
 				</div>
 				<button class="ql-con-card-remove" data-con-idx="${idx}" style="position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:1px solid rgba(0,0,0,0.08);background:transparent;color:#9ca3af;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px;" title="Remove"><i class="ti ti-x"></i></button>
@@ -3784,7 +3786,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	}
 
 	openContactPickerPopup() {
-		const me       = this;
+		const me = this;
 		const contacts = (me.selectedCustomerDoc && me.selectedCustomerDoc.contacts) || [];
 		$("#qlConPickerOverlay").remove();
 		const $overlay = $(`
@@ -3796,18 +3798,18 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				</div>
 				<div style="flex:1;overflow-y:auto;padding:16px 22px;" id="qlConPickerBody">
 					${contacts.length
-						? contacts.map((c, ci) => `
+				? contacts.map((c, ci) => `
 							<div class="ql-con-pick-item" data-ci="${ci}" style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
-								<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name||"?")[0].toUpperCase()}</div>
+								<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name || "?")[0].toUpperCase()}</div>
 								<div style="flex:1;min-width:0;">
 									<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(c.name)}</div>
-									${c.role  ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
+									${c.role ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
 									${c.email ? `<div style="font-size:11px;color:#3b7ef8;">${me.escapeAttr(c.email)}</div>` : ""}
 									${c.phone ? `<div style="font-size:11px;color:#374151;">${me.escapeAttr(c.phone)}</div>` : ""}
 								</div>
 								<i class="ti ti-plus" style="font-size:16px;color:#3b7ef8;flex-shrink:0;"></i>
 							</div>`).join("")
-						: `<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:24px;display:block;margin-bottom:8px;"></i>No linked contacts found for this customer.</div>`}
+				: `<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:24px;display:block;margin-bottom:8px;"></i>No linked contacts found for this customer.</div>`}
 				</div>
 				<div style="padding:12px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;justify-content:flex-end;gap:8px;background:#f8fafc;">
 					<button id="qlConPickerCancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
@@ -3815,39 +3817,39 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			</div>
 		</div>`);
 		$("body").append($overlay);
-		$overlay.on("click", ".ql-con-pick-item", function() {
+		$overlay.on("click", ".ql-con-pick-item", function () {
 			const ci = parseInt($(this).data("ci"));
 			if (!me.wizardContacts) me.wizardContacts = [];
 			me.wizardContacts.push({ ...contacts[ci] });
 			me._renderContactCardsList();
 			$overlay.remove();
 		});
-		$overlay.on("mouseenter", ".ql-con-pick-item", function() { $(this).css({"border-color":"#3b7ef8","background":"rgba(59,126,248,0.04)"}); })
-				.on("mouseleave", ".ql-con-pick-item", function() { $(this).css({"border-color":"rgba(0,0,0,0.08)","background":""}); });
+		$overlay.on("mouseenter", ".ql-con-pick-item", function () { $(this).css({ "border-color": "#3b7ef8", "background": "rgba(59,126,248,0.04)" }); })
+			.on("mouseleave", ".ql-con-pick-item", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
 		$overlay.on("click", "#qlConPickerClose, #qlConPickerCancel", () => $overlay.remove());
 		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
 	}
 
 	// ── Item popup ──────────────────────────────────────────
 	openItemPopup(type) {
-		const me        = this;
+		const me = this;
 		const isRenewal = type !== "new";
-		const title     = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
-		const icon      = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
+		const title = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
+		const icon = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
 		const iconColor = type === "new" ? "#3b7ef8" : type === "renewal" ? "#16a34a" : "#d97706";
 		const CATALOGUE = me.wizardERP_Items.length ? me.wizardERP_Items : [];
-		const RENEWALS  = (me.selectedCustomerDoc && me.selectedCustomerDoc.renewals) || [];
-		const data      = isRenewal ? RENEWALS : CATALOGUE;
-		const selected  = new Set();
-		const groups    = [...new Set(CATALOGUE.map(i => i.group).filter(Boolean))].sort();
-		const brands    = [...new Set(CATALOGUE.map(i => i.brand).filter(g => g && g !== "—"))].sort();
+		const RENEWALS = (me.selectedCustomerDoc && me.selectedCustomerDoc.renewals) || [];
+		const data = isRenewal ? RENEWALS : CATALOGUE;
+		const selected = new Set();
+		const groups = [...new Set(CATALOGUE.map(i => i.group).filter(Boolean))].sort();
+		const brands = [...new Set(CATALOGUE.map(i => i.brand).filter(g => g && g !== "—"))].sort();
 		const groupOpts = groups.map(g => `<option value="${me.escapeAttr(g)}">${me.escapeAttr(g)}</option>`).join("");
 		const brandOpts = brands.map(b => `<option value="${me.escapeAttr(b)}">${me.escapeAttr(b)}</option>`).join("");
 
 		const renderGrid = (filtered) => {
 			if (!isRenewal) {
-					return filtered.length
-						? filtered.map(item => `
+				return filtered.length
+					? filtered.map(item => `
 							<div class="ql-item-card ${selected.has(item.id) ? "selected" : ""}" data-iid="${item.id}"
 								style="cursor:pointer;display:flex;align-items:center;gap:16px;width:100%;
 									padding:12px 18px;border:1.5px solid ${selected.has(item.id) ? "#3b7ef8" : "rgba(0,0,0,0.08)"};
@@ -3871,8 +3873,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 									${item.bp ? `<div style="font-size:10px;color:#9ca3af;">BP: ₹${Number(item.bp).toLocaleString("en-IN")}</div>` : ""}
 								</div>
 							</div>`).join("")
-						: '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No items found</div>';
-				}
+					: '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No items found</div>';
+			}
 			if (!filtered.length) return '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No renewals found for this customer.</div>';
 			return `<table style="width:100%;border-collapse:collapse;font-size:13px;">
 				<thead><tr style="background:#f1f5f9;position:sticky;top:0;z-index:1;">
@@ -3882,11 +3884,11 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">End Date</th>
 				</tr></thead>
 				<tbody>${filtered.map(item => `
-					<tr data-rid="${item.id}" class="${selected.has(item.id)?"ql-r-selected":""}" style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
-						<td style="padding:12px;"><input type="checkbox" ${selected.has(item.id)?"checked":""} style="accent-color:#3b7ef8;width:15px;height:15px;cursor:pointer;"></td>
-						<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:#3b7ef8;font-family:Syne,sans-serif;">${me.escapeAttr(item.renewId||item.name)}</span></td>
-						<td style="padding:12px;"><span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name||item.name)}</span></td>
-						<td style="padding:12px;"><span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;"><i class="ti ti-calendar-due" style="font-size:11px;"></i>${item.end_date||"—"}</span></td>
+					<tr data-rid="${item.id}" class="${selected.has(item.id) ? "ql-r-selected" : ""}" style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
+						<td style="padding:12px;"><input type="checkbox" ${selected.has(item.id) ? "checked" : ""} style="accent-color:#3b7ef8;width:15px;height:15px;cursor:pointer;"></td>
+						<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:#3b7ef8;font-family:Syne,sans-serif;">${me.escapeAttr(item.renewId || item.name)}</span></td>
+						<td style="padding:12px;"><span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name || item.name)}</span></td>
+						<td style="padding:12px;"><span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;"><i class="ti ti-calendar-due" style="font-size:11px;"></i>${item.end_date || "—"}</span></td>
 					</tr>`).join("")}
 				</tbody>
 			</table>`;
@@ -3922,28 +3924,28 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			</div>
 		</div>`);
 		$("body").append($overlay);
-		const $body     = $overlay.find("#qlItemBody");
+		const $body = $overlay.find("#qlItemBody");
 		const updateSel = () => $overlay.find("#qlItemSelCount").text(selected.size + " item(s) selected");
 
 		const renderBody = () => {
-			const q      = ($overlay.find("#qlItemSearch").val() || "").toLowerCase();
-			const group  = $overlay.find("#qlItemGroup").val();
-			const brand  = $overlay.find("#qlItemBrand").val();
+			const q = ($overlay.find("#qlItemSearch").val() || "").toLowerCase();
+			const group = $overlay.find("#qlItemGroup").val();
+			const brand = $overlay.find("#qlItemBrand").val();
 			const filtered = data.filter(i =>
-				(!q     || (i.name||"").toLowerCase().includes(q) || (i.code||"").toLowerCase().includes(q)) &&
+				(!q || (i.name || "").toLowerCase().includes(q) || (i.code || "").toLowerCase().includes(q)) &&
 				(!group || i.group === group) &&
 				(!brand || i.brand === brand)
 			);
-			if (!isRenewal) $body.css({ display:"flex", "flex-direction":"column", gap:"8px", "grid-template-columns":"" });
-			else            $body.css({ display:"block" });
+			if (!isRenewal) $body.css({ display: "flex", "flex-direction": "column", gap: "8px", "grid-template-columns": "" });
+			else $body.css({ display: "block" });
 			$body.html(renderGrid(filtered));
-			$body.find(".ql-item-card").off("click").on("click", function() {
-	            const id = parseInt($(this).data("iid"));
-	            selected.has(id) ? selected.delete(id) : selected.add(id);
-	            updateSel();
-	            renderBody();
-	        });
-			$body.find("[data-rid]").off("click").on("click", function(e) {
+			$body.find(".ql-item-card").off("click").on("click", function () {
+				const id = parseInt($(this).data("iid"));
+				selected.has(id) ? selected.delete(id) : selected.add(id);
+				updateSel();
+				renderBody();
+			});
+			$body.find("[data-rid]").off("click").on("click", function (e) {
 				if ($(e.target).is("input")) return;
 				const id = parseInt($(this).data("rid"));
 				selected.has(id) ? selected.delete(id) : selected.add(id);
@@ -3951,7 +3953,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				$(this).find("input[type=checkbox]").prop("checked", selected.has(id));
 				updateSel();
 			});
-			$body.find("input[type=checkbox]").off("change").on("change", function() {
+			$body.find("input[type=checkbox]").off("change").on("change", function () {
 				const id = parseInt($(this).closest("[data-rid]").data("rid"));
 				$(this).prop("checked") ? selected.add(id) : selected.delete(id);
 				$(this).closest("[data-rid]").toggleClass("ql-r-selected", selected.has(id));
@@ -3976,10 +3978,10 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					description: item.description || "",
 					renewal_status: type,           // ← type field
 					type: type,
-					qty:  Number(item.qty || 1),
-					uom:  item.uom || "Nos",
-					sp:   Number(item.sp || 0),
-					bp:   Number(item.bp || 0),
+					qty: Number(item.qty || 1),
+					uom: item.uom || "Nos",
+					sp: Number(item.sp || 0),
+					bp: Number(item.bp || 0),
 					discount: 0,
 					orc: false, commission_type: "", rate_value: 0,
 					renewId: item.renewId || "",
@@ -3992,9 +3994,9 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 	// ── Items table (Step 3) ────────────────────────────────
 	renderItemsTable() {
-		const me    = this;
+		const me = this;
 		const $wrap = me.$content.find("#qlItemsTbody");
- 
+
 		if (!me.wizardItems.length) {
 			$wrap.html(`<div style="text-align:center;padding:36px;color:#9ca3af;font-size:12px;">
 				<i class="ti ti-inbox" style="font-size:28px;display:block;margin-bottom:8px;"></i>
@@ -4003,35 +4005,35 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			me.calcTotals();
 			return;
 		}
- 
-		const typeLabel = { new:"New", renewal:"Renewal", additional:"Additional" };
-		const typeColor = { new:"#3b7ef8", renewal:"#16a34a", additional:"#d97706" };
-		const fmtINR    = n => Number(n||0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
- 
+
+		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
+		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706" };
+		const fmtINR = n => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 		let cards = "";
 		me.wizardItems.forEach((item, idx) => {
-			const disc        = Number(item.discount || 0);
-			const effSP       = Number(item.sp || 0) * (1 - disc/100);
-			const sa          = Number(item.qty||0) * effSP;
-			const rawSP       = Number(item.sp||0);
-			const marginPct   = rawSP > 0 ? (((rawSP - Number(item.bp||0)) / rawSP) * 100) : 0;
+			const disc = Number(item.discount || 0);
+			const effSP = Number(item.sp || 0) * (1 - disc / 100);
+			const sa = Number(item.qty || 0) * effSP;
+			const rawSP = Number(item.sp || 0);
+			const marginPct = rawSP > 0 ? (((rawSP - Number(item.bp || 0)) / rawSP) * 100) : 0;
 			const marginColor = marginPct > 20 ? "#16a34a" : marginPct > 5 ? "#d97706" : "#dc2626";
-			const marginAmt   = (rawSP - Number(item.bp||0)) * Number(item.qty||0);
-			const hasDesc     = item.description && String(item.description).replace(/<[^>]*>/g,"").trim().length > 0;
-			const orcOn       = !!item.orc;
+			const marginAmt = (rawSP - Number(item.bp || 0)) * Number(item.qty || 0);
+			const hasDesc = item.description && String(item.description).replace(/<[^>]*>/g, "").trim().length > 0;
+			const orcOn = !!item.orc;
 			// type comes from renewal_status (fallback to .type for in-memory items)
-			const itemType    = item.renewal_status || item.type || "new";
- 
+			const itemType = item.renewal_status || item.type || "new";
+
 			cards += `
 <div class="ql-item-card2 ql-drag-row" data-idx="${idx}" draggable="true">
 	<div class="ql-ic-row1">
 		<div class="ql-ic-grip" title="Drag to reorder"><i class="ti ti-grip-vertical"></i></div>
-		<div class="ql-ic-num">${idx+1}</div>
+		<div class="ql-ic-num">${idx + 1}</div>
 
 		<div class="ql-ic-item ql-ic-replace" data-idx="${idx}" title="Click to change item">
-			<div class="ql-ic-name">${me.escapeAttr(item.name||"—")}</div>
+			<div class="ql-ic-name">${me.escapeAttr(item.name || "—")}</div>
 			<div class="ql-ic-sub">
-				${item.code ? me.escapeAttr(item.code) : ""}${item.code && item.brand && item.brand!=="—" ? "  ·  " : ""}${item.brand && item.brand!=="—" ? me.escapeAttr(item.brand) : ""}${(item.code || (item.brand && item.brand!=="—")) ? "  ·  " : ""}<span style="color:${typeColor[itemType]||"#3b7ef8"};font-weight:700;">${typeLabel[itemType]||"New"}</span>${(itemType==="renewal"||itemType==="additional") && item.renewId ? `<span class="ql-ic-renewid"><i class="ti ti-refresh"></i> ${me.escapeAttr(item.renewId)}</span>` : ""}
+				${item.code ? me.escapeAttr(item.code) : ""}${item.code && item.brand && item.brand !== "—" ? "  ·  " : ""}${item.brand && item.brand !== "—" ? me.escapeAttr(item.brand) : ""}${(item.code || (item.brand && item.brand !== "—")) ? "  ·  " : ""}<span style="color:${typeColor[itemType] || "#3b7ef8"};font-weight:700;">${typeLabel[itemType] || "New"}</span>${(itemType === "renewal" || itemType === "additional") && item.renewId ? `<span class="ql-ic-renewid"><i class="ti ti-refresh"></i> ${me.escapeAttr(item.renewId)}</span>` : ""}
 			</div>
 		</div>
 
@@ -4050,8 +4052,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 		<div class="ql-ic-field" style="width:34px;align-items:center;margin-left:auto;">
 			<label class="ql-ic-label">Desc</label>
-			<button class="ql-ic-desc-btn ${hasDesc?"has-desc":""}" data-idx="${idx}" type="button" title="Edit description">
-				<i class="ti ${hasDesc?"ti-file-check":"ti-file-text"}"></i>
+			<button class="ql-ic-desc-btn ${hasDesc ? "has-desc" : ""}" data-idx="${idx}" type="button" title="Edit description">
+				<i class="ti ${hasDesc ? "ti-file-check" : "ti-file-text"}"></i>
 			</button>
 		</div>
 		<div class="ql-ic-field" style="width:34px;align-items:center;">
@@ -4063,7 +4065,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	</div>
 </div>`;
 		});
- 
+
 		$wrap.html(cards);
 		me.calcTotals();
 		me.initDragDrop();
@@ -4072,21 +4074,21 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 	bindItemCards() {
 		const me = this;
- 
+
 		const recompute = ($card, idx) => {
 			const qty = parseFloat($card.find(".ql-item-qty").val()) || 0;
-			const sp  = parseFloat($card.find(".ql-item-sp").val())  || 0;
-			const bp  = parseFloat($card.find(".ql-item-bp").val())  || 0;
+			const sp = parseFloat($card.find(".ql-item-sp").val()) || 0;
+			const bp = parseFloat($card.find(".ql-item-bp").val()) || 0;
 			const disc = Number(me.wizardItems[idx].discount || 0);
-			const sa = qty * sp * (1 - disc/100);
+			const sa = qty * sp * (1 - disc / 100);
 			const marginAmt = (sp - bp) * qty;
 			const marginPct = sp > 0 ? (((sp - bp) / sp) * 100) : 0;
-			const fmt = v => "₹" + Number(v||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+			const fmt = v => "₹" + Number(v || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 			$card.find(".ql-sa-cell").text(fmt(sa));
 			$card.find(".ql-margin-cell").text(fmt(marginAmt))
 				.css("color", marginPct > 20 ? "#16a34a" : marginPct > 5 ? "#d97706" : "#dc2626");
 		};
- 
+
 		// qty / sp / bp
 		me.$content.off("input.qlCard change.qlCard", "#qlItemsTbody .ql-item-qty, #qlItemsTbody .ql-item-sp, #qlItemsTbody .ql-item-bp")
 			.on("input.qlCard change.qlCard", "#qlItemsTbody .ql-item-qty, #qlItemsTbody .ql-item-sp, #qlItemsTbody .ql-item-bp", (e) => {
@@ -4094,8 +4096,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				const idx = parseInt($card.data("idx"));
 				if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
 				me.wizardItems[idx].qty = parseFloat($card.find(".ql-item-qty").val()) || 1;
-				me.wizardItems[idx].sp  = parseFloat($card.find(".ql-item-sp").val())  || 0;
-				
+				me.wizardItems[idx].sp = parseFloat($card.find(".ql-item-sp").val()) || 0;
+
 				recompute($card, idx);
 				me.calcTotals();
 				// flag if this item now differs from the opportunity
@@ -4106,7 +4108,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					$card.find(".ql-item-qty, .ql-item-sp").css("color", bad ? "#dc2626" : "");
 				}
 			});
- 
+
 		// ORC toggle
 		me.$content.off("change.qlCard", "#qlItemsTbody .ql-item-orc")
 			.on("change.qlCard", "#qlItemsTbody .ql-item-orc", (e) => {
@@ -4121,7 +4123,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					me.wizardItems[idx].rate_value = 0;
 				}
 			});
- 
+
 		// commission / rate
 		me.$content.off("input.qlCard change.qlCard", "#qlItemsTbody .ql-item-commission-type, #qlItemsTbody .ql-item-ratevalue")
 			.on("input.qlCard change.qlCard", "#qlItemsTbody .ql-item-commission-type, #qlItemsTbody .ql-item-ratevalue", (e) => {
@@ -4131,7 +4133,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				me.wizardItems[idx].commission_type = $card.find(".ql-item-commission-type").val() || "";
 				me.wizardItems[idx].rate_value = parseFloat($card.find(".ql-item-ratevalue").val()) || 0;
 			});
- 
+
 		// click item → replace
 		me.$content.off("click.qlCard", "#qlItemsTbody .ql-ic-replace")
 			.on("click.qlCard", "#qlItemsTbody .ql-ic-replace", (e) => {
@@ -4139,7 +4141,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
 				me.openItemPopup(me.wizardItems[idx].renewal_status || me.wizardItems[idx].type || "new");
 			});
- 
+
 		// description button → modal
 		me.$content.off("click.qlCard", "#qlItemsTbody .ql-ic-desc-btn")
 			.on("click.qlCard", "#qlItemsTbody .ql-ic-desc-btn", (e) => {
@@ -4148,14 +4150,14 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
 				me.openItemDescModal(idx);
 			});
- 
+
 		// delete
 		me.$content.off("click.qlCard", "#qlItemsTbody .ql-item-del-btn")
 			.on("click.qlCard", "#qlItemsTbody .ql-item-del-btn", (e) => {
 				e.stopPropagation();
 				const idx = parseInt($(e.currentTarget).data("idx"));
 				if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
-				const nm = me.wizardItems[idx].name || `Item ${idx+1}`;
+				const nm = me.wizardItems[idx].name || `Item ${idx + 1}`;
 				me._showDeleteConfirm(nm, () => {
 					me.wizardItems.splice(idx, 1);
 					me.renderItemsTable();
@@ -4167,8 +4169,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const me = this;
 		if (!me.wizardItems[idx]) return;
 		$("#qlDescModalOverlay").remove();
-		const itemName = me.wizardItems[idx].name || `Item ${idx+1}`;
- 
+		const itemName = me.wizardItems[idx].name || `Item ${idx + 1}`;
+
 		const $overlay = $(`
 		<div id="qlDescModalOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
@@ -4189,23 +4191,23 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			</div>
 		</div>`);
 		$("body").append($overlay);
- 
+
 		const ctrl = frappe.ui.form.make_control({
 			parent: $overlay.find("#qlDescEditorHost").get(0),
 			df: { fieldname: "ql_desc_modal", fieldtype: "Text Editor", label: "" },
 			render_input: true,
 		});
 		ctrl.set_value(me.wizardItems[idx].description || "");
- 
+
 		const close = () => $overlay.remove();
 		$overlay.on("click", "#qlDescClose, #qlDescCancel", close);
 		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) close(); });
 		$overlay.on("click", "#qlDescSave", () => {
 			me.wizardItems[idx].description = ctrl.get_value() || "";
-			const hasDesc = String(me.wizardItems[idx].description).replace(/<[^>]*>/g,"").trim().length > 0;
+			const hasDesc = String(me.wizardItems[idx].description).replace(/<[^>]*>/g, "").trim().length > 0;
 			const $btn = me.$content.find(`#qlItemsTbody .ql-ic-desc-btn[data-idx="${idx}"]`);
 			$btn.toggleClass("has-desc", hasDesc);
-			$btn.find("i").attr("class", `ti ${hasDesc?"ti-file-check":"ti-file-text"}`);
+			$btn.find("i").attr("class", `ti ${hasDesc ? "ti-file-check" : "ti-file-text"}`);
 			close();
 		});
 	}
@@ -4215,14 +4217,14 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		let totalSell = 0;
 		me.wizardItems.forEach((item, idx) => {
 			const $row = me.$content.find(`#qlItemsTbody [data-idx="${idx}"]`);
-			const qty  = parseFloat($row.find(".ql-item-qty").val()) || item.qty || 1;
-			const sp   = parseFloat($row.find(".ql-item-sp").val())  || item.sp  || 0;
+			const qty = parseFloat($row.find(".ql-item-qty").val()) || item.qty || 1;
+			const sp = parseFloat($row.find(".ql-item-sp").val()) || item.sp || 0;
 			const disc = item.discount || 0;
-			const sa   = qty * sp * (1 - disc / 100);
+			const sa = qty * sp * (1 - disc / 100);
 			totalSell += sa;
-			$row.find(".ql-sa-cell").text("₹" + Number(sa).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2}));
+			$row.find(".ql-sa-cell").text("₹" + Number(sa).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 		});
-		const fmt = n => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
+		const fmt = n => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		const totalQty = me.wizardItems.reduce((s, it, idx) =>
 			s + (parseFloat(me.$content.find(`#qlItemsTbody [data-idx="${idx}"] .ql-item-qty`).val()) || it.qty || 1), 0);
 		me.$content.find("#qlSumQtyLabel").text(totalQty % 1 === 0 ? totalQty : totalQty.toFixed(1));
@@ -4231,15 +4233,15 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	}
 
 	initDragDrop() {
-		const me    = this;
+		const me = this;
 		const $tbody = me.$content.find("#qlItemsTbody");
-		let dragIdx  = null;
-		$tbody.find(".ql-drag-row").each(function() {
-			const el  = this;
+		let dragIdx = null;
+		$tbody.find(".ql-drag-row").each(function () {
+			const el = this;
 			const idx = parseInt($(el).data("idx"));
-			el.addEventListener("dragstart", (e) => { dragIdx = idx; e.dataTransfer.effectAllowed = "move"; $(el).css("opacity","0.4"); });
-			el.addEventListener("dragend",   () => { $(el).css("opacity","1"); $tbody.find(".ql-drag-row").css("border-top",""); });
-			el.addEventListener("dragover",  (e) => { e.preventDefault(); $tbody.find(".ql-drag-row").css("border-top",""); if (parseInt($(el).data("idx")) !== dragIdx) $(el).css("border-top","2px solid #3b7ef8"); });
+			el.addEventListener("dragstart", (e) => { dragIdx = idx; e.dataTransfer.effectAllowed = "move"; $(el).css("opacity", "0.4"); });
+			el.addEventListener("dragend", () => { $(el).css("opacity", "1"); $tbody.find(".ql-drag-row").css("border-top", ""); });
+			el.addEventListener("dragover", (e) => { e.preventDefault(); $tbody.find(".ql-drag-row").css("border-top", ""); if (parseInt($(el).data("idx")) !== dragIdx) $(el).css("border-top", "2px solid #3b7ef8"); });
 			el.addEventListener("drop", (e) => {
 				e.preventDefault();
 				const dropIdx = parseInt($(el).data("idx"));
@@ -4256,16 +4258,16 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const me = this;
 		[...files].forEach(f => {
 			me.wizardFiles.push(f);
-			const ext  = f.name.split(".").pop().toLowerCase();
-			const imap = { pdf:"ti-file-type-pdf", doc:"ti-file-type-doc", docx:"ti-file-type-doc", xls:"ti-file-spreadsheet", xlsx:"ti-file-spreadsheet", png:"ti-photo", jpg:"ti-photo" };
+			const ext = f.name.split(".").pop().toLowerCase();
+			const imap = { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo" };
 			me.$content.find("#qlAttPreview").append(`
 				<div class="ql-att-item" data-fname="${me.escapeAttr(f.name)}">
-					<i class="ti ${imap[ext]||"ti-file"}" style="font-size:18px;color:#3b7ef8;flex-shrink:0;"></i>
+					<i class="ti ${imap[ext] || "ti-file"}" style="font-size:18px;color:#3b7ef8;flex-shrink:0;"></i>
 					<span style="font-size:11px;font-weight:500;color:#111827;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${me.escapeAttr(f.name)}</span>
 					<i class="ti ti-x" style="font-size:13px;color:#9ca3af;cursor:pointer;flex-shrink:0;" data-del-file="${me.escapeAttr(f.name)}"></i>
 				</div>`);
 		});
-		me.$content.on("click.qlNew", "[data-del-file]", function() {
+		me.$content.on("click.qlNew", "[data-del-file]", function () {
 			const name = $(this).data("delFile");
 			me.wizardFiles = me.wizardFiles.filter(f => f.name !== name);
 			$(this).closest(".ql-att-item").remove();
@@ -4280,7 +4282,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const item = items[idx];
 		if (!item) return;
 		$("#qlDIDescOverlay").remove();
-		const itemName = item.item_name || item.item_code || `Item ${idx+1}`;
+		const itemName = item.item_name || item.item_code || `Item ${idx + 1}`;
 
 		const $overlay = $(`
 		<div id="qlDIDescOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
@@ -4342,7 +4344,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	}
 
 	// Fetch tax_category + taxes_and_charges template from company + customer (GST territory)
-	
+
 	fetchDefaultTaxes() {
 		const me = this;
 		const customer = me.selectedCustomerDoc?.name || "";
@@ -4377,7 +4379,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				const taxes = (r.message && r.message.taxes) || [];
 				if (!taxes.length) { $box.hide().empty(); return; }
 
-				const fmt = n => "₹ " + Number(n||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+				const fmt = n => "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 				// Running total like standard ERPNext: each row's "Total" = net + cumulative taxes so far
 				let cumulativeTax = 0;
@@ -4386,17 +4388,17 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					const chargeType = t.charge_type || "On Net Total";
 					// Amount for this tax row
 					let amount = 0;
-					if (chargeType === "On Net Total")        amount = netTotal * rate / 100;
-					else if (chargeType === "Actual")          amount = Number(t.tax_amount || 0);
+					if (chargeType === "On Net Total") amount = netTotal * rate / 100;
+					else if (chargeType === "Actual") amount = Number(t.tax_amount || 0);
 					else if (chargeType === "On Previous Row Total") amount = (netTotal + cumulativeTax) * rate / 100;
-					else                                       amount = netTotal * rate / 100;
+					else amount = netTotal * rate / 100;
 
 					cumulativeTax += amount;
 					const rowTotal = netTotal + cumulativeTax;   // running total
 
 					return `
 						<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-							<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i+1}</td>
+							<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
 							<td style="padding:9px 10px;font-size:12px;color:#111827;font-weight:500;">${me.escapeAttr(chargeType)}</td>
 							<td style="padding:9px 10px;font-size:12px;color:#374151;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;">${me.escapeAttr(t.account_head || t.description || "—")}</td>
 							<td style="padding:9px 10px;font-size:12px;text-align:right;color:#374151;">${rate}</td>
@@ -4438,8 +4440,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	// Determine tax category + template from billing address GST state (like standard)
 	determineTaxFromAddress() {
 		const me = this;
-		const company    = me.$content.find("#qlFCompany").val().trim();
-		const addrName   = me.$content.find("#qlFAddress").val().trim();
+		const company = me.$content.find("#qlFCompany").val().trim();
+		const addrName = me.$content.find("#qlFAddress").val().trim();
 		if (!company || !addrName) return;
 
 		// 1) get billing address GST state
@@ -4506,11 +4508,11 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 
 	// Auto-fill tax category (In-State / Out-State) from GST states — like India Compliance
-	
+
 	autoSetTaxCategory() {
 		const me = this;
 		const billAddr = me.$content.find("#qlFAddress").val().trim();
-		const company  = me.$content.find("#qlFCompany").val().trim();
+		const company = me.$content.find("#qlFCompany").val().trim();
 		console.log("autoSetTaxCategory:", { billAddr, company });
 		if (!billAddr || !company) { console.log("  → missing billAddr or company, abort"); return; }
 
@@ -4544,7 +4546,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 	_gstStateCode(obj) {
 		if (!obj) return "";
 		if (obj.gst_state_number) return String(obj.gst_state_number).trim();
-		if (obj.gstin)            return String(obj.gstin).trim().substring(0, 2);
+		if (obj.gstin) return String(obj.gstin).trim().substring(0, 2);
 		return "";
 	}
 
@@ -4600,12 +4602,12 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				const terms = (r.message && r.message.terms) || [];
 				if (!terms.length) { $box.hide().empty(); return; }
 
-				const fmt = n => "₹ " + Number(n||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+				const fmt = n => "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 				const today = frappe.datetime.get_today();
 
 				const rows = terms.map((t, i) => {
 					const portion = Number(t.invoice_portion || 0);
-					const amount  = grandTotal * portion / 100;
+					const amount = grandTotal * portion / 100;
 					// due date = today + credit_days (simple estimate)
 					let dueDate = today;
 					if (t.credit_days) {
@@ -4614,7 +4616,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					}
 					return `
 						<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-							<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i+1}</td>
+							<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
 							<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(t.payment_term || t.description || "—")}</td>
 							<td style="padding:9px 10px;font-size:12px;color:#374151;">${me.escapeAttr(me.formatDate(dueDate))}</td>
 							<td style="padding:9px 10px;font-size:12px;text-align:right;color:#374151;">${portion}%</td>
@@ -4644,12 +4646,12 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 	_payComboConfig() {
 		return {
-			i:   { adv:100, del:0,   after:0,   permission:false },
-			ii:  { adv:0,   del:100, after:0,   permission:false },
-			iii: { adv:50,  del:25,  after:25,  permission:true  },
-			iv:  { adv:50,  del:50,  after:0,   permission:false },
-			v:   { adv:0,   del:0,   after:100, permission:true  },
-			vi:  { adv:0,   del:50,  after:50,  permission:true  },
+			i: { adv: 100, del: 0, after: 0, permission: false },
+			ii: { adv: 0, del: 100, after: 0, permission: false },
+			iii: { adv: 50, del: 25, after: 25, permission: true },
+			iv: { adv: 50, del: 50, after: 0, permission: false },
+			v: { adv: 0, del: 0, after: 100, permission: true },
+			vi: { adv: 0, del: 50, after: 50, permission: true },
 		};
 	}
 
@@ -4660,8 +4662,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const combos = me._payComboConfig();
 		const describe = (c) => {
 			const parts = [];
-			if (c.adv)   parts.push(`Advance ${c.adv}%`);
-			if (c.del)   parts.push(`On Delivery ${c.del}%`);
+			if (c.adv) parts.push(`Advance ${c.adv}%`);
+			if (c.del) parts.push(`On Delivery ${c.del}%`);
 			if (c.after) parts.push(`After Delivery ${c.after}%`);
 			return parts.join(" / ") + (c.permission ? "  (Approval)" : "");
 		};
@@ -4676,7 +4678,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const me = this;
 		const c = me._payComboConfig()[key];
 		if (!c) return;
-		me._payCombo    = key;
+		me._payCombo = key;
 		me._payApproved = false;   // reset approval whenever combo changes
 		me.renderPayCombos();
 		me.$content.find("#qlPayAfterDaysWrap").toggle(c.after > 0);
@@ -4736,7 +4738,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		const grandTotal = (me.wizardItems || []).reduce((s, it) =>
 			s + Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)), 0);
 		const today = frappe.datetime.get_today();
-		const fmt   = n => "₹ " + Number(n||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+		const fmt = n => "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		const milestones = me._buildPayMilestones(c, today, grandTotal);
 
 		// const rows = milestones.map((m, i) => `
@@ -4750,7 +4752,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 		const rows = milestones.map((m, i) => `
 			<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-				<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i+1}</td>
+				<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
 				<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(m.label)}</td>
 				<td style="padding:9px 10px;font-size:12px;color:#374151;">${m.credit_days > 0 ? m.credit_days + " days" : "0 (on invoice)"}</td>
 				<td style="padding:9px 10px;font-size:12px;color:#9ca3af;">—</td>
@@ -4797,31 +4799,31 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 	// ── Review (Step 4) ─────────────────────────────────────
 	buildReview() {
-		const me  = this;
-		const g   = id => (me.$content.find(id).val() || "—").trim();
+		const me = this;
+		const g = id => (me.$content.find(id).val() || "—").trim();
 		const totalSell = me.calcTotals();
-		const fmt = n => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
-		const subject     = g("#qlFSubject");
-		const customer    = g("#qlFCustomer");
-		const company     = g("#qlFCompany");
+		const fmt = n => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+		const subject = g("#qlFSubject");
+		const customer = g("#qlFCustomer");
+		const company = g("#qlFCompany");
 		const salesperson = g("#qlFSalesperson");
-		const validTill   = g("#qlFValidTill");
-		const payTerms    = g("#qlFPayTerms");
-		const taxes       = g("#qlFTaxes");
-		const address     = g("#qlFAddress");
+		const validTill = g("#qlFValidTill");
+		const payTerms = g("#qlFPayTerms");
+		const taxes = g("#qlFTaxes");
+		const address = g("#qlFAddress");
 		const shipAddress = g("#qlFShipAddress");
 		const compAddress = g("#qlFCompanyAddress");
-		const terms       = g("#qlFTerms");
-		const colors = ["#3b7ef8","#16a34a","#d97706","#7c3aed","#dc2626"];
+		const terms = g("#qlFTerms");
+		const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626"];
 
 		const contactsHTML = me.wizardContacts.length
 			? me.wizardContacts.map((c, i) => {
-				const av  = (c.name||"?")[0].toUpperCase();
+				const av = (c.name || "?")[0].toUpperCase();
 				const clr = colors[i % colors.length];
 				return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.06);">
 					<div style="width:36px;height:36px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:14px;font-weight:700;color:${clr};flex-shrink:0;">${av}</div>
 					<div style="flex:1;min-width:0;">
-						<div style="font-weight:600;font-size:13px;color:#111827;">${me.escapeAttr(c.name||"—")}</div>
+						<div style="font-weight:600;font-size:13px;color:#111827;">${me.escapeAttr(c.name || "—")}</div>
 						${c.email ? `<div style="font-size:12px;color:#3b7ef8;margin-top:2px;"><i class="ti ti-mail" style="font-size:11px;margin-right:4px;color:#9ca3af;"></i>${me.escapeAttr(c.email)}</div>` : ""}
 						${c.phone ? `<div style="font-size:12px;color:#374151;margin-top:2px;"><i class="ti ti-device-mobile" style="font-size:11px;margin-right:4px;color:#9ca3af;"></i>${me.escapeAttr(c.phone)}</div>` : ""}
 					</div>
@@ -4829,8 +4831,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 			}).join("")
 			: '<div style="padding:16px;text-align:center;color:#9ca3af;font-size:12px;">No contacts added</div>';
 
-		const typeCls   = { new:"ql-type-new", renewal:"ql-type-renewal", additional:"ql-type-additional" };
-		const typeLabel = { new:"New", renewal:"Renewal", additional:"Additional" };
+		const typeCls = { new: "ql-type-new", renewal: "ql-type-renewal", additional: "ql-type-additional" };
+		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
 		const itemsHTML = me.wizardItems.length
 			? `<table style="width:100%;border-collapse:collapse;font-size:12px;">
 				<thead><tr style="background:#f8fafc;">
@@ -4842,17 +4844,17 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					<th style="padding:7px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Amount</th>
 				</tr></thead>
 				<tbody>${me.wizardItems.map((item, i) => {
-					const sp  = item.sp * (1 - (item.discount||0)/100);
-					const amt = item.qty * sp;
-					return `<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-						<td style="padding:8px 10px;color:#9ca3af;font-size:11px;">${i+1}</td>
-						<td style="padding:8px 10px;"><div style="font-weight:600;color:#111827;">${me.escapeAttr(item.name)}</div>${item.code?`<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(item.code)}</div>`:""}</td>
-						<td style="padding:8px 10px;"><span class="ql-type-badge ${typeCls[item.type]||"ql-type-new"}">${typeLabel[item.type]||"New"}</span></td>
+				const sp = item.sp * (1 - (item.discount || 0) / 100);
+				const amt = item.qty * sp;
+				return `<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
+						<td style="padding:8px 10px;color:#9ca3af;font-size:11px;">${i + 1}</td>
+						<td style="padding:8px 10px;"><div style="font-weight:600;color:#111827;">${me.escapeAttr(item.name)}</div>${item.code ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(item.code)}</div>` : ""}</td>
+						<td style="padding:8px 10px;"><span class="ql-type-badge ${typeCls[item.type] || "ql-type-new"}">${typeLabel[item.type] || "New"}</span></td>
 						<td style="padding:8px 10px;text-align:right;">${item.qty}</td>
-						<td style="padding:8px 10px;text-align:right;">₹${sp.toLocaleString("en-IN",{minimumFractionDigits:2})}</td>
-						<td style="padding:8px 10px;text-align:right;font-weight:600;">₹${amt.toLocaleString("en-IN",{minimumFractionDigits:2})}</td>
+						<td style="padding:8px 10px;text-align:right;">₹${sp.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+						<td style="padding:8px 10px;text-align:right;font-weight:600;">₹${amt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
 					</tr>`;
-				}).join("")}</tbody>
+			}).join("")}</tbody>
 				<tfoot><tr style="background:#f8fafc;">
 					<td colspan="5" style="padding:10px;text-align:right;font-weight:700;font-size:13px;color:#111827;">Grand Total</td>
 					<td style="padding:10px;text-align:right;font-weight:700;font-size:15px;color:#3b7ef8;font-family:Syne,sans-serif;">${fmt(totalSell)}</td>
@@ -4867,22 +4869,22 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 				<div style="font-family:Syne,sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">${me.escapeAttr(subject !== "—" ? subject : customer)}</div>
 				<div style="display:flex;gap:24px;flex-wrap:wrap;font-size:12px;opacity:.85;">
 					<span><i class="ti ti-building-store" style="margin-right:4px;"></i>${me.escapeAttr(customer)}</span>
-					${validTill   !== "—" ? `<span><i class="ti ti-calendar-due" style="margin-right:4px;"></i>Valid till ${me.escapeAttr(validTill)}</span>` : ""}
+					${validTill !== "—" ? `<span><i class="ti ti-calendar-due" style="margin-right:4px;"></i>Valid till ${me.escapeAttr(validTill)}</span>` : ""}
 					${salesperson !== "—" ? `<span><i class="ti ti-user-check" style="margin-right:4px;"></i>${me.escapeAttr(salesperson)}</span>` : ""}
 				</div>
 			</div>
 			<!-- Quotation details card -->
 			<div class="ql-review-card">
 				<div class="ql-review-card-title">Quotation Details</div>
-				${subject     !== "—" ? `<div class="ql-review-row"><span>Subject</span><span>${me.escapeAttr(subject)}</span></div>` : ""}
+				${subject !== "—" ? `<div class="ql-review-row"><span>Subject</span><span>${me.escapeAttr(subject)}</span></div>` : ""}
 				<div class="ql-review-row"><span>Customer</span><span>${me.escapeAttr(customer)}</span></div>
-				${company     !== "—" ? `<div class="ql-review-row"><span>Company</span><span>${me.escapeAttr(company)}</span></div>` : ""}
+				${company !== "—" ? `<div class="ql-review-row"><span>Company</span><span>${me.escapeAttr(company)}</span></div>` : ""}
 				${salesperson !== "—" ? `<div class="ql-review-row"><span>Salesperson</span><span>${me.escapeAttr(salesperson)}</span></div>` : ""}
-				${validTill   !== "—" ? `<div class="ql-review-row"><span>Valid Till</span><span>${me.escapeAttr(validTill)}</span></div>` : ""}
-				${payTerms    !== "—" ? `<div class="ql-review-row"><span>Payment Terms</span><span>${me.escapeAttr(payTerms)}</span></div>` : ""}
-				${terms       !== "—" ? `<div class="ql-review-row"><span>Terms &amp; Conditions</span><span>${me.escapeAttr(terms)}</span></div>` : ""}
-				${taxes       !== "—" ? `<div class="ql-review-row"><span>Taxes &amp; Charges</span><span>${me.escapeAttr(taxes)}</span></div>` : ""}
-				${address     !== "—" ? `<div class="ql-review-row"><span>Customer Address</span><span>${me.escapeAttr(address)}</span></div>` : ""}
+				${validTill !== "—" ? `<div class="ql-review-row"><span>Valid Till</span><span>${me.escapeAttr(validTill)}</span></div>` : ""}
+				${payTerms !== "—" ? `<div class="ql-review-row"><span>Payment Terms</span><span>${me.escapeAttr(payTerms)}</span></div>` : ""}
+				${terms !== "—" ? `<div class="ql-review-row"><span>Terms &amp; Conditions</span><span>${me.escapeAttr(terms)}</span></div>` : ""}
+				${taxes !== "—" ? `<div class="ql-review-row"><span>Taxes &amp; Charges</span><span>${me.escapeAttr(taxes)}</span></div>` : ""}
+				${address !== "—" ? `<div class="ql-review-row"><span>Customer Address</span><span>${me.escapeAttr(address)}</span></div>` : ""}
 				${shipAddress !== "—" ? `<div class="ql-review-row"><span>Shipping Address</span><span>${me.escapeAttr(shipAddress)}</span></div>` : ""}
 				${compAddress !== "—" ? `<div class="ql-review-row"><span>Company Address</span><span>${me.escapeAttr(compAddress)}</span></div>` : ""}
 				<div class="ql-review-row"><span>Attachments</span><span>${me.wizardFiles.length} file(s)</span></div>
@@ -4917,7 +4919,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					args: { doctype: "Customer", filters: { name: partyName }, fieldname: "gst_category" },
 				});
 				if (gc.message && gc.message.gst_category) gstCategory = gc.message.gst_category;
-			} catch (e) {}
+			} catch (e) { }
 		}
 
 		// categories that should NOT charge GST
@@ -4937,32 +4939,32 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					args: { doctype: "Sales Taxes and Charges Template", name: taxesTemplate },
 				});
 				taxRows = (tr.message && tr.message.taxes || []).map(t => ({
-					charge_type:  t.charge_type,
+					charge_type: t.charge_type,
 					account_head: t.account_head,
-					description:  t.description,
-					rate:         t.rate,
-					cost_center:  t.cost_center,
+					description: t.description,
+					rate: t.rate,
+					cost_center: t.cost_center,
 					included_in_print_rate: t.included_in_print_rate,
 				}));
-			} catch (e) {}
+			} catch (e) { }
 		}
 
-		const contacts       = (me.wizardContacts || []).filter(c => c && (c.name || c.docname));
+		const contacts = (me.wizardContacts || []).filter(c => c && (c.name || c.docname));
 		const pocIdx = Number.isFinite(me.wizardPocIndex) ? me.wizardPocIndex : 0;
 		const primaryContact = contacts[pocIdx] || contacts.find(c => c.docname) || contacts[0] || null;
 
 		// build contact_list rows (user_name = Contact docname, poc flag)
 		const contactList = contacts.map((c, i) => ({
-			user_name:   c.docname || "",
-			email_id:    c.email || "",
-			mobile_no:   c.phone || "",
+			user_name: c.docname || "",
+			email_id: c.email || "",
+			mobile_no: c.phone || "",
 			designation: c.role || "",
-			poc:         (i === pocIdx) ? 1 : 0,
+			poc: (i === pocIdx) ? 1 : 0,
 		}));
 
-		const $sp       = me.$content.find("#qlFSalesperson");
+		const $sp = me.$content.find("#qlFSalesperson");
 		const spDocname = ($sp.attr("data-docname") || "").trim() || ($sp.val() || "").trim();
-		
+
 		// sales team — from opportunity prefill, else from salesperson field
 		let salesTeam = Array.isArray(me._quoteSalesTeam) ? me._quoteSalesTeam : [];
 		if (!salesTeam.length) {
@@ -4972,8 +4974,8 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		}
 
 		const validTill = me.$content.find("#qlFValidTill").val().trim();
-		const subject   = me.$content.find("#qlFSubject").val().trim();
-		const payTerms  = me.$content.find("#qlFPayTerms").val().trim();
+		const subject = me.$content.find("#qlFSubject").val().trim();
+		const payTerms = me.$content.find("#qlFPayTerms").val().trim();
 		// ── Custom payment-terms combo → payment_schedule rows ──
 		const payCombo = me._payComboConfig()[me._payCombo];
 		if (me._payCombo && payCombo && payCombo.permission && !me._payApproved) {
@@ -5014,27 +5016,27 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 		// }
 
 		let paymentSchedule = [];
-				
+
 		if (me._payCombo && payCombo) {
 			const baseDate = new Date().toISOString().split("T")[0];
 			const grandForSchedule = (me.wizardItems || []).reduce((s, it) =>
 				s + Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)), 0);
 			paymentSchedule = me._buildPayMilestones(payCombo, baseDate, grandForSchedule).map(m => ({
-				description:         m.label,
-				due_date_based_on:   "Day(s) after invoice date",
-				credit_days:         m.credit_days,
-				due_date:            frappe.datetime.add_days(baseDate, Number(m.credit_days || 0)),
-				invoice_portion:     m.portion,
-				payment_amount:      m.amount,
+				description: m.label,
+				due_date_based_on: "Day(s) after invoice date",
+				credit_days: m.credit_days,
+				due_date: frappe.datetime.add_days(baseDate, Number(m.credit_days || 0)),
+				invoice_portion: m.portion,
+				payment_amount: m.amount,
 			}));
 		}
 
 
-		const taxes     = me.$content.find("#qlFTaxes").val().trim();
-		const address   = me.$content.find("#qlFAddress").val().trim();
-		const shipAddr  = me.$content.find("#qlFShipAddress").val().trim();
-		const compAddr  = me.$content.find("#qlFCompanyAddress").val().trim();
-		const terms     = me.$content.find("#qlFTerms").val().trim();
+		const taxes = me.$content.find("#qlFTaxes").val().trim();
+		const address = me.$content.find("#qlFAddress").val().trim();
+		const shipAddr = me.$content.find("#qlFShipAddress").val().trim();
+		const compAddr = me.$content.find("#qlFCompanyAddress").val().trim();
+		const terms = me.$content.find("#qlFTerms").val().trim();
 
 
 		// // ── Payment terms combo: approval gate + schedule rows ──
@@ -5061,7 +5063,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 		const termsTemplate = me.$content.find("#qlFTerms").val().trim();
 
-		
+
 
 		// fetch terms text from the template
 		let termsText = "";
@@ -5072,7 +5074,7 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 					args: { doctype: "Terms and Conditions", name: termsTemplate },
 				});
 				termsText = (tt.message && (tt.message.terms || "")) || "";
-			} catch (e) {}
+			} catch (e) { }
 		}
 
 
@@ -5081,63 +5083,63 @@ _renderCustomerDropdown($dd, rows, spMap, itemClass,$input) {
 
 
 		const items = (me.wizardItems || []).map(it => ({
-			item_code:       it.code  || "",
-			item_name:       it.name  || "",
-			description:     it.description || it.name || "",
-			qty:             Number(it.qty || 0),
-			uom:             it.uom || "Nos",
-			rate:            Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)),
-			amount:          Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)),
+			item_code: it.code || "",
+			item_name: it.name || "",
+			description: it.description || it.name || "",
+			qty: Number(it.qty || 0),
+			uom: it.uom || "Nos",
+			rate: Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)),
+			amount: Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)),
 			item_tax_template: "",          // ← don't take item's tax template
-			item_tax_rate:     "{}",        // ← clear item tax rate
-			renewal_status:  it.renewal_status || it.type || "new",   // ← type field (label "Type")
+			item_tax_rate: "{}",        // ← clear item tax rate
+			renewal_status: it.renewal_status || it.type || "new",   // ← type field (label "Type")
 			renewal_status: ((it.renewal_status || it.type || "new").charAt(0).toUpperCase() + (it.renewal_status || it.type || "new").slice(1)),
-			orc:             it.orc ? 1 : 0,
+			orc: it.orc ? 1 : 0,
 			commission_type: it.commission_type || "",
-			rate_value:      Number(it.rate_value || 0),
+			rate_value: Number(it.rate_value || 0),
 			// spq_rate / bp if the Quotation Item has a buying-price field — add here
-			prevdoc_doctype:   "Opportunity",  
-			prevdoc_docname:   me.fromOpportunity || "",   // ← source opportunity
-			opportunity_item:  it._oppItemName || "",       // ← source opp item row
-			price_list_rate:   Number(it.sp || 0),     // ← set price list rate to your rate
+			prevdoc_doctype: "Opportunity",
+			prevdoc_docname: me.fromOpportunity || "",   // ← source opportunity
+			opportunity_item: it._oppItemName || "",       // ← source opp item row
+			price_list_rate: Number(it.sp || 0),     // ← set price list rate to your rate
 		}));
 
 		const doc = {
-			doctype:                    "Quotation",
-			quotation_to:               "Customer",
-			party_name:                 partyName,
-			customer_name:              me.$content.find("#qlFCustomer").val(),
-			subject:                    subject || me.$content.find("#qlFCustomer").val(),
-			title:                      subject || me.$content.find("#qlFCustomer").val(),
-			company:                    me.$content.find("#qlFCompany").val(),
-			transaction_date:           new Date().toISOString().split("T")[0],
-			valid_till:                 validTill || "",
-			
-			payment_terms_template:     "",
-			payment_schedule:           paymentSchedule,
-			
-			
-			customer_address:           address   || "",
-			shipping_address_name:      shipAddr  || "",
-			company_address:            compAddr  || "",
-			opportunity:                me.fromOpportunity || "",
-			contact_person:             primaryContact?.docname || "",
-			contact_email:              primaryContact?.email   || "",
-			contact_list:               contactList,
-			sales_team:                 salesTeam,
-			
-			taxes:              taxRows,           // ← actual tax rows
-			tc_name:            termsTemplate || "",
-			terms:              termsText,          // ← actual terms text
-			gst_category:       gstCategory,
-			tax_category:       skipTax ? "" : (me._quoteTaxCategory || ""),
-			taxes_and_charges:  finalTaxTemplate,      // empty for SEZ
-			
-			
-			
+			doctype: "Quotation",
+			quotation_to: "Customer",
+			party_name: partyName,
+			customer_name: me.$content.find("#qlFCustomer").val(),
+			subject: subject || me.$content.find("#qlFCustomer").val(),
+			title: subject || me.$content.find("#qlFCustomer").val(),
+			company: me.$content.find("#qlFCompany").val(),
+			transaction_date: new Date().toISOString().split("T")[0],
+			valid_till: validTill || "",
+
+			payment_terms_template: "",
+			payment_schedule: paymentSchedule,
+
+
+			customer_address: address || "",
+			shipping_address_name: shipAddr || "",
+			company_address: compAddr || "",
+			opportunity: me.fromOpportunity || "",
+			contact_person: primaryContact?.docname || "",
+			contact_email: primaryContact?.email || "",
+			contact_list: contactList,
+			sales_team: salesTeam,
+
+			taxes: taxRows,           // ← actual tax rows
+			tc_name: termsTemplate || "",
+			terms: termsText,          // ← actual terms text
+			gst_category: gstCategory,
+			tax_category: skipTax ? "" : (me._quoteTaxCategory || ""),
+			taxes_and_charges: finalTaxTemplate,      // empty for SEZ
+
+
+
 			ignore_pricing_rule: 1,        // ← don't apply pricing rules
-			
-			
+
+
 			items,
 		};
 

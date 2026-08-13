@@ -1533,7 +1533,6 @@ window.renderUserTodayKPIs = function (data) {
         kpiVal.style.marginTop = "10px";
         kpiVal.style.fontSize = "24px";
         kpiVal.style.fontWeight = "800";
-        kpiVal.style.fontFamily = "'Syne'";
         kpiVal.textContent = count;
 
         const kpiLabel = document.createElement("div");

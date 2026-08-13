@@ -101,7 +101,7 @@ class contactlistpage {
 		this.wrapper = wrapper;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
-			title: '',
+			title: 'Contact List',
 			single_column: true
 		});
 		this.pageSize = 20;
@@ -155,7 +155,15 @@ class contactlistpage {
 		this.show_detail_view(route[1]);
 	}
 
+	setPageTitle(title) {
+		document.title = title;
+		if (this.page && typeof this.page.set_title === "function") {
+			this.page.set_title(title);
+		}
+	}
+
 	async show_list_view() {
+		this.setPageTitle('Contact List');
 		this.showView('list');
 		this.closeWiz();
 		this.restore_filters();
@@ -163,12 +171,14 @@ class contactlistpage {
 	}
 
 	show_new_view() {
+		this.setPageTitle('New Contact');
 		this.showView('new');
 		this.openWiz();
 	}
 
 	show_detail_view(contact_name) {
 		const self = this;
+		self.setPageTitle(contact_name);
 		self.showView('detail');
 		self.closeWiz();
 		frappe.call({
@@ -198,6 +208,26 @@ class contactlistpage {
 		const full_name = param.get("full_name") || "";
 		const company_name = param.get("company_name") || "";
 		const status = param.get("status") || "";
+		const filtersParam = param.get("filters") || "";
+
+		if (filtersParam) {
+			try {
+				const decoded = decodeURIComponent(filtersParam);
+				const parsed = JSON.parse(decoded);
+				if (Array.isArray(parsed)) {
+					this.saved_filters = parsed;
+				}
+			} catch (e) {
+				try {
+					const parsed = JSON.parse(filtersParam);
+					if (Array.isArray(parsed)) {
+						this.saved_filters = parsed;
+					}
+				} catch (err) {
+					console.warn("Error parsing filters from URL:", err);
+				}
+			}
+		}
 
 		this.active_filters = { contact_id, full_name, company_name, status };
 
@@ -215,6 +245,12 @@ class contactlistpage {
 			statSelect.value = status;
 			this.syncPlaceholder(statSelect);
 		}
+
+		const $filterBtn = $('#open-filters');
+		if ($filterBtn.length) {
+			const count = this.saved_filters ? this.saved_filters.length : 0;
+			$filterBtn.find('.button-label').text(count > 0 ? `Filter (${count})` : 'Filter');
+		}
 	}
 
 	update_url_filters() {
@@ -230,6 +266,12 @@ class contactlistpage {
 			full_name ? url.searchParams.set("full_name", full_name) : url.searchParams.delete("full_name");
 			company_name ? url.searchParams.set("company_name", company_name) : url.searchParams.delete("company_name");
 			status ? url.searchParams.set("status", status) : url.searchParams.delete("status");
+
+			if (this.saved_filters && this.saved_filters.length > 0) {
+				url.searchParams.set("filters", JSON.stringify(this.saved_filters));
+			} else {
+				url.searchParams.delete("filters");
+			}
 
 			window.history.replaceState({}, "", url.toString());
 		} catch (err) {
@@ -435,6 +477,9 @@ class contactlistpage {
 
 	render_detail(d) {
 		this.active_contact = d;
+		if (d && (d.full_name || d.name)) {
+			this.setPageTitle(d.full_name || d.name);
+		}
 
 		const av = document.getElementById('det-av');
 		av.replaceChildren();
@@ -719,7 +764,8 @@ class contactlistpage {
 			{ label: 'Designation', value: d.designation, key: 'designation' },
 			{ label: 'Status', value: d.status, key: 'status' },
 			{ label: 'Date of Birth', value: d.date_of_birth, key: 'date_of_birth' },
-			{ label: 'Location', value: d.location, key: 'location' },
+			{ label: 'Address', value: d.address, key: 'address' },
+			{ label: 'User', value: d.user, key: 'user' },
 			{ label: 'LinkedIn', value: d.custom_linked_in, key: 'custom_linked_in' }
 		];
 
@@ -739,13 +785,14 @@ class contactlistpage {
 
 		const addressContainer = document.getElementById('det-address');
 		addressContainer.replaceChildren();
-		if (d.address) {
+		const fullAddress = d.address_display || d.address;
+		if (fullAddress) {
 			const lblDiv = document.createElement('div');
 			lblDiv.className = 'lbl';
 			lblDiv.textContent = 'Linked Address';
 			addressContainer.appendChild(lblDiv);
 			
-			const addrText = document.createTextNode(d.address);
+			const addrText = document.createTextNode(fullAddress);
 			addressContainer.appendChild(addrText);
 		} else {
 			addressContainer.textContent = 'No address linked.';
@@ -771,8 +818,9 @@ class contactlistpage {
 			department: d.department,
 			company_name: d.company_name,
 			status: d.status,
+			user: d.user,
+			address: d.address,
 			custom_linked_in: d.custom_linked_in,
-			location: d.location,
 			date_of_birth: d.date_of_birth,
 			is_primary_contact: d.is_primary_contact,
 			is_billing_contact: d.is_billing_contact,
@@ -939,9 +987,13 @@ class contactlistpage {
 				title: 'Date of Birth',
 				fields: [{ fieldtype: 'Date', label: 'Date of Birth', fieldname: 'date_of_birth' }]
 			},
-			location: {
-				title: 'Location',
-				fields: [{ fieldtype: 'Data', label: 'Location', fieldname: 'location' }]
+			address: {
+				title: 'Address',
+				fields: [{ fieldtype: 'Link', label: 'Address', fieldname: 'address', options: 'Address' }]
+			},
+			user: {
+				title: 'User',
+				fields: [{ fieldtype: 'Link', label: 'User', fieldname: 'user', options: 'User' }]
 			},
 			custom_linked_in: {
 				title: 'LinkedIn',
@@ -1074,7 +1126,8 @@ class contactlistpage {
 		const gender = document.getElementById("cm-gender").value;
 		const linkedin = document.getElementById("cm-linkedin").value.trim();
 		const dob = document.getElementById("cm-dob").value;
-		const location = document.getElementById("cm-location").value.trim();
+		const address = document.getElementById("cm-address") ? document.getElementById("cm-address").value.trim() : "";
+		const user = document.getElementById("cm-user") ? document.getElementById("cm-user").value.trim() : "";
 		const isPrimary = document.getElementById("cm-is-primary").checked;
 		const isBilling = document.getElementById("cm-is-billing").checked;
 		const companyName = document.getElementById("cm-company-name").value.trim();
@@ -1130,7 +1183,7 @@ class contactlistpage {
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Designation:</span> <strong style="color: var(--ct-ink);">${designation || "—"}</strong></div>
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Department:</span> <strong style="color: var(--ct-ink);">${department || "—"}</strong></div>
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Gender:</span> <strong style="color: var(--ct-ink);">${gender || "—"}</strong></div>
-						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Location:</span> <strong style="color: var(--ct-ink);">${location || "—"}</strong></div>
+						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Address:</span> <strong style="color: var(--ct-ink);">${address || "—"}</strong></div>
 						<div style="display: flex; justify-content: space-between; padding-bottom: 2px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">DOB:</span> <strong style="color: var(--ct-ink);">${dob || "—"}</strong></div>
 					</div>
 				</div>
@@ -1143,6 +1196,7 @@ class contactlistpage {
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Primary Contact:</span> <strong style="color: var(--ct-ink);">${isPrimary ? "Yes" : "No"}</strong></div>
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Billing Contact:</span> <strong style="color: var(--ct-ink);">${isBilling ? "Yes" : "No"}</strong></div>
 						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">Linked To:</span> <span style="color: var(--ct-ink); max-width: 180px; text-align: right; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;" title="${linksText}">${linksText}</span></div>
+						<div style="display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ct-line); padding-bottom: 4px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">User:</span> <strong style="color: var(--ct-ink);">${user || "—"}</strong></div>
 						<div style="display: flex; justify-content: space-between; padding-bottom: 2px;"><span style="color: var(--ct-ink-soft); font-weight: 500;">LinkedIn:</span> <strong style="color: var(--ct-ink); word-break: break-all;">${linkedin || "—"}</strong></div>
 					</div>
 				</div>
@@ -1172,7 +1226,8 @@ class contactlistpage {
 		const status = document.getElementById('cm-status').value;
 		const gender = document.getElementById('cm-gender').value;
 		const date_of_birth = document.getElementById('cm-dob').value;
-		const location = document.getElementById('cm-location').value.trim();
+		const address = document.getElementById('cm-address') ? document.getElementById('cm-address').value.trim() : '';
+		const user = document.getElementById('cm-user') ? document.getElementById('cm-user').value.trim() : '';
 		const custom_linked_in = document.getElementById('cm-linkedin').value.trim();
 		const is_primary_contact = document.getElementById('cm-is-primary').checked ? 1 : 0;
 		const is_billing_contact = document.getElementById('cm-is-billing').checked ? 1 : 0;
@@ -1195,7 +1250,7 @@ class contactlistpage {
 
 		const payload = {
 			salutation, gender, first_name, last_name, designation, department, company_name,
-			status, custom_linked_in, location, date_of_birth,
+			status, custom_linked_in, user, address, date_of_birth,
 			is_primary_contact, is_billing_contact,
 			emails: this.contactEmails,
 			phones: this.contactPhones.map(p => ({
@@ -1353,7 +1408,10 @@ class contactlistpage {
 				return;
 			}
 
+			let popover_wrapper = document.createElement('div');
 			let popover_content = $('<div class="filter-area">');
+			popover_wrapper.appendChild(popover_content[0]);
+
 			await frappe.model.with_doctype('Contact');
 			filter_group = new frappe.ui.FilterGroup({
 				parent: popover_content,
@@ -1373,7 +1431,7 @@ class contactlistpage {
 			function isDatepickerNode(node) {
 				if (!node) return false;
 				return !!node.closest && !!node.closest(
-					'.flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker'
+					'.flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .datepickers-container, .datepicker--cell, .datepicker--nav, .datepicker--nav-title, .datepicker--nav-action, .datepicker--buttons, .datepicker--button'
 				);
 			}
 
@@ -1388,7 +1446,14 @@ class contactlistpage {
 						n.classList.contains('datepicker') ||
 						n.classList.contains('bootstrap-datetimepicker-widget') ||
 						n.classList.contains('pika-single') ||
-						n.classList.contains('daterangepicker')
+						n.classList.contains('daterangepicker') ||
+						n.classList.contains('datepickers-container') ||
+						n.classList.contains('datepicker--cell') ||
+						n.classList.contains('datepicker--nav') ||
+						n.classList.contains('datepicker--nav-title') ||
+						n.classList.contains('datepicker--nav-action') ||
+						n.classList.contains('datepicker--buttons') ||
+						n.classList.contains('datepicker--button')
 					)));
 				lastDownInsidePopover = inside || clickedDatepicker;
 				lastDownOnRemove = onRemove;
@@ -1451,10 +1516,16 @@ class contactlistpage {
 				closePopover($btn);
 			});
 
+			// Clean up any stale popover instance/data before initializing a new popover
+			try { $btn.popover('dispose'); } catch (err) {}
+			$btn.removeData('bs.popover');
+			$btn.removeData('popover');
+			$('.filter-popover').remove();
+
 			$btn.popover({
 				html: true,
 				placement: 'bottom',
-				content: popover_content,
+				content: function() { return popover_content[0]; },
 				trigger: 'manual',
 				container: document.body,
 				template: `
@@ -1494,7 +1565,14 @@ class contactlistpage {
 						node.classList.contains('datepicker') ||
 						node.classList.contains('bootstrap-datetimepicker-widget') ||
 						node.classList.contains('pika-single') ||
-						node.classList.contains('daterangepicker')
+						node.classList.contains('daterangepicker') ||
+						node.classList.contains('datepickers-container') ||
+						node.classList.contains('datepicker--cell') ||
+						node.classList.contains('datepicker--nav') ||
+						node.classList.contains('datepicker--nav-title') ||
+						node.classList.contains('datepicker--nav-action') ||
+						node.classList.contains('datepicker--buttons') ||
+						node.classList.contains('datepicker--button')
 					))) return true;
 				}
 				if (isDatepickerNode(event.target)) return true;
