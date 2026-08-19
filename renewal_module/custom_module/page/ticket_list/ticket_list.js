@@ -278,7 +278,7 @@ const SLA_MAP = {
 };
 
 let currentFilter = 'all';
-let activeTicketType = (typeof localStorage !== "undefined" && localStorage.getItem("ticket_list_active_tab")) || 'External';
+let activeTicketType = '';
 let selectedTicketId = null;
 let workTimerInterval = null;
 let shiftMonitorInterval = null;
@@ -530,6 +530,8 @@ async function applyStatusFilterImmediately() {
 	else newUrl.searchParams.delete("priority");
 	if (workingAgentVals.length) newUrl.searchParams.set("working_agent", workingAgentVals.join(","));
 	else newUrl.searchParams.delete("working_agent");
+	if (activeTicketType) newUrl.searchParams.set("ticket_type", activeTicketType);
+	else newUrl.searchParams.delete("ticket_type");
 	if (filtersEncoded) newUrl.searchParams.set("filters", filtersEncoded);
 	window.history.replaceState({}, "", newUrl.toString());
 }
@@ -729,6 +731,11 @@ async function applyWorkingAgentFilterImmediately() {
 		newUrl.searchParams.set("working_agent", selectedAgents.join(","));
 	} else {
 		newUrl.searchParams.delete("working_agent");
+	}
+	if (activeTicketType) {
+		newUrl.searchParams.set("ticket_type", activeTicketType);
+	} else {
+		newUrl.searchParams.delete("ticket_type");
 	}
 	if (filtersEncoded) {
 		newUrl.searchParams.set("filters", filtersEncoded);
@@ -988,6 +995,7 @@ function bindFilterEvents() {
 	const statusFilter = document.getElementById("filterstatus");
 	const priorityFilter = document.getElementById("filterPriority");
 	const workingAgentFilter = document.getElementById("filterworkingagent");
+	const ticketTypeFilter = document.getElementById("filterTicketType");
 	const filterButton = document.querySelector('.filter-button');
 	const clearFilterButton = document.querySelector('.filter-x-button');
 
@@ -996,6 +1004,24 @@ function bindFilterEvents() {
 		$(priorityFilter).off("change").on("change", () => {
 			syncPlaceholder(priorityFilter);
 			active_priority = priorityFilter.value || "";
+			clearKpiHighlights();
+			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
+			updateUrlWithFilters(saved_filters);
+		});
+	}
+
+	if (ticketTypeFilter) {
+		syncPlaceholder(ticketTypeFilter);
+		$(ticketTypeFilter).off("change").on("change", () => {
+			syncPlaceholder(ticketTypeFilter);
+			activeTicketType = ticketTypeFilter.value || "";
+			try {
+				if (activeTicketType) {
+					localStorage.setItem("ticket_list_active_tab", activeTicketType);
+				} else {
+					localStorage.removeItem("ticket_list_active_tab");
+				}
+			} catch (e) {}
 			clearKpiHighlights();
 			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
 			updateUrlWithFilters(saved_filters);
@@ -1026,6 +1052,12 @@ function bindFilterEvents() {
 				newUrl.searchParams.set("working_agent", selectedAgents.join(","));
 			} else {
 				newUrl.searchParams.delete("working_agent");
+			}
+
+			if (activeTicketType) {
+				newUrl.searchParams.set("ticket_type", activeTicketType);
+			} else {
+				newUrl.searchParams.delete("ticket_type");
 			}
 
 			if (filters && filters.length) {
@@ -1322,11 +1354,19 @@ function bindFilterEvents() {
 			selectedAgents = [];
 			updateWorkingAgentDisplay();
 
+			const ticketTypeFilter = document.getElementById("filterTicketType");
+			if (ticketTypeFilter) {
+				ticketTypeFilter.value = "";
+				syncPlaceholder(ticketTypeFilter);
+			}
+
 			clearKpiHighlights();
 
 			active_status = [];
 			active_priority = "";
 			active_working_agent = [];
+			activeTicketType = "";
+			try { localStorage.removeItem("ticket_list_active_tab"); } catch (e) {}
 
 			if (priorityFilter) syncPlaceholder(priorityFilter);
 
@@ -1370,15 +1410,16 @@ async function applyUrlFilters() {
 
 	const params = new URLSearchParams(window.location.search);
 	const ticketTypeFromUrl = params.get("ticket_type");
-	if (ticketTypeFromUrl) {
+	if (ticketTypeFromUrl !== null) {
 		activeTicketType = ticketTypeFromUrl;
-		try { localStorage.setItem("ticket_list_active_tab", activeTicketType); } catch (e) { }
-	} else if (typeof localStorage !== "undefined" && localStorage.getItem("ticket_list_active_tab")) {
-		activeTicketType = localStorage.getItem("ticket_list_active_tab");
+	} else {
+		activeTicketType = "";
 	}
-	document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
-	const targetTab = document.getElementById(`tt-tab-${(activeTicketType || "External").toLowerCase()}`);
-	if (targetTab) targetTab.classList.add("active");
+	const ticketTypeFilter = document.getElementById("filterTicketType");
+	if (ticketTypeFilter) {
+		ticketTypeFilter.value = activeTicketType || "";
+		syncPlaceholder(ticketTypeFilter);
+	}
 
 	const statusRaw = params.get("status") || "";
 	const statusList = statusRaw ? statusRaw.split(",").map(v => v.trim()).filter(v => v) : [];
@@ -1503,6 +1544,9 @@ function renderQueue(filter) {
 		const isSelected = t.id === selectedTicketId;
 		const safeCategory = t.category || t.asset || "";
 		const safeAssetType = t.custom_issue_type || pickAssetType(safeCategory);
+		const tType = t.ticket_type || "External";
+		const tTypeClass = tType === "Internal" ? "type-internal" : "type-external";
+		const tTypeIcon = tType === "Internal" ? "🏠" : "🌐";
 		return `
 			<tr class="${isSelected ? 'selected-row' : ''}" onclick="openDetail('${t.id}')" style="animation:fadeUp .28s ease ${i * .04}s both;">
 				<td><div class="tkt-id">${t.id}</div></td>
@@ -1525,6 +1569,7 @@ function renderQueue(filter) {
 				</td>
 				<td><span class="badge ${PRIO_MAP[t.priority]}">${t.priority}</span></td>
 				<td><span class="badge ${STATUS_MAP[t.status]}"><span class="badge-dot"></span>${t.status}</span></td>
+				<td><span class="badge tkt-type-badge ${tTypeClass}">${tTypeIcon} ${escapeHtml(tType)}</span></td>
 				<td>
 					${(() => {
 				const sla = calculateSLADetails(t.sla_resolution_by, t.creation, t.status === "Resolved" || t.status === "Closed", t.agreement_status);
@@ -1700,18 +1745,17 @@ function openDetail(id) {
 }
 window.openDetail = openDetail;
 
-/** Switches the SPA to the ticket list / dashboard panel and syncs active tab. */
+/** Switches the SPA to the ticket list / dashboard panel and syncs active ticket type filter. */
 function showDashboardView(options = {}) {
 	goTo("page-dashboard");
 	setPageTitle("Ticket List");
-	if (typeof window.switchTicketTypeTab === "function") {
-		const currentTab = activeTicketType || "External";
-		const targetTab = document.getElementById(`tt-tab-${currentTab.toLowerCase()}`);
-		document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
-		if (targetTab) targetTab.classList.add("active");
-		if (!options.skipFetch) {
-			loadIssueDashboardData({ reset: true });
-		}
+	const ticketTypeFilter = document.getElementById("filterTicketType");
+	if (ticketTypeFilter) {
+		ticketTypeFilter.value = activeTicketType || "";
+		syncPlaceholder(ticketTypeFilter);
+	}
+	if (!options.skipFetch) {
+		loadIssueDashboardData({ reset: true });
 	}
 }
 
@@ -2254,6 +2298,12 @@ function applyTicketSavedFilter(filterId) {
 				newUrl.searchParams.set("working_agent", selectedAgents.join(","));
 			} else {
 				newUrl.searchParams.delete("working_agent");
+			}
+
+			if (activeTicketType) {
+				newUrl.searchParams.set("ticket_type", activeTicketType);
+			} else {
+				newUrl.searchParams.delete("ticket_type");
 			}
 
 			if (saved_filters && saved_filters.length) {
@@ -3731,9 +3781,12 @@ async function initTicketListPage() {
 async function loadKpiCounts() {
 	// Fetch accurate server-side KPI counts (not limited by page size)
 	try {
-		const args = {
-			ticket_type: activeTicketType || "External"
-		};
+		const ticketTypeEl = document.getElementById("filterTicketType");
+		const currentTicketType = (ticketTypeEl ? ticketTypeEl.value : activeTicketType) || "";
+		const args = {};
+		if (currentTicketType) {
+			args.ticket_type = currentTicketType;
+		}
 		if (typeof active_status !== "undefined" && active_status && active_status.length) {
 			args.status = JSON.stringify(active_status);
 		}
@@ -3800,6 +3853,7 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
 		const statusEl = document.getElementById("filterstatus");
 		const priorityEl = document.getElementById("filterPriority");
 		const workingAgentEl = document.getElementById("filterworkingagent");
+		const ticketTypeEl = document.getElementById("filterTicketType");
 
 		const normalizeAgents = (val) => {
 			if (!val) return [];
@@ -3821,6 +3875,9 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
 		active_working_agent = override_filters.hasOwnProperty('working_agent')
 			? normalizeAgents(override_filters.working_agent)
 			: (workingAgentEl ? getSelectValues(workingAgentEl) : (active_working_agent || []));
+		activeTicketType = override_filters.hasOwnProperty('ticket_type')
+			? override_filters.ticket_type
+			: (ticketTypeEl ? ticketTypeEl.value : (activeTicketType || ""));
 
 		const activeSavedFilters = (passed_saved_filters !== null && passed_saved_filters !== undefined) ? passed_saved_filters : saved_filters;
 		const filtersPayload = (activeSavedFilters || []).map(f => {
@@ -4330,28 +4387,25 @@ async function openDetailContactDialog() {
 				</div>
 				<!-- Manual form (hidden) -->
 				<div id="tlConManualForm" style="display:none;padding:16px 22px;flex:1;overflow-y:auto;">
-					<div class="tl-con-form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">First Name <span class="req" style="color:#dc2626;">*</span></label><input class="tl-con-field-input" id="tlManFName" placeholder="First name" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Last Name</label><input class="tl-con-field-input" id="tlManLName" placeholder="Last name" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Designation / Role</label><input class="tl-con-field-input" id="tlManRole" placeholder="e.g. IT Manager" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Email</label><input class="tl-con-field-input" id="tlManEmail" type="email" placeholder="email@company.com" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:column;gap:5px;grid-column:1/-1;"><label class="tl-con-field-label" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.4px;">Mobile</label><input class="tl-con-field-input" id="tlManPhone" type="tel" placeholder="+91 XXXXX XXXXX" style="height:36px;padding:0 12px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#f8fafc;font-family:'DM Sans',sans-serif;font-size:13px;color:#111827;outline:none;transition:all 0.15s;width:100%;box-sizing:border-box;"></div>
-						<div class="tl-con-field" style="display:flex;flex-direction:row;align-items:center;gap:8px;grid-column:span 2;margin-top:8px;">
-							<input type="checkbox" id="tlManTpoc" style="width:16px;height:16px;cursor:pointer;accent-color:#3b7ef8;">
-							<label for="tlManTpoc" style="font-size:12px;font-weight:600;color:#374151;cursor:pointer;margin-bottom:0;user-select:none;">Technical Point of Contact (TPOC)</label>
-						</div>
-					</div>
-				</div>
-				<!-- Footer -->
-				<div class="tl-con-picker-footer" style="padding:12px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;justify-content:flex-end;gap:8px;background:#f8fafc;">
-					<button id="tlConPickerCancel" class="tl-con-picker-btn" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
-					<button id="tlConManualAdd" class="tl-con-picker-btn primary" style="display:none;padding:8px 20px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;"><i class="fa fa-check" style="margin-right:4px;"></i>Add Contact</button>
+					${window.getContactWizardHTML()}
 				</div>
 			</div>
 		</div>`;
 
 	document.body.insertAdjacentHTML("beforeend", overlayHtml);
 	const overlay = document.getElementById("tlConPickerOverlay");
+
+	document.getElementById("tlConPickerClose").addEventListener("click", () => overlay.remove());
+
+	window.setupContactWizardInElement(
+		overlay.querySelector("#tlConManualForm"),
+		(createdContact) => {
+			addContactToIssue(issueName, createdContact.name, createdContact.email_id, createdContact.mobile_no, createdContact.designation, createdContact.tpoc);
+			overlay.remove();
+		},
+		() => overlay.remove(),
+		{ linkDoctype: "Customer", linkName: issueCustomer }
+	);
 
 	// Tab switching
 	overlay.querySelectorAll(".tl-con-tab").forEach(tab => {
@@ -4371,11 +4425,9 @@ async function openDetailContactDialog() {
 			if (tabName === "existing") {
 				overlay.querySelector("#tlConPickerBody").style.display = "block";
 				overlay.querySelector("#tlConManualForm").style.display = "none";
-				overlay.querySelector("#tlConManualAdd").style.display = "none";
 			} else {
 				overlay.querySelector("#tlConPickerBody").style.display = "none";
 				overlay.querySelector("#tlConManualForm").style.display = "block";
-				overlay.querySelector("#tlConManualAdd").style.display = "inline-flex";
 			}
 		});
 	});
@@ -4397,78 +4449,9 @@ async function openDetailContactDialog() {
 		});
 	});
 
-	// Add manual contact
-	overlay.querySelector("#tlConManualAdd").addEventListener("click", async function () {
-		const btn = this;
-		if (btn.disabled) return;
-
-		const fname = overlay.querySelector("#tlManFName").value.trim();
-		if (!fname) {
-			frappe.msgprint("Please enter a first name.");
-			return;
-		}
-		const lname = overlay.querySelector("#tlManLName").value.trim();
-		const name = [fname, lname].filter(Boolean).join(" ");
-		const email = overlay.querySelector("#tlManEmail").value.trim();
-		const phone = overlay.querySelector("#tlManPhone").value.trim();
-		const role = overlay.querySelector("#tlManRole").value.trim();
-		const tpocChk = overlay.querySelector("#tlManTpoc");
-		const isTpoc = tpocChk && tpocChk.checked ? 1 : 0;
-
-		btn.disabled = true;
-		const originalText = btn.innerHTML;
-		btn.innerHTML = `<i class="ti ti-loader spin"></i> Adding...`;
-
-		const restoreBtn = () => {
-			btn.disabled = false;
-			btn.innerHTML = originalText;
-		};
-
-		// Link manual contact to the Customer in the database first to bypass LinkValidationError
-		if (issueCustomer) {
-			frappe.call({
-				method: "frappe.client.insert",
-				args: {
-					doc: {
-						doctype: "Contact",
-						status: "Open",
-						first_name: fname,
-						last_name: lname,
-						designation: role,
-						company_name: issueCustomer || "",
-						email_ids: email ? [{ email_id: email, is_primary: 1 }] : [],
-						phone_nos: phone ? [{ phone: phone, is_primary_mobile_no: 1 }] : [],
-						links: [
-							{
-								link_doctype: "Customer",
-								link_name: issueCustomer
-							}
-						]
-					}
-				},
-				callback: async function (r) {
-					if (!r.exc && r.message) {
-						const newContactName = r.message.name;
-						await addContactToIssue(issueName, newContactName, email, phone, role, isTpoc);
-						overlay.remove();
-					} else {
-						restoreBtn();
-					}
-				},
-				error: function (err) {
-					restoreBtn();
-					console.error("Create manual contact link failed", err);
-				}
-			});
-		} else {
-			await addContactToIssue(issueName, "", email, phone, role, isTpoc);
-			overlay.remove();
-		}
-	});
-
 	// Close handlers
-	overlay.querySelector("#tlConPickerClose").addEventListener("click", () => overlay.remove());
-	overlay.querySelector("#tlConPickerCancel").addEventListener("click", () => overlay.remove());
+	const closeBtn = overlay.querySelector("#tlConPickerClose");
+	if (closeBtn) closeBtn.addEventListener("click", () => overlay.remove());
 	overlay.addEventListener("click", (e) => {
 		if (e.target === overlay) overlay.remove();
 	});
@@ -8904,11 +8887,17 @@ function bindTicketListTemplateEvents() {
 		// Remove all highlights when changing queue tab manually
 		$root.find(".kpi").removeClass("kpi-active");
 
-		localStorage.removeItem("issue_theme_last_filters");
+		activeTicketType = "";
+		const ticketTypeFilter = document.getElementById("filterTicketType");
+		if (ticketTypeFilter) {
+			ticketTypeFilter.value = "";
+			syncPlaceholder(ticketTypeFilter);
+		}
 		const newUrl = new URL(window.location.href);
 		newUrl.searchParams.delete("status");
 		newUrl.searchParams.delete("priority");
 		newUrl.searchParams.delete("working_agent");
+		newUrl.searchParams.delete("ticket_type");
 		newUrl.searchParams.delete("filters");
 		window.history.replaceState({}, "", newUrl.toString());
 		await loadIssueDashboardData({ reset: true });
@@ -9085,6 +9074,12 @@ async function handleKpiCardClick(id) {
 		newUrl.searchParams.delete("working_agent");
 	}
 
+	if (activeTicketType) {
+		newUrl.searchParams.set("ticket_type", activeTicketType);
+	} else {
+		newUrl.searchParams.delete("ticket_type");
+	}
+
 	if (saved_filters.length) {
 		newUrl.searchParams.set("filters", encodeURIComponent(JSON.stringify(saved_filters)));
 	} else {
@@ -9098,7 +9093,8 @@ async function handleKpiCardClick(id) {
 		override_filters: {
 			status: selectedStatuses,
 			priority: active_priority,
-			working_agent: selectedAgents
+			working_agent: selectedAgents,
+			ticket_type: activeTicketType
 		}
 	});
 }
@@ -13491,10 +13487,14 @@ window.goBack = function (s) {
 // Wizard Step Validation
 window.validate = function (s) {
 	let ok = true;
-	const ticketType = ($('#f-ticket-type').val() || 'External').trim();
+	const ticketType = ($('#f-ticket-type').val() || '').trim();
 
 	if (s === 1) {
-		// Step 1: Ticket Type Selection (Always valid)
+		// Step 1: Ticket Type Selection - Require manual selection
+		if (!ticketType) {
+			frappe.msgprint(__('Please select a Ticket Type (External or Internal) to proceed.'));
+			return false;
+		}
 		clErr(null, 'e-cust');
 		clErr(null, 'e-cust-contact');
 		upd('s-sub', ticketType + ' Ticket');
@@ -17125,29 +17125,7 @@ function openEscalateContactDialog() {
 					</div>
 					<!-- Manual form (hidden) -->
 					<div id="escConManualForm" style="display:none;padding:16px 22px;flex:1;overflow-y:auto;">
-						<div class="tl-con-form-grid" style="display:grid;grid-template-columns:1fr;gap:14px;text-align:left;">
-							<div class="fg" style="margin-bottom:0;">
-								<label class="flabel" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;">Full Name <span style="color:#dc2626;">*</span></label>
-								<input class="fi" id="escManName" placeholder="Contact full name" style="height:36px;width:100%;">
-							</div>
-							<div class="fg" style="margin-bottom:0;">
-								<label class="flabel" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;">Email ID</label>
-								<input class="fi" id="escManEmail" type="email" placeholder="email@vendor.com" style="height:36px;width:100%;">
-							</div>
-							<div class="fg" style="margin-bottom:0;">
-								<label class="flabel" style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;">Contact Number</label>
-								<input class="fi" id="escManPhone" placeholder="Mobile / Phone number" style="height:36px;width:100%;">
-							</div>
-							<div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
-								<input type="checkbox" id="escManPoc" style="width:16px;height:16px;cursor:pointer;">
-								<label for="escManPoc" style="font-size:12px;font-weight:600;color:#374151;cursor:pointer;margin-bottom:0;user-select:none;">Designated Point of Contact (POC)</label>
-							</div>
-						</div>
-					</div>
-					<!-- Footer -->
-					<div class="tl-con-picker-footer" style="padding:12px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;justify-content:flex-end;gap:8px;background:#f8fafc;">
-						<button id="escConPickerCancel" class="btn btn-default" style="padding:6px 14px;font-size:12px;cursor:pointer;">Cancel</button>
-						<button id="escConManualAddBtn" class="btn btn-primary" style="display:none;padding:6px 16px;font-size:12px;font-weight:600;cursor:pointer;"><i class="fa fa-check" style="margin-right:4px;"></i>Add Contact</button>
+						${window.getContactWizardHTML()}
 					</div>
 				</div>
 			</div>`;
@@ -17156,7 +17134,37 @@ function openEscalateContactDialog() {
 		const overlay = document.getElementById("escConPickerOverlay");
 
 		document.getElementById("escConPickerClose").addEventListener("click", () => overlay.remove());
-		document.getElementById("escConPickerCancel").addEventListener("click", () => overlay.remove());
+
+		window.setupContactWizardInElement(
+			overlay.querySelector("#escConManualForm"),
+			(createdContact) => {
+				const isPoc = createdContact.tpoc || (escalateContacts.length === 0 ? 1 : 0);
+				if (isPoc === 1) {
+					escalateContacts.forEach(ec => ec.is_poc = 0);
+				}
+				escalateContacts.push({
+					contact_person_name: createdContact.fullName,
+					email_id: createdContact.email_id,
+					contact_number: createdContact.mobile_no,
+					is_poc: isPoc
+				});
+				if (typeof renderEscalateContacts === "function") {
+					renderEscalateContacts();
+				}
+				if (createdContact.name && escalateSupplierContactsList) {
+					escalateSupplierContactsList.push({
+						name: createdContact.name,
+						first_name: createdContact.fullName,
+						email_id: createdContact.email_id,
+						mobile_no: createdContact.mobile_no,
+						designation: createdContact.designation
+					});
+				}
+				overlay.remove();
+			},
+			() => overlay.remove(),
+			{ linkDoctype: "Supplier", linkName: escalateSelectedVendorPartner }
+		);
 
 		overlay.querySelectorAll(".esc-con-tab").forEach(tab => {
 			tab.addEventListener("click", function () {
@@ -17177,11 +17185,9 @@ function openEscalateContactDialog() {
 				if (tabName === "existing") {
 					overlay.querySelector("#escConPickerBody").style.display = "block";
 					overlay.querySelector("#escConManualForm").style.display = "none";
-					overlay.querySelector("#escConManualAddBtn").style.display = "none";
 				} else {
 					overlay.querySelector("#escConPickerBody").style.display = "none";
 					overlay.querySelector("#escConManualForm").style.display = "block";
-					overlay.querySelector("#escConManualAddBtn").style.display = "inline-flex";
 				}
 			});
 		});
@@ -17213,34 +17219,6 @@ function openEscalateContactDialog() {
 				overlay.remove();
 				renderEscalateContacts();
 			});
-		});
-
-		document.getElementById("escConManualAddBtn").addEventListener("click", function () {
-			const name = (document.getElementById("escManName").value || "").trim();
-			const email = (document.getElementById("escManEmail").value || "").trim();
-			const phone = (document.getElementById("escManPhone").value || "").trim();
-			const isPocChecked = document.getElementById("escManPoc").checked;
-
-			if (!name) {
-				frappe.msgprint("Please enter the contact person's name.");
-				return;
-			}
-
-			const isPoc = isPocChecked ? 1 : (escalateContacts.length === 0 ? 1 : 0);
-
-			if (isPoc === 1) {
-				escalateContacts.forEach(ec => ec.is_poc = 0);
-			}
-
-			escalateContacts.push({
-				contact_person_name: name,
-				email_id: email,
-				contact_number: phone,
-				is_poc: isPoc
-			});
-
-			overlay.remove();
-			renderEscalateContacts();
 		});
 	};
 
@@ -17728,10 +17706,17 @@ window.renderSelectedContacts = function () {
 	$("#e-cust-contact").removeClass("show");
 };
 
-window.openContactModal = function () {
+let currentContactContext = "new";
+
+window.openContactModal = function (context = "new") {
+	currentContactContext = context;
 	const modal = document.getElementById("contact-modal");
 	if (modal) modal.style.display = "flex";
-	window.switchContactTab("existing");
+	if (context === "detail" || context === "vendor") {
+		window.switchContactTab("manual");
+	} else {
+		window.switchContactTab("existing");
+	}
 };
 
 window.closeContactModal = function () {
@@ -17742,6 +17727,803 @@ window.closeContactModal = function () {
 	const emailErr = document.getElementById("me-contact-email");
 	if (nameErr) nameErr.style.display = "none";
 	if (emailErr) emailErr.style.display = "none";
+};
+
+window.getContactWizardHTML = function () {
+	const pane = document.getElementById("pane-add-manually");
+	if (pane && pane.innerHTML.trim()) {
+		return pane.innerHTML;
+	}
+	const tmpl = document.getElementById("tmpl-contact-wizard");
+	if (tmpl && tmpl.innerHTML.trim()) {
+		return tmpl.innerHTML;
+	}
+	return "";
+};
+
+window.setupContactWizardInElement = function (rootEl, onSaveCallback, onCancelCallback, options = {}) {
+	if (!rootEl) return;
+
+	let wizStep = 1;
+	let emailsArr = [];
+	let phonesArr = [];
+
+	const fnameInput = rootEl.querySelector(".cm-first-name") || rootEl.querySelector("#cm-first-name");
+	const lnameInput = rootEl.querySelector(".cm-last-name") || rootEl.querySelector("#cm-last-name");
+	const emailInput = rootEl.querySelector(".cm-new-email") || rootEl.querySelector("#cm-new-email");
+	const emailPrimChk = rootEl.querySelector(".cm-new-email-primary") || rootEl.querySelector("#cm-new-email-primary");
+	const phoneInput = rootEl.querySelector(".cm-new-phone") || rootEl.querySelector("#cm-new-phone");
+	const phonePrimPhoneChk = rootEl.querySelector(".cm-new-phone-primary-phone") || rootEl.querySelector("#cm-new-phone-primary-phone");
+	const phonePrimMobChk = rootEl.querySelector(".cm-new-phone-primary-mobile") || rootEl.querySelector("#cm-new-phone-primary-mobile");
+	const statusSel = rootEl.querySelector(".cm-status") || rootEl.querySelector("#cm-status");
+	const genderSel = rootEl.querySelector(".cm-gender") || rootEl.querySelector("#cm-gender");
+	const linkedinInput = rootEl.querySelector(".cm-linkedin") || rootEl.querySelector("#cm-linkedin");
+	const dobInput = rootEl.querySelector(".cm-dob") || rootEl.querySelector("#cm-dob");
+	const primaryChk = rootEl.querySelector(".cm-is-primary") || rootEl.querySelector("#cm-is-primary");
+	const tpocChk = rootEl.querySelector(".cm-tpoc") || rootEl.querySelector("#m-contact-tpoc");
+
+	const desigSel = rootEl.querySelector(".cm-designation-select") || rootEl.querySelector("#cm-designation-select");
+	const desigCustom = rootEl.querySelector(".cm-designation-custom") || rootEl.querySelector("#cm-designation-custom");
+	const deptSel = rootEl.querySelector(".cm-department-select") || rootEl.querySelector("#cm-department-select");
+	const deptCustom = rootEl.querySelector(".cm-department-custom") || rootEl.querySelector("#cm-department-custom");
+
+	const backBtn = rootEl.querySelector(".cm-wiz-back-btn") || rootEl.querySelector("#cust-contact-modal-back");
+	const nextBtn = rootEl.querySelector(".cm-wiz-next-btn") || rootEl.querySelector("#cust-contact-modal-next");
+	const saveBtn = rootEl.querySelector(".cm-wiz-save-btn") || rootEl.querySelector("#cust-contact-modal-save");
+	const cancelBtn = rootEl.querySelector(".cm-wiz-cancel-btn") || rootEl.querySelector("#btn-cancel-contact-modal-manual");
+
+	const addrSel = rootEl.querySelector(".cm-address") || rootEl.querySelector("#cm-address");
+	if (addrSel) {
+		addrSel.innerHTML = '<option value="">-- Select Address --</option>';
+		if (typeof selectedCustomer !== "undefined" && selectedCustomer && selectedCustomer.addresses && Array.isArray(selectedCustomer.addresses)) {
+			selectedCustomer.addresses.forEach(item => {
+				const opt = document.createElement("option");
+				opt.value = item.id || item.name;
+				opt.innerText = `${item.address_title || item.id || item.name} (${item.address_type || 'Address'})`;
+				addrSel.appendChild(opt);
+			});
+		}
+	}
+
+	const renderEmails = () => {
+		const list = rootEl.querySelector(".cm-emails-list") || rootEl.querySelector("#cm-emails-list");
+		if (!list) return;
+		if (!emailsArr.length) {
+			list.innerHTML = `<div style="text-align:center;color:#9ca3af;padding:10px;font-size:11.5px;border:1px dashed #d1d5db;border-radius:6px;background:#f9fafb;">No email addresses added yet.</div>`;
+			return;
+		}
+		list.innerHTML = emailsArr.map((e, i) => `
+			<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;font-size:12px;">
+				<div><strong>${escapeHtml(e.email_id)}</strong> ${e.is_primary ? '<span style="font-size:8.5px;padding:2px 5px;background:#e0edff;color:#3b7ef8;font-weight:700;border-radius:3px;margin-left:4px;">Primary</span>' : ''}</div>
+				<button type="button" class="btn btn-link text-danger p-0 cm-del-email" data-i="${i}" style="font-size:12px;text-decoration:none;">✕</button>
+			</div>
+		`).join("");
+		list.querySelectorAll(".cm-del-email").forEach(b => {
+			b.addEventListener("click", () => {
+				emailsArr.splice(parseInt(b.dataset.i), 1);
+				renderEmails();
+			});
+		});
+	};
+
+	const renderPhones = () => {
+		const list = rootEl.querySelector(".cm-phones-list") || rootEl.querySelector("#cm-phones-list");
+		if (!list) return;
+		if (!phonesArr.length) {
+			list.innerHTML = `<div style="text-align:center;color:#9ca3af;padding:10px;font-size:11.5px;border:1px dashed #d1d5db;border-radius:6px;background:#f9fafb;">No phone numbers added yet.</div>`;
+			return;
+		}
+		list.innerHTML = phonesArr.map((p, i) => {
+			let badges = "";
+			if (p.is_primary_phone) badges += `<span style="font-size:8.5px;padding:2px 5px;background:#e0edff;color:#3b7ef8;font-weight:700;border-radius:3px;margin-left:4px;">Primary Phone</span>`;
+			if (p.is_primary_mobile_no) badges += `<span style="font-size:8.5px;padding:2px 5px;background:#e0f2fe;color:#0369a1;font-weight:700;border-radius:3px;margin-left:4px;">Primary Mobile</span>`;
+			return `
+			<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;font-size:12px;">
+				<div><strong>${escapeHtml(p.phone)}</strong> ${badges}</div>
+				<button type="button" class="btn btn-link text-danger p-0 cm-del-phone" data-i="${i}" style="font-size:12px;text-decoration:none;">✕</button>
+			</div>`;
+		}).join("");
+		list.querySelectorAll(".cm-del-phone").forEach(b => {
+			b.addEventListener("click", () => {
+				phonesArr.splice(parseInt(b.dataset.i), 1);
+				renderPhones();
+			});
+		});
+	};
+
+	const renderReview = () => {
+		const rev = rootEl.querySelector(".cm-review-summary") || rootEl.querySelector("#cm-review-summary");
+		if (!rev) return;
+
+		const fn = fnameInput ? fnameInput.value.trim() : "";
+		const ln = lnameInput ? lnameInput.value.trim() : "";
+		const name = [fn, ln].filter(Boolean).join(" ") || "—";
+
+		const desig = (desigSel && desigSel.value === "Custom") ? (desigCustom?.value || "").trim() : (desigSel?.value || "").trim();
+		const dept = (deptSel && deptSel.value === "Custom") ? (deptCustom?.value || "").trim() : (deptSel?.value || "").trim();
+
+		const st = statusSel ? statusSel.value : "Open";
+		const gn = genderSel ? genderSel.value : "—";
+		const db = dobInput ? dobInput.value : "—";
+		const li = linkedinInput ? linkedinInput.value.trim() : "—";
+		const isP = primaryChk && primaryChk.checked;
+		const isT = tpocChk && tpocChk.checked;
+		const comp = (options && options.linkName) ? options.linkName : ((typeof selectedCustomer !== "undefined" && selectedCustomer ? selectedCustomer.name : "") || "—");
+
+		let eHtml = emailsArr.length ? emailsArr.map(e => `<div style="display:flex;justify-content:space-between;padding:4px 8px;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:11.5px;"><span>${escapeHtml(e.email_id)}</span>${e.is_primary ? '<span style="color:#3b7ef8;font-weight:700;">Primary</span>' : ''}</div>`).join("") : `<div style="color:#9ca3af;font-size:11.5px;">No emails</div>`;
+		let pHtml = phonesArr.length ? phonesArr.map(p => `<div style="display:flex;justify-content:space-between;padding:4px 8px;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:11.5px;"><span>${escapeHtml(p.phone)}</span></div>`).join("") : `<div style="color:#9ca3af;font-size:11.5px;">No phones</div>`;
+
+		rev.innerHTML = `
+			<h4 style="margin: 0 0 10px 0; font-weight: 700; font-size: 13.5px; color: #3b7ef8;">✓ Review details before saving</h4>
+			<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+				<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; font-size: 12px;">
+					<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">General Info</div>
+					<div><strong>Name:</strong> ${escapeHtml(name)}</div>
+					<div><strong>Company:</strong> ${escapeHtml(comp)}</div>
+					<div><strong>Designation:</strong> ${escapeHtml(desig || "—")}</div>
+					<div><strong>Department:</strong> ${escapeHtml(dept || "—")}</div>
+					<div><strong>Gender:</strong> ${escapeHtml(gn)}</div>
+				</div>
+				<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; font-size: 12px;">
+					<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Settings</div>
+					<div><strong>Status:</strong> ${escapeHtml(st)}</div>
+					<div><strong>Primary:</strong> ${isP ? "Yes" : "No"}</div>
+					<div><strong>TPOC/POC:</strong> ${isT ? "Yes" : "No"}</div>
+					<div><strong>DOB:</strong> ${escapeHtml(db)}</div>
+					<div><strong>LinkedIn:</strong> ${escapeHtml(li)}</div>
+				</div>
+			</div>
+			<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+				<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; font-size: 12px;">
+					<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Emails</div>
+					<div style="display:flex; flex-direction:column; gap:4px;">${eHtml}</div>
+				</div>
+				<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; font-size: 12px;">
+					<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Phones</div>
+					<div style="display:flex; flex-direction:column; gap:4px;">${pHtml}</div>
+				</div>
+			</div>
+		`;
+	};
+
+	const validateStep = (currentS) => {
+		if (currentS === 1) {
+			const fn = fnameInput ? fnameInput.value.trim() : "";
+			if (!fn) {
+				frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+				return false;
+			}
+		}
+		if (currentS === 4) {
+			const desigVal = (desigSel && desigSel.value === "Custom") ? (desigCustom?.value || "").trim() : (desigSel?.value || "").trim();
+			const deptVal = (deptSel && deptSel.value === "Custom") ? (deptCustom?.value || "").trim() : (deptSel?.value || "").trim();
+			const genderVal = genderSel ? genderSel.value : "";
+
+			if (desigSel && !desigVal) {
+				frappe.show_alert({ message: "Designation is required.", indicator: "orange" });
+				return false;
+			}
+			if (deptSel && !deptVal) {
+				frappe.show_alert({ message: "Department is required.", indicator: "orange" });
+				return false;
+			}
+			if (genderSel && !genderVal) {
+				frappe.show_alert({ message: "Gender is required.", indicator: "orange" });
+				return false;
+			}
+		}
+		return true;
+	};
+
+	const setStep = (s) => {
+		wizStep = s;
+		rootEl.querySelectorAll(".cm-wiz-panel").forEach(p => {
+			p.style.display = parseInt(p.dataset.panel) === s ? "block" : "none";
+		});
+		rootEl.querySelectorAll(".cm-wiz-step-item").forEach(item => {
+			const itemStep = parseInt(item.dataset.step);
+			const circle = item.querySelector(".step-circle");
+			const text = item.querySelector("span");
+			if (!circle || !text) return;
+			if (itemStep === s) {
+				circle.style.background = "#3b7ef8"; circle.style.color = "white"; circle.style.borderColor = "#3b7ef8";
+				text.style.fontWeight = "700"; text.style.color = "#1f2937";
+			} else if (itemStep < s) {
+				circle.style.background = "#e0edff"; circle.style.color = "#3b7ef8"; circle.style.borderColor = "#3b7ef8";
+				text.style.fontWeight = "500"; text.style.color = "#4b5563";
+			} else {
+				circle.style.background = "#f3f4f6"; circle.style.color = "#9ca3af"; circle.style.borderColor = "#e5e7eb";
+				text.style.fontWeight = "500"; text.style.color = "#9ca3af";
+			}
+		});
+
+		if (backBtn) backBtn.style.display = s > 1 ? "inline-block" : "none";
+		if (nextBtn) nextBtn.style.display = s < 5 ? "inline-block" : "none";
+		if (saveBtn) saveBtn.style.display = s === 5 ? "inline-block" : "none";
+
+		if (s === 5) renderReview();
+	};
+
+	rootEl.querySelectorAll(".cm-wiz-step-item").forEach(item => {
+		item.addEventListener("click", () => {
+			const targetStep = parseInt(item.dataset.step);
+			if (targetStep < wizStep) {
+				setStep(targetStep);
+			} else if (targetStep > wizStep) {
+				for (let checkS = wizStep; checkS < targetStep; checkS++) {
+					if (!validateStep(checkS)) return;
+				}
+				setStep(targetStep);
+			}
+		});
+	});
+
+	if (nextBtn) {
+		nextBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			if (!validateStep(wizStep)) return;
+
+			if (wizStep === 2 && emailInput && emailInput.value.trim()) {
+				emailsArr.push({ email_id: emailInput.value.trim(), is_primary: emailPrimChk && emailPrimChk.checked ? 1 : 0 });
+				emailInput.value = "";
+				if (emailPrimChk) emailPrimChk.checked = false;
+				renderEmails();
+			} else if (wizStep === 3 && phoneInput && phoneInput.value.trim()) {
+				phonesArr.push({ phone: phoneInput.value.trim(), is_primary_phone: phonePrimPhoneChk && phonePrimPhoneChk.checked ? 1 : 0, is_primary_mobile_no: phonePrimMobChk && phonePrimMobChk.checked ? 1 : 0 });
+				phoneInput.value = "";
+				if (phonePrimPhoneChk) phonePrimPhoneChk.checked = false;
+				if (phonePrimMobChk) phonePrimMobChk.checked = false;
+				renderPhones();
+			}
+			if (wizStep < 5) setStep(wizStep + 1);
+		});
+	}
+
+	if (backBtn) {
+		backBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			if (wizStep > 1) setStep(wizStep - 1);
+		});
+	}
+
+	if (cancelBtn) {
+		cancelBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			if (typeof onCancelCallback === "function") onCancelCallback();
+		});
+	}
+
+	const addEmailBtn = rootEl.querySelector(".cm-new-email-add-btn") || rootEl.querySelector("#cm-new-email-add-btn");
+	if (addEmailBtn) {
+		addEmailBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			const val = emailInput ? emailInput.value.trim() : "";
+			if (!val) { frappe.show_alert({ message: "Please enter an email.", indicator: "orange" }); return; }
+			emailsArr.push({ email_id: val, is_primary: emailPrimChk && emailPrimChk.checked ? 1 : 0 });
+			emailInput.value = "";
+			if (emailPrimChk) emailPrimChk.checked = false;
+			renderEmails();
+		});
+	}
+
+	const addPhoneBtn = rootEl.querySelector(".cm-new-phone-add-btn") || rootEl.querySelector("#cm-new-phone-add-btn");
+	if (addPhoneBtn) {
+		addPhoneBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			const val = phoneInput ? phoneInput.value.trim() : "";
+			if (!val) { frappe.show_alert({ message: "Please enter a phone number.", indicator: "orange" }); return; }
+			phonesArr.push({ phone: val, is_primary_phone: phonePrimPhoneChk && phonePrimPhoneChk.checked ? 1 : 0, is_primary_mobile_no: phonePrimMobChk && phonePrimMobChk.checked ? 1 : 0 });
+			phoneInput.value = "";
+			if (phonePrimPhoneChk) phonePrimPhoneChk.checked = false;
+			if (phonePrimMobChk) phonePrimMobChk.checked = false;
+			renderPhones();
+		});
+	}
+
+	if (desigSel) {
+		desigSel.addEventListener("change", () => {
+			if (desigCustom) desigCustom.style.display = desigSel.value === "Custom" ? "block" : "none";
+		});
+	}
+	if (deptSel) {
+		deptSel.addEventListener("change", () => {
+			if (deptCustom) deptCustom.style.display = deptSel.value === "Custom" ? "block" : "none";
+		});
+	}
+
+	if (saveBtn) {
+		saveBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			const fnameVal = fnameInput ? fnameInput.value.trim() : "";
+			const lnameVal = lnameInput ? lnameInput.value.trim() : "";
+			if (!fnameVal) {
+				frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+				setStep(1);
+				return;
+			}
+
+			const desigVal = (desigSel && desigSel.value === "Custom") ? (desigCustom?.value || "").trim() : (desigSel?.value || "").trim();
+			const deptVal = (deptSel && deptSel.value === "Custom") ? (deptCustom?.value || "").trim() : (deptSel?.value || "").trim();
+			const statusVal = statusSel ? statusSel.value : "Open";
+			const genderVal = genderSel ? genderSel.value : "";
+
+			if (desigSel && !desigVal) {
+				frappe.show_alert({ message: "Designation is required.", indicator: "orange" });
+				setStep(4);
+				return;
+			}
+			if (deptSel && !deptVal) {
+				frappe.show_alert({ message: "Department is required.", indicator: "orange" });
+				setStep(4);
+				return;
+			}
+			if (genderSel && !genderVal) {
+				frappe.show_alert({ message: "Gender is required.", indicator: "orange" });
+				setStep(4);
+				return;
+			}
+			const linkedinVal = linkedinInput ? linkedinInput.value.trim() : "";
+			const dobVal = dobInput ? dobInput.value : "";
+			const isPrimaryVal = primaryChk && primaryChk.checked ? 1 : 0;
+			const isTpoc = tpocChk && tpocChk.checked ? 1 : 0;
+			const addressVal = rootEl.querySelector(".cm-address")?.value || "";
+
+			const fullName = [fnameVal, lnameVal].filter(Boolean).join(" ");
+
+			if (saveBtn.disabled) return;
+			saveBtn.innerHTML = "Saving...";
+			saveBtn.disabled = true;
+
+			let links = [];
+			let companyName = "";
+
+			if (options && options.linkDoctype && options.linkName) {
+				links.push({ link_doctype: options.linkDoctype, link_name: options.linkName });
+				companyName = options.linkName;
+			} else if (typeof escalateSelectedVendorPartner !== "undefined" && escalateSelectedVendorPartner && (typeof currentContactContext !== "undefined" && currentContactContext === "vendor")) {
+				links.push({ link_doctype: "Supplier", link_name: escalateSelectedVendorPartner });
+				companyName = escalateSelectedVendorPartner;
+			} else {
+				const customerId = (typeof selectedCustomer !== "undefined" && selectedCustomer) ? (selectedCustomer.name || selectedCustomer.id || "") : "";
+				if (customerId) {
+					links.push({ link_doctype: "Customer", link_name: customerId });
+					companyName = customerId;
+				}
+			}
+
+			const primaryEmailObj = emailsArr.find(e => e.is_primary) || emailsArr[0];
+			const primaryPhoneObj = phonesArr.find(p => p.is_primary_mobile_no || p.is_primary_phone) || phonesArr[0];
+			const emailVal = primaryEmailObj ? primaryEmailObj.email_id : "";
+			const phoneVal = primaryPhoneObj ? primaryPhoneObj.phone : "";
+
+			const docPayload = {
+				doctype: "Contact",
+				status: statusVal || "Open",
+				first_name: fnameVal,
+				last_name: lnameVal,
+				designation: desigVal,
+				company_name: companyName,
+				email_ids: emailsArr.map(e => ({ email_id: e.email_id, is_primary: e.is_primary ? 1 : 0 })),
+				phone_nos: phonesArr.map(p => ({ phone: p.phone, is_primary_phone: p.is_primary_phone ? 1 : 0, is_primary_mobile_no: p.is_primary_mobile_no ? 1 : 0 })),
+				links: links
+			};
+			if (deptVal) docPayload.department = deptVal;
+			if (genderVal) docPayload.gender = genderVal;
+			if (linkedinVal) docPayload.custom_linked_in = linkedinVal;
+			if (dobVal) docPayload.date_of_birth = dobVal;
+			if (isPrimaryVal) docPayload.is_primary_contact = isPrimaryVal;
+			if (addressVal) docPayload.address = addressVal;
+
+			frappe.call({
+				method: "frappe.client.insert",
+				args: { doc: docPayload },
+				callback: (r) => {
+					saveBtn.innerHTML = "✓ Save Contact";
+					saveBtn.disabled = false;
+					if (r.message && typeof onSaveCallback === "function") {
+						onSaveCallback({
+							name: r.message.name,
+							fullName: fullName,
+							email_id: emailVal,
+							mobile_no: phoneVal,
+							designation: desigVal,
+							tpoc: isTpoc
+						});
+					} else if (!r.message) {
+						frappe.show_alert({ message: "Failed to create contact.", indicator: "red" });
+					}
+				},
+				error: (err) => {
+					saveBtn.innerHTML = "✓ Save Contact";
+					saveBtn.disabled = false;
+					console.error(err);
+				}
+			});
+		});
+	}
+
+	renderEmails();
+	renderPhones();
+	setStep(1);
+};
+
+/* ─── CONTACT WIZARD MODAL HELPERS (from customer_list) ─── */
+let contactWizStep = 1;
+let contactEmails = [];
+let contactPhones = [];
+
+window.initContactWizard = function () {
+	contactWizStep = 1;
+	contactEmails = [];
+	contactPhones = [];
+
+	if (document.getElementById("cm-first-name")) document.getElementById("cm-first-name").value = "";
+	if (document.getElementById("cm-last-name")) document.getElementById("cm-last-name").value = "";
+	if (document.getElementById("cm-new-email")) document.getElementById("cm-new-email").value = "";
+	if (document.getElementById("cm-new-email-primary")) document.getElementById("cm-new-email-primary").checked = false;
+	if (document.getElementById("cm-new-phone")) document.getElementById("cm-new-phone").value = "";
+	if (document.getElementById("cm-new-phone-primary-phone")) document.getElementById("cm-new-phone-primary-phone").checked = false;
+	if (document.getElementById("cm-new-phone-primary-mobile")) document.getElementById("cm-new-phone-primary-mobile").checked = false;
+	if (document.getElementById("cm-status")) document.getElementById("cm-status").value = "Open";
+	if (document.getElementById("cm-gender")) document.getElementById("cm-gender").value = "";
+	if (document.getElementById("cm-linkedin")) document.getElementById("cm-linkedin").value = "";
+	if (document.getElementById("cm-dob")) document.getElementById("cm-dob").value = "";
+	if (document.getElementById("cm-is-primary")) document.getElementById("cm-is-primary").checked = false;
+	if (document.getElementById("m-contact-tpoc")) document.getElementById("m-contact-tpoc").checked = false;
+
+	const desigSelect = document.getElementById("cm-designation-select");
+	const desigCustom = document.getElementById("cm-designation-custom");
+	if (desigSelect) desigSelect.value = "";
+	if (desigCustom) { desigCustom.value = ""; desigCustom.style.display = "none"; }
+
+	const deptSelect = document.getElementById("cm-department-select");
+	const deptCustom = document.getElementById("cm-department-custom");
+	if (deptSelect) deptSelect.value = "";
+	if (deptCustom) { deptCustom.value = ""; deptCustom.style.display = "none"; }
+
+	const addrSelect = document.getElementById("cm-address");
+	if (addrSelect) {
+		addrSelect.innerHTML = '<option value="">-- Select Address --</option>';
+		if (typeof selectedCustomer !== "undefined" && selectedCustomer && selectedCustomer.addresses && Array.isArray(selectedCustomer.addresses)) {
+			selectedCustomer.addresses.forEach(item => {
+				const opt = document.createElement("option");
+				opt.value = item.id || item.name;
+				opt.innerText = `${item.address_title || item.id || item.name} (${item.address_type || 'Address'})`;
+				addrSelect.appendChild(opt);
+			});
+		}
+	}
+
+	window.renderModalEmails();
+	window.renderModalPhones();
+	window.setContactWizStep(1);
+};
+
+window.setContactWizStep = function (step) {
+	contactWizStep = step;
+
+	document.querySelectorAll("#pane-add-manually .cm-wiz-panel").forEach(panel => {
+		const pNum = parseInt(panel.dataset.panel);
+		panel.style.display = pNum === step ? "block" : "none";
+	});
+
+	document.querySelectorAll("#pane-add-manually .cm-wiz-step-item").forEach(item => {
+		const itemStep = parseInt(item.dataset.step);
+		const circle = item.querySelector(".step-circle");
+		const text = item.querySelector("span");
+
+		if (!circle || !text) return;
+
+		if (itemStep === step) {
+			circle.style.background = "#3b7ef8";
+			circle.style.color = "white";
+			circle.style.borderColor = "#3b7ef8";
+			text.style.fontWeight = "700";
+			text.style.color = "#1f2937";
+		} else if (itemStep < step) {
+			circle.style.background = "#e0edff";
+			circle.style.color = "#3b7ef8";
+			circle.style.borderColor = "#3b7ef8";
+			text.style.fontWeight = "500";
+			text.style.color = "#4b5563";
+		} else {
+			circle.style.background = "#f3f4f6";
+			circle.style.color = "#9ca3af";
+			circle.style.borderColor = "#e5e7eb";
+			text.style.fontWeight = "500";
+			text.style.color = "#9ca3af";
+		}
+	});
+
+	const backBtn = document.getElementById("cust-contact-modal-back");
+	const nextBtn = document.getElementById("cust-contact-modal-next");
+	const saveBtn = document.getElementById("cust-contact-modal-save");
+
+	if (backBtn) backBtn.style.display = step > 1 ? "inline-block" : "none";
+	if (nextBtn) nextBtn.style.display = step < 5 ? "inline-block" : "none";
+	if (saveBtn) saveBtn.style.display = step === 5 ? "inline-block" : "none";
+
+	if (step === 5) {
+		window.renderWizReviewSummary();
+	}
+};
+
+window.renderModalEmails = function () {
+	const container = document.getElementById("cm-emails-list");
+	if (!container) return;
+	if (!contactEmails.length) {
+		container.innerHTML = `
+			<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; border: 1px dashed #d1d5db; border-radius: 8px; background: #f9fafb; text-align: center;">
+				<span style="font-size: 12.5px; color: #6b7280; font-weight: 500;">No email addresses added yet.</span>
+			</div>
+		`;
+		return;
+	}
+
+	container.innerHTML = contactEmails.map((email, idx) => `
+		<div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 13px;">
+			<div style="display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+				<span style="font-weight: 600; color: #1f2937;">${escapeHtml(email.email_id)}</span>
+				${email.is_primary ? `<span style="font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: #e0edff; color: #3b7ef8;">Primary</span>` : ""}
+			</div>
+			<button type="button" class="btn btn-link text-danger p-0 cm-delete-email-btn" data-index="${idx}" style="font-size: 13px; text-decoration: none;">✕</button>
+		</div>
+	`).join("");
+
+	container.querySelectorAll(".cm-delete-email-btn").forEach(btn => {
+		btn.addEventListener("click", () => {
+			const idx = parseInt(btn.dataset.index);
+			contactEmails.splice(idx, 1);
+			window.renderModalEmails();
+		});
+	});
+};
+
+window.renderModalPhones = function () {
+	const container = document.getElementById("cm-phones-list");
+	if (!container) return;
+	if (!contactPhones.length) {
+		container.innerHTML = `
+			<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; border: 1px dashed #d1d5db; border-radius: 8px; background: #f9fafb; text-align: center;">
+				<span style="font-size: 12.5px; color: #6b7280; font-weight: 500;">No phone numbers added yet.</span>
+			</div>
+		`;
+		return;
+	}
+
+	container.innerHTML = contactPhones.map((phone, idx) => {
+		let badges = "";
+		if (phone.is_primary_phone) badges += `<span style="font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: #e0edff; color: #3b7ef8; margin-left: 4px;">Primary Phone</span>`;
+		if (phone.is_primary_mobile_no) badges += `<span style="font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: #e0f2fe; color: #0369a1; margin-left: 4px;">Primary Mobile</span>`;
+		return `
+		<div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 13px;">
+			<div style="display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+				<span style="font-weight: 600; color: #1f2937;">${escapeHtml(phone.phone)}</span>
+				${badges}
+			</div>
+			<button type="button" class="btn btn-link text-danger p-0 cm-delete-phone-btn" data-index="${idx}" style="font-size: 13px; text-decoration: none;">✕</button>
+		</div>`;
+	}).join("");
+
+	container.querySelectorAll(".cm-delete-phone-btn").forEach(btn => {
+		btn.addEventListener("click", () => {
+			const idx = parseInt(btn.dataset.index);
+			contactPhones.splice(idx, 1);
+			window.renderModalPhones();
+		});
+	});
+};
+
+window.renderWizReviewSummary = function () {
+	const reviewDiv = document.getElementById("cm-review-summary");
+	if (!reviewDiv) return;
+
+	const firstName = (document.getElementById("cm-first-name")?.value || "").trim();
+	const lastName = (document.getElementById("cm-last-name")?.value || "").trim();
+
+	const desigSel = document.getElementById("cm-designation-select");
+	const desigVal = (desigSel && desigSel.value === "Custom")
+		? (document.getElementById("cm-designation-custom")?.value || "").trim()
+		: (desigSel?.value || "").trim();
+
+	const deptSel = document.getElementById("cm-department-select");
+	const deptVal = (deptSel && deptSel.value === "Custom")
+		? (document.getElementById("cm-department-custom")?.value || "").trim()
+		: (deptSel?.value || "").trim();
+
+	const status = document.getElementById("cm-status")?.value || "Open";
+	const gender = document.getElementById("cm-gender")?.value || "—";
+	const linkedin = (document.getElementById("cm-linkedin")?.value || "").trim();
+	const dob = document.getElementById("cm-dob")?.value || "—";
+	const isPrimary = document.getElementById("cm-is-primary")?.checked;
+	const isTpoc = document.getElementById("m-contact-tpoc")?.checked;
+	const companyName = (typeof selectedCustomer !== "undefined" && selectedCustomer ? selectedCustomer.name : "") || "—";
+
+	const fullName = [firstName, lastName].filter(Boolean).join(" ") || "—";
+
+	let emailsHtml = contactEmails.length
+		? contactEmails.map(e => `
+			<div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12px;">
+				<span style="font-weight: 500; color: #1f2937;">${escapeHtml(e.email_id)}</span>
+				${e.is_primary ? "<span style='font-size: 8.5px; padding: 2px 6px; font-weight: 700; background:#e0edff; color:#3b7ef8; border-radius:3px;'>Primary</span>" : ""}
+			</div>
+		`).join("")
+		: `<div style="text-align: center; color: #9ca3af; padding: 8px; font-size: 12px;">No emails added.</div>`;
+
+	let phonesHtml = contactPhones.length
+		? contactPhones.map(p => {
+			let details = [];
+			if (p.is_primary_phone) details.push("Phone");
+			if (p.is_primary_mobile_no) details.push("Mobile");
+			const badge = details.length ? `<span style='font-size: 8.5px; padding: 2px 6px; font-weight: 700; background:#e0edff; color:#3b7ef8; border-radius:3px;'>Primary ${details.join("/")}</span>` : "";
+			return `
+			<div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12px;">
+				<span style="font-weight: 500; color: #1f2937;">${escapeHtml(p.phone)}</span>
+				${badge}
+			</div>`;
+		}).join("")
+		: `<div style="text-align: center; color: #9ca3af; padding: 8px; font-size: 12px;">No phone numbers added.</div>`;
+
+	reviewDiv.innerHTML = `
+		<h4 style="margin: 0 0 12px 0; font-weight: 700; font-size: 14px; color: #3b7ef8;">✓ Review details before saving</h4>
+		<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
+			<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; font-size: 12.5px;">
+				<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">General Info</div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Name:</span> <strong>${escapeHtml(fullName)}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Company:</span> <strong>${escapeHtml(companyName)}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Designation:</span> <strong>${escapeHtml(desigVal || "—")}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Department:</span> <strong>${escapeHtml(deptVal || "—")}</strong></div>
+				<div style="display: flex; justify-content: space-between;"><span style="color: #6b7280;">Gender:</span> <strong>${escapeHtml(gender)}</strong></div>
+			</div>
+			<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; font-size: 12.5px;">
+				<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Settings & Flags</div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Status:</span> <strong>${escapeHtml(status)}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Date of Birth:</span> <strong>${escapeHtml(dob)}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">Primary Contact:</span> <strong>${isPrimary ? "Yes" : "No"}</strong></div>
+				<div style="display: flex; justify-content: space-between; margin-bottom:4px;"><span style="color: #6b7280;">TPOC:</span> <strong>${isTpoc ? "Yes" : "No"}</strong></div>
+				<div style="display: flex; justify-content: space-between;"><span style="color: #6b7280;">LinkedIn:</span> <strong>${escapeHtml(linkedin || "—")}</strong></div>
+			</div>
+		</div>
+		<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+			<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; font-size: 12.5px;">
+				<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Emails</div>
+				<div style="display:flex; flex-direction:column; gap:6px;">${emailsHtml}</div>
+			</div>
+			<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; font-size: 12.5px;">
+				<div style="font-weight: 700; color: #3b7ef8; margin-bottom: 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Phone Numbers</div>
+				<div style="display:flex; flex-direction:column; gap:6px;">${phonesHtml}</div>
+			</div>
+		</div>
+	`;
+};
+
+window.saveContactWizard = function () {
+	const fnameVal = (document.getElementById("cm-first-name")?.value || "").trim();
+	const lnameVal = (document.getElementById("cm-last-name")?.value || "").trim();
+
+	if (!fnameVal) {
+		frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+		window.setContactWizStep(1);
+		return;
+	}
+
+	const desigSel = document.getElementById("cm-designation-select");
+	const desigVal = (desigSel && desigSel.value === "Custom")
+		? (document.getElementById("cm-designation-custom")?.value || "").trim()
+		: (desigSel?.value || "").trim();
+
+	const deptSel = document.getElementById("cm-department-select");
+	const deptVal = (deptSel && deptSel.value === "Custom")
+		? (document.getElementById("cm-department-custom")?.value || "").trim()
+		: (deptSel?.value || "").trim();
+
+	const statusVal = document.getElementById("cm-status")?.value || "Open";
+	const genderVal = document.getElementById("cm-gender")?.value || "";
+	const linkedinVal = (document.getElementById("cm-linkedin")?.value || "").trim();
+	const dobVal = document.getElementById("cm-dob")?.value || "";
+	const isPrimaryVal = document.getElementById("cm-is-primary")?.checked ? 1 : 0;
+	const tpocChk = document.getElementById("m-contact-tpoc");
+	const isTpoc = tpocChk && tpocChk.checked ? 1 : 0;
+	const addressVal = document.getElementById("cm-address")?.value || "";
+
+	const fullName = [fnameVal, lnameVal].filter(Boolean).join(" ");
+	const saveBtn = document.getElementById("cust-contact-modal-save");
+
+	if (saveBtn) {
+		saveBtn.innerHTML = 'Saving...';
+		saveBtn.disabled = true;
+	}
+
+	let links = [];
+	const customerId = (typeof selectedCustomer !== "undefined" && selectedCustomer) ? (selectedCustomer.name || selectedCustomer.id || "") : "";
+	if (customerId) {
+		links.push({ link_doctype: "Customer", link_name: customerId });
+	}
+
+	const primaryEmailObj = contactEmails.find(e => e.is_primary) || contactEmails[0];
+	const primaryPhoneObj = contactPhones.find(p => p.is_primary_mobile_no || p.is_primary_phone) || contactPhones[0];
+
+	const emailVal = primaryEmailObj ? primaryEmailObj.email_id : "";
+	const phoneVal = primaryPhoneObj ? primaryPhoneObj.phone : "";
+
+	const docPayload = {
+		doctype: "Contact",
+		status: statusVal || "Open",
+		first_name: fnameVal,
+		last_name: lnameVal,
+		designation: desigVal,
+		company_name: customerId,
+		email_ids: contactEmails.map(e => ({ email_id: e.email_id, is_primary: e.is_primary ? 1 : 0 })),
+		phone_nos: contactPhones.map(p => ({ phone: p.phone, is_primary_phone: p.is_primary_phone ? 1 : 0, is_primary_mobile_no: p.is_primary_mobile_no ? 1 : 0 })),
+		links: links
+	};
+
+	if (deptVal) docPayload.department = deptVal;
+	if (genderVal) docPayload.gender = genderVal;
+	if (linkedinVal) docPayload.custom_linked_in = linkedinVal;
+	if (dobVal) docPayload.date_of_birth = dobVal;
+	if (isPrimaryVal) docPayload.is_primary_contact = isPrimaryVal;
+	if (addressVal) docPayload.address = addressVal;
+
+	frappe.call({
+		method: "frappe.client.insert",
+		args: {
+			doc: docPayload
+		},
+		callback: (r) => {
+			if (saveBtn) {
+				saveBtn.innerHTML = '✓ Save Contact';
+				saveBtn.disabled = false;
+			}
+			if (r.message) {
+				if (currentContactContext === "detail") {
+					const issueName = (typeof frappe !== "undefined" && frappe.get_route && frappe.get_route()[1]) || (typeof selectedTicketId !== "undefined" ? selectedTicketId : "");
+					if (issueName && typeof addContactToIssue === "function") {
+						addContactToIssue(issueName, r.message.name, emailVal, phoneVal, desigVal, isTpoc);
+					} else {
+						frappe.show_alert({ message: `Contact "${fullName}" created!`, indicator: "green" });
+					}
+				} else if (currentContactContext === "vendor") {
+					const isPoc = isTpoc || (typeof escalateContacts !== "undefined" && escalateContacts.length === 0 ? 1 : 0);
+					if (typeof escalateContacts !== "undefined" && Array.isArray(escalateContacts)) {
+						if (isPoc === 1) {
+							escalateContacts.forEach(ec => ec.is_poc = 0);
+						}
+						escalateContacts.push({
+							contact_person_name: fullName,
+							email_id: emailVal,
+							contact_number: phoneVal,
+							is_poc: isPoc
+						});
+						if (typeof renderEscalateContacts === "function") {
+							renderEscalateContacts();
+						}
+					}
+					frappe.show_alert({ message: `Vendor contact "${fullName}" added!`, indicator: "green" });
+				} else {
+					window.addContactToSelection({
+						name: r.message.name,
+						fullName: fullName,
+						email_id: emailVal,
+						mobile_no: phoneVal,
+						designation: desigVal,
+						tpoc: isTpoc
+					});
+					frappe.show_alert({ message: `Contact "${fullName}" created successfully!`, indicator: "green" });
+				}
+				window.closeContactModal();
+			} else {
+				frappe.show_alert({ message: "Failed to create contact.", indicator: "red" });
+			}
+		},
+		error: (err) => {
+			if (saveBtn) {
+				saveBtn.innerHTML = '✓ Save Contact';
+				saveBtn.disabled = false;
+			}
+			console.error("Save contact error:", err);
+		}
+	});
 };
 
 window.switchContactTab = function (tabName) {
@@ -17764,91 +18546,19 @@ window.switchContactTab = function (tabName) {
 		if (paneExisting) paneExisting.classList.remove("active");
 		if (paneManual) paneManual.classList.add("active");
 		if (sharedFooter) sharedFooter.style.display = "none";
-	}
-};
-
-window.addManualContact = function () {
-	const fnameInput = document.getElementById("m-contact-fname");
-	const lnameInput = document.getElementById("m-contact-lname");
-	const emailInput = document.getElementById("m-contact-email");
-	const phoneInput = document.getElementById("m-contact-phone");
-	const designInput = document.getElementById("m-contact-designation");
-	const btnSave = document.getElementById("btn-save-manual-contact");
-
-	const fnameVal = fnameInput ? fnameInput.value.trim() : "";
-	const lnameVal = lnameInput ? lnameInput.value.trim() : "";
-	const emailVal = emailInput ? emailInput.value.trim() : "";
-	const phoneVal = phoneInput ? phoneInput.value.trim() : "";
-	const designVal = designInput ? designInput.value.trim() : "";
-	const fullName = [fnameVal, lnameVal].filter(Boolean).join(" ");
-	const tpocChk = document.getElementById("m-contact-tpoc");
-	const isTpoc = tpocChk && tpocChk.checked ? 1 : 0;
-
-	if (!fnameVal) {
-		frappe.show_alert({ message: "First name is required.", indicator: "orange" });
-		return;
-	}
-
-	if (btnSave) {
-		btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block; animation:spin .8s linear infinite;"><path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Saving...';
-		btnSave.disabled = true;
-	}
-
-	let links = [];
-	if (selectedCustomer && selectedCustomer.name) {
-		links.push({ link_doctype: "Customer", link_name: selectedCustomer.name });
-	}
-
-	frappe.call({
-		method: "frappe.client.insert",
-		args: {
-			doc: {
-				doctype: "Contact",
-				status: "Open",
-				first_name: fnameVal,
-				last_name: lnameVal,
-				designation: designVal,
-				company_name: selectedCustomer ? selectedCustomer.name : "",
-				email_ids: emailVal ? [{ email_id: emailVal, is_primary: 1 }] : [],
-				phone_nos: phoneVal ? [{ phone: phoneVal, is_primary_mobile_no: 1 }] : [],
-				links: links
-			}
-		},
-		callback: (r) => {
-			if (btnSave) {
-				btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Save & Add';
-				btnSave.disabled = false;
-			}
-			if (r.message) {
-				window.addContactToSelection({
-					name: r.message.name,
-					fullName: fullName,
-					email_id: emailVal,
-					mobile_no: phoneVal,
-					designation: designVal,
-					tpoc: isTpoc
-				});
-
-				if (fnameInput) fnameInput.value = "";
-				if (lnameInput) lnameInput.value = "";
-				if (emailInput) emailInput.value = "";
-				if (phoneInput) phoneInput.value = "";
-				if (designInput) designInput.value = "";
-				if (tpocChk) tpocChk.checked = false;
-
-				frappe.show_alert({ message: `Contact "${fullName}" created!`, indicator: "green" });
-				window.switchContactTab("existing");
-			} else {
-				frappe.show_alert({ message: "Failed to create contact.", indicator: "red" });
-			}
-		},
-		error: () => {
-			if (btnSave) {
-				btnSave.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Save & Add';
-				btnSave.disabled = false;
-			}
+		const pMan = document.getElementById("pane-add-manually");
+		if (pMan) {
+			pMan.innerHTML = window.getContactWizardHTML();
+			window.setupContactWizardInElement(
+				pMan,
+				(createdContact) => {
+					window.addContactToSelection(createdContact);
+					window.closeContactModal();
+				},
+				() => window.closeContactModal()
+			);
 		}
-	});
+	}
 };
 
 // Subscription Modal Functions
@@ -18631,7 +19341,7 @@ window.resetWiz = function () {
 	const descEditor = document.getElementById('f-desc-editor');
 	if (descEditor) descEditor.classList.remove('err');
 
-	const defaultType = activeTicketType || 'External';
+	const defaultType = '';
 	const fTicketType = document.getElementById('f-ticket-type');
 	if (fTicketType) fTicketType.value = defaultType;
 	window.selectWizardTicketType(defaultType);
@@ -18645,18 +19355,23 @@ window.resetWiz = function () {
 
 /* ─── TICKET TYPE TAB & WIZARD HELPERS ─── */
 window.switchTicketTypeTab = function (type, el) {
-	activeTicketType = type || "External";
-	try {
-		localStorage.setItem("ticket_list_active_tab", activeTicketType);
-	} catch (e) { }
-	document.querySelectorAll(".tt-tab").forEach(t => t.classList.remove("active"));
-	if (el) {
-		el.classList.add("active");
-	} else {
-		const target = document.getElementById(`tt-tab-${activeTicketType.toLowerCase()}`);
-		if (target) target.classList.add("active");
+	activeTicketType = type || "";
+	const ticketTypeFilter = document.getElementById("filterTicketType");
+	if (ticketTypeFilter) {
+		ticketTypeFilter.value = activeTicketType;
+		syncPlaceholder(ticketTypeFilter);
 	}
-	loadIssueDashboardData({ reset: true });
+	clearKpiHighlights();
+	loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
+	try {
+		const newUrl = new URL(window.location.href);
+		if (activeTicketType) {
+			newUrl.searchParams.set("ticket_type", activeTicketType);
+		} else {
+			newUrl.searchParams.delete("ticket_type");
+		}
+		window.history.replaceState({}, "", newUrl.toString());
+	} catch (e) { }
 };
 
 window.setWizardTicketType = function (type, el) {
@@ -18664,7 +19379,7 @@ window.setWizardTicketType = function (type, el) {
 };
 
 window.selectWizardTicketType = function (type, el) {
-	const val = type || "External";
+	const val = (type || "").trim();
 	const hiddenInput = document.getElementById("f-ticket-type");
 	if (hiddenInput) hiddenInput.value = val;
 
@@ -18673,28 +19388,47 @@ window.selectWizardTicketType = function (type, el) {
 
 	if (val === "External") {
 		if (cardExt) {
+			cardExt.classList.add("active");
 			cardExt.style.border = "2px solid #3b82f6";
 			cardExt.style.background = "rgba(59, 130, 246, 0.04)";
 			const chk = cardExt.querySelector(".tt-card-check");
 			if (chk) { chk.style.background = "#3b82f6"; chk.style.borderColor = "#3b82f6"; chk.style.color = "#fff"; }
 		}
 		if (cardInt) {
+			cardInt.classList.remove("active");
 			cardInt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
 			cardInt.style.background = "#ffffff";
 			const chk = cardInt.querySelector(".tt-card-check");
 			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
 		}
-	} else {
+	} else if (val === "Internal") {
 		if (cardInt) {
+			cardInt.classList.add("active");
 			cardInt.style.border = "2px solid #7c3aed";
 			cardInt.style.background = "rgba(124, 58, 237, 0.04)";
 			const chk = cardInt.querySelector(".tt-card-check");
 			if (chk) { chk.style.background = "#7c3aed"; chk.style.borderColor = "#7c3aed"; chk.style.color = "#fff"; }
 		}
 		if (cardExt) {
+			cardExt.classList.remove("active");
 			cardExt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
 			cardExt.style.background = "#ffffff";
 			const chk = cardExt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
+		}
+	} else {
+		if (cardExt) {
+			cardExt.classList.remove("active");
+			cardExt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
+			cardExt.style.background = "#ffffff";
+			const chk = cardExt.querySelector(".tt-card-check");
+			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
+		}
+		if (cardInt) {
+			cardInt.classList.remove("active");
+			cardInt.style.border = "1px solid var(--cust-line-soft, #e5e7eb)";
+			cardInt.style.background = "#ffffff";
+			const chk = cardInt.querySelector(".tt-card-check");
 			if (chk) { chk.style.background = "transparent"; chk.style.borderColor = "#d1d5db"; chk.style.color = "transparent"; }
 		}
 	}
@@ -19272,29 +20006,154 @@ $(document).off("click", ".tt-card").on("click", ".tt-card", function (e) {
 function bindPremiumFormEvents() {
 	const $root = $("#page-new");
 
-	$root.off("click", "#btn-close-contact-modal, #btn-cancel-contact-modal").on("click", "#btn-close-contact-modal, #btn-cancel-contact-modal", (e) => {
+	$(document).off("click", "#btn-close-contact-modal, #btn-cancel-contact-modal").on("click", "#btn-close-contact-modal, #btn-cancel-contact-modal", (e) => {
 		e.preventDefault();
 		window.closeContactModal();
 	});
 
-	$root.off("click", "#tab-existing-contacts").on("click", "#tab-existing-contacts", (e) => {
+	$(document).off("click", "#tab-existing-contacts").on("click", "#tab-existing-contacts", (e) => {
 		e.preventDefault();
 		window.switchContactTab("existing");
 	});
 
-	$root.off("click", "#tab-add-manually").on("click", "#tab-add-manually", (e) => {
+	$(document).off("click", "#tab-add-manually").on("click", "#tab-add-manually", (e) => {
 		e.preventDefault();
 		window.switchContactTab("manual");
 	});
 
-	$root.off("click", "#btn-cancel-contact-modal-manual").on("click", "#btn-cancel-contact-modal-manual", (e) => {
+	$(document).off("click", "#btn-cancel-contact-modal-manual").on("click", "#btn-cancel-contact-modal-manual", (e) => {
 		e.preventDefault();
 		window.closeContactModal();
 	});
 
-	$root.off("click", "#btn-save-manual-contact").on("click", "#btn-save-manual-contact", (e) => {
+	$(document).off("click", "#cust-contact-modal-back").on("click", "#cust-contact-modal-back", (e) => {
 		e.preventDefault();
-		window.addManualContact();
+		if (contactWizStep > 1) {
+			window.setContactWizStep(contactWizStep - 1);
+		}
+	});
+
+	$(document).off("click", "#cust-contact-modal-next").on("click", "#cust-contact-modal-next", (e) => {
+		e.preventDefault();
+		if (contactWizStep === 1) {
+			const fname = (document.getElementById("cm-first-name")?.value || "").trim();
+			if (!fname) {
+				frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+				return;
+			}
+		} else if (contactWizStep === 2) {
+			const emailInput = document.getElementById("cm-new-email");
+			if (emailInput && emailInput.value.trim()) {
+				const emailVal = emailInput.value.trim();
+				const isPrimary = document.getElementById("cm-new-email-primary")?.checked;
+				contactEmails.push({ email_id: emailVal, is_primary: isPrimary ? 1 : 0 });
+				emailInput.value = "";
+				if (document.getElementById("cm-new-email-primary")) document.getElementById("cm-new-email-primary").checked = false;
+				window.renderModalEmails();
+			}
+		} else if (contactWizStep === 3) {
+			const phoneInput = document.getElementById("cm-new-phone");
+			if (phoneInput && phoneInput.value.trim()) {
+				const phoneVal = phoneInput.value.trim();
+				const isPrimaryPhone = document.getElementById("cm-new-phone-primary-phone")?.checked;
+				const isPrimaryMobile = document.getElementById("cm-new-phone-primary-mobile")?.checked;
+				contactPhones.push({ phone: phoneVal, is_primary_phone: isPrimaryPhone ? 1 : 0, is_primary_mobile_no: isPrimaryMobile ? 1 : 0 });
+				phoneInput.value = "";
+				if (document.getElementById("cm-new-phone-primary-phone")) document.getElementById("cm-new-phone-primary-phone").checked = false;
+			}
+		} else if (contactWizStep === 4) {
+			const desigSel = document.getElementById("cm-designation-select");
+			const desigCustom = document.getElementById("cm-designation-custom");
+			const desigVal = (desigSel && desigSel.value === "Custom") ? (desigCustom?.value || "").trim() : (desigSel?.value || "").trim();
+
+			const deptSel = document.getElementById("cm-department-select");
+			const deptCustom = document.getElementById("cm-department-custom");
+			const deptVal = (deptSel && deptSel.value === "Custom") ? (deptCustom?.value || "").trim() : (deptSel?.value || "").trim();
+
+			const genderSel = document.getElementById("cm-gender");
+			const genderVal = genderSel ? genderSel.value : "";
+
+			if (desigSel && !desigVal) {
+				frappe.show_alert({ message: "Designation is required.", indicator: "orange" });
+				return;
+			}
+			if (deptSel && !deptVal) {
+				frappe.show_alert({ message: "Department is required.", indicator: "orange" });
+				return;
+			}
+			if (genderSel && !genderVal) {
+				frappe.show_alert({ message: "Gender is required.", indicator: "orange" });
+				return;
+			}
+		}
+		if (contactWizStep < 5) {
+			window.setContactWizStep(contactWizStep + 1);
+		}
+	});
+
+	$(document).off("click", "#cust-contact-modal-save").on("click", "#cust-contact-modal-save", (e) => {
+		e.preventDefault();
+		window.saveContactWizard();
+	});
+
+	$(document).off("click", "#cm-new-email-add-btn").on("click", "#cm-new-email-add-btn", (e) => {
+		e.preventDefault();
+		const emailInput = document.getElementById("cm-new-email");
+		const val = emailInput ? emailInput.value.trim() : "";
+		if (!val) {
+			frappe.show_alert({ message: "Please enter an email address.", indicator: "orange" });
+			return;
+		}
+		const isPrimary = document.getElementById("cm-new-email-primary")?.checked;
+		contactEmails.push({ email_id: val, is_primary: isPrimary ? 1 : 0 });
+		emailInput.value = "";
+		if (document.getElementById("cm-new-email-primary")) document.getElementById("cm-new-email-primary").checked = false;
+		window.renderModalEmails();
+	});
+
+	$(document).off("click", "#cm-new-phone-add-btn").on("click", "#cm-new-phone-add-btn", (e) => {
+		e.preventDefault();
+		const phoneInput = document.getElementById("cm-new-phone");
+		const val = phoneInput ? phoneInput.value.trim() : "";
+		if (!val) {
+			frappe.show_alert({ message: "Please enter a phone number.", indicator: "orange" });
+			return;
+		}
+		const isPrimaryPhone = document.getElementById("cm-new-phone-primary-phone")?.checked;
+		const isPrimaryMobile = document.getElementById("cm-new-phone-primary-mobile")?.checked;
+		contactPhones.push({ phone: val, is_primary_phone: isPrimaryPhone ? 1 : 0, is_primary_mobile_no: isPrimaryMobile ? 1 : 0 });
+		phoneInput.value = "";
+		if (document.getElementById("cm-new-phone-primary-phone")) document.getElementById("cm-new-phone-primary-phone").checked = false;
+		if (document.getElementById("cm-new-phone-primary-mobile")) document.getElementById("cm-new-phone-primary-mobile").checked = false;
+		window.renderModalPhones();
+	});
+
+	$(document).off("change", "#cm-designation-select").on("change", "#cm-designation-select", function () {
+		const customInput = document.getElementById("cm-designation-custom");
+		if (customInput) {
+			customInput.style.display = this.value === "Custom" ? "block" : "none";
+		}
+	});
+
+	$(document).off("change", "#cm-department-select").on("change", "#cm-department-select", function () {
+		const customInput = document.getElementById("cm-department-custom");
+		if (customInput) {
+			customInput.style.display = this.value === "Custom" ? "block" : "none";
+		}
+	});
+
+	$(document).off("click", "#pane-add-manually .cm-wiz-step-item").on("click", "#pane-add-manually .cm-wiz-step-item", function () {
+		const targetStep = parseInt(this.dataset.step);
+		if (targetStep < contactWizStep) {
+			window.setContactWizStep(targetStep);
+		} else if (targetStep > contactWizStep && contactWizStep === 1) {
+			const fname = (document.getElementById("cm-first-name")?.value || "").trim();
+			if (!fname) {
+				frappe.show_alert({ message: "First name is required.", indicator: "orange" });
+				return;
+			}
+			window.setContactWizStep(targetStep);
+		}
 	});
 
 	$root.off("click", "#btn-close-sub-modal, #btn-cancel-sub-modal").on("click", "#btn-close-sub-modal, #btn-cancel-sub-modal", (e) => {

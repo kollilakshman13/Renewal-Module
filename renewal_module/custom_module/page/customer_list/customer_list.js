@@ -2032,6 +2032,10 @@ var customerlistpage = class customerlistpage {
 						doctypeUrl = "cal-lists";
 					} else if (doctype === "Issue") {
 						doctypeUrl = "ticket-list";
+					} else if (doctype === "Customer Order Form") {
+						doctypeUrl = "cof-list";
+					} else if (doctype === "Renewal List") {
+						doctypeUrl = "renewals";
 					}
 
 					const logRow = document.createElement("div");

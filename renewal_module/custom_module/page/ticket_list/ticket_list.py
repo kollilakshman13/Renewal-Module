@@ -46,7 +46,7 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 	)
 
 	# Statuses that count as "open / active"
-	open_statuses = ("Open", "In Progress", "Pending Vendor")
+	open_statuses = ("Open", "created", "assigned")
 
 	# Base conditions matching page filters (status, priority, working_agent, etc.)
 	where_clause_base = " AND ".join(conditions)
@@ -121,13 +121,6 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 	my_open_only_conditions = my_conds + ["status = 'Open'"]
 	my_open_only = frappe.db.sql(
 		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_open_only_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── My in progress only (working agent status = 'In Progress')
-	my_inprog_only_conditions = my_conds + ["status = 'In Progress'"]
-	my_inprog_only = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_inprog_only_conditions)}",
 		my_vals
 	)[0][0]
 
@@ -282,7 +275,6 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 		"my_total": int(my_total or 0),
 		"my_open": int(my_open or 0),
 		"my_open_only": int(my_open_only or 0),
-		"my_inprog_only": int(my_inprog_only or 0),
 		"my_oem_only": int(my_oem_only or 0),
 		"my_closed": int(my_closed or 0),
 		"my_open_high": int(my_open_high or 0),

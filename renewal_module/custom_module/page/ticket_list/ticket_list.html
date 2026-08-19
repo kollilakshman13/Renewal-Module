@@ -3,24 +3,6 @@
     <div class="agent-topbar">
       <div class="topbar-title">Ticket</div>
       <div class="topbar-right">
-        <div id="ticket-type-tabs" class="tt-tabs">
-          <button class="tt-tab active" id="tt-tab-external" data-type="External">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
-            </svg>
-            External
-            <span class="tt-count" id="tt-count-external"></span>
-          </button>
-          <button class="tt-tab" id="tt-tab-internal" data-type="Internal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;">
-              <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
-            </svg>
-            Internal
-            <span class="tt-count" id="tt-count-internal"></span>
-          </button>
-        </div>
       </div>
     </div>
 
@@ -159,6 +141,12 @@
                     </div>
                   </div>
                 </div>
+
+                <select id="filterTicketType" class="control-select placeholder" data-table-range-filter="ticket_type">
+                  <option value="">ticket type</option>
+                  <option value="Internal">Internal</option>
+                  <option value="External">External</option>
+                </select>
               </div>
               <div class="right-controls" style="display: flex; align-items: center; gap: 10px;">
                 <div class="dropdown" id="ticket-saved-filters-dropdown" style="display: inline-block;">
@@ -232,6 +220,7 @@
                 <th>Query Type</th>
                 <th>Priority</th>
                 <th>Status</th>
+                <th>Type</th>
                 <th>SLA</th>
                 <th>Assign Agent</th>
                 <th>Assigned To</th>
@@ -2654,10 +2643,10 @@
             <div class="tt-selection-grid"
               style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
               <!-- External Ticket Card -->
-              <div class="tt-card active" id="tt-card-external" data-tt-type="External"
-                style="border: 2px solid #3b82f6; background: rgba(59, 130, 246, 0.04); border-radius: 12px; padding: 20px; cursor: pointer; transition: all 0.2s ease; position: relative;">
+              <div class="tt-card" id="tt-card-external" data-tt-type="External"
+                style="border: 1px solid var(--cust-line-soft, #e5e7eb); background: #ffffff; border-radius: 12px; padding: 20px; cursor: pointer; transition: all 0.2s ease; position: relative;">
                 <div class="tt-card-check"
-                  style="position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; border-radius: 50%; background: #3b82f6; color: white; display: flex; align-items: center; justify-content: center;">
+                  style="position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; border-radius: 50%; background: transparent; border: 2px solid #d1d5db; color: transparent; display: flex; align-items: center; justify-content: center;">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"
                     style="width: 13px; height: 13px;">
                     <polyline points="20 6 9 17 4 12" />
@@ -2715,7 +2704,7 @@
               </div>
             </div>
 
-            <input type="hidden" id="f-ticket-type" value="External" />
+            <input type="hidden" id="f-ticket-type" value="" />
 
             <div class="step-nav">
               <div></div>
@@ -3621,61 +3610,266 @@
               </div>
             </div>
 
-            <!-- Add Manually Tab Content -->
-            <div class="tab-content-pane" id="pane-add-manually">
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px 20px;">
-                <div>
-                  <label
-                    style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">First
-                    Name <span style="color:#dc2626;">*</span></label>
-                  <input id="m-contact-fname" type="text" class="act-input" placeholder="First name"
-                    style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+            <!-- Add Manually Tab Content (5-Step Wizard copied from customer_list) -->
+            <div class="tab-content-pane" id="pane-add-manually" style="padding: 16px 20px;">
+              <!-- Wizard step bar indicator -->
+              <div class="cust-wiz-steps-bar"
+                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; border-bottom: 1px solid var(--cust-line-soft, #e5e7eb); padding-bottom: 15px;">
+                <div class="cm-wiz-step-item active" data-step="1"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #3b7ef8; color: white; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #3b7ef8; transition: all 0.3s ease;">
+                    1</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 600; color: #1f2937; transition: all 0.3s ease;">Name</span>
                 </div>
-                <div>
-                  <label
-                    style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Last
-                    Name</label>
-                  <input id="m-contact-lname" type="text" class="act-input" placeholder="Last name"
-                    style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="2"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    2</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Email</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label
-                    style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Designation
-                    / Role</label>
-                  <input id="m-contact-designation" type="text" class="act-input" placeholder="e.g. IT Manager"
-                    style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="3"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    3</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Phone</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label
-                    style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Email</label>
-                  <input id="m-contact-email" type="email" class="act-input" placeholder="email@company.com"
-                    style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="4"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    4</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Details</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label
-                    style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Mobile</label>
-                  <input id="m-contact-phone" type="tel" class="act-input" placeholder="+91 XXXXX XXXXX"
-                    style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
-                </div>
-                <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px; margin-top:4px;">
-                  <input type="checkbox" id="m-contact-tpoc"
-                    style="width:16px;height:16px;cursor:pointer;accent-color:#3b7ef8;">
-                  <label for="m-contact-tpoc"
-                    style="font-size:12px;font-weight:600;color:#374151;cursor:pointer;margin-bottom:0;user-select:none;">Technical
-                    Point of Contact (TPOC)</label>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="5"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    5</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Review</span>
                 </div>
               </div>
+
+              <!-- Step 1 Panel: Name -->
+              <div class="cm-wiz-panel" data-panel="1">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">First
+                      Name <span style="color:#dc2626;">*</span></label>
+                    <input id="cm-first-name" placeholder="First name" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Last
+                      Name</label>
+                    <input id="cm-last-name" placeholder="Last name" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 2 Panel: Email -->
+              <div class="cm-wiz-panel" data-panel="2" style="display: none;">
+                <div class="cust-field">
+                  <label
+                    style="font-weight: 700; color: #1f2937; font-size: 13.5px; margin-bottom: 6px; display:block;">Add
+                    New Email</label>
+                  <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 12px;">
+                    <input id="cm-new-email" placeholder="Email Address" class="form-control"
+                      style="flex: 1; height: 38px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 12px; font-size: 13px;" />
+                    <label
+                      style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                      <input type="checkbox" id="cm-new-email-primary" style="width: 15px; height: 15px;" /> Primary
+                    </label>
+                    <button type="button" class="btn btn-primary btn-sm cm-new-email-add-btn" id="cm-new-email-add-btn"
+                      style="height: 38px; padding: 0 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">+
+                      Add</button>
+                  </div>
+                  <div
+                    style="font-weight: 700; color: #1f2937; font-size: 13px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 10px;">
+                    Added Emails</div>
+                  <div id="cm-emails-list" class="cm-emails-list"
+                    style="max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
+              </div>
+
+              <!-- Step 3 Panel: Phone -->
+              <div class="cm-wiz-panel" data-panel="3" style="display: none;">
+                <div class="cust-field">
+                  <label
+                    style="font-weight: 700; color: #1f2937; font-size: 13.5px; margin-bottom: 6px; display:block;">Add
+                    New Phone Number</label>
+                  <div
+                    style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; background: #f9fafb;">
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                      <input id="cm-new-phone" placeholder="Phone Number" class="form-control cm-new-phone"
+                        style="flex: 1; height: 38px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 12px; font-size: 13px; background: #fff;" />
+                      <button type="button" class="btn btn-primary btn-sm cm-new-phone-add-btn"
+                        id="cm-new-phone-add-btn"
+                        style="height: 38px; padding: 0 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">+
+                        Add</button>
+                    </div>
+                    <div style="display: flex; gap: 16px; margin-top: 2px;">
+                      <label
+                        style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" id="cm-new-phone-primary-phone" class="cm-new-phone-primary-phone"
+                          style="width: 15px; height: 15px;" /> Primary Phone
+                      </label>
+                      <label
+                        style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" id="cm-new-phone-primary-mobile" class="cm-new-phone-primary-mobile"
+                          style="width: 15px; height: 15px;" /> Primary Mobile
+                      </label>
+                    </div>
+                  </div>
+                  <div
+                    style="font-weight: 700; color: #1f2937; font-size: 13px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 10px;">
+                    Added Phone Numbers</div>
+                  <div id="cm-phones-list" class="cm-phones-list"
+                    style="max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
+              </div>
+
+              <!-- Step 4 Panel: Details -->
+              <div class="cm-wiz-panel" data-panel="4" style="display: none;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Address</label>
+                    <select id="cm-address" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Address --</option>
+                    </select>
+                    <input type="hidden" id="cm-company-name" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Status</label>
+                    <select id="cm-status" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="Open">Open</option>
+                      <option value="Passive">Passive</option>
+                      <option value="Do Not Contact">Do Not Contact</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Designation
+                      <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-designation-select" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Designation --</option>
+                      <option value="CEO">CEO</option>
+                      <option value="CTO">CTO</option>
+                      <option value="CIO">CIO</option>
+                      <option value="IT Director">IT Director</option>
+                      <option value="IT Head">IT Head</option>
+                      <option value="IT Manager">IT Manager</option>
+                      <option value="IT Support">IT Support</option>
+                      <option value="Network Engineer">Network Engineer</option>
+                      <option value="System Administrator">System Administrator</option>
+                      <option value="Purchase Manager">Purchase Manager</option>
+                      <option value="Account Manager">Account Manager</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input id="cm-designation-custom" placeholder="Enter Custom Designation" class="form-control"
+                      style="margin-top: 6px; display: none; height:34px; font-size:13px;" />
+                    <input type="hidden" id="cm-designation" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Department
+                      <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-department-select" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Department --</option>
+                      <option value="Management">Management</option>
+                      <option value="IT">IT</option>
+                      <option value="Networking">Networking</option>
+                      <option value="Security">Security</option>
+                      <option value="Purchasing">Purchasing</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Operations">Operations</option>
+                      <option value="Sales">Sales</option>
+                      <option value="Human Resources">Human Resources</option>
+                      <option value="Support">Support</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input id="cm-department-custom" placeholder="Enter Custom Department" class="form-control"
+                      style="margin-top: 6px; display: none; height:34px; font-size:13px;" />
+                    <input type="hidden" id="cm-department" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Gender
+                      <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-gender" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select --</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Date of
+                      Birth</label>
+                    <input id="cm-dob" type="date" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div style="grid-column:1/-1;">
+                    <label
+                      style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">LinkedIn
+                      Profile</label>
+                    <input id="cm-linkedin" placeholder="https://linkedin.com/in/username" class="form-control"
+                      style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px; margin-top:4px;">
+                    <input type="checkbox" id="cm-is-primary" style="width: 16px; height: 16px; cursor: pointer;" />
+                    <span style="font-size: 13px; color: #374151; font-weight: 500; user-select: none;">Set as Primary
+                      Contact</span>
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="m-contact-tpoc"
+                      style="width: 16px; height: 16px; cursor: pointer; accent-color:#3b7ef8;" />
+                    <span style="font-size: 13px; color: #374151; font-weight: 500; user-select: none;">Technical Point
+                      of Contact (TPOC)</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 5 Panel: Review -->
+              <div class="cm-wiz-panel" data-panel="5" style="display: none;">
+                <div id="cm-review-summary" class="cm-review-summary" style="padding: 4px 0;"></div>
+              </div>
+
+              <input type="hidden" id="cm-contact-id" value="" />
+
+              <!-- Wizard Footer Navigation -->
               <div
-                style="padding:12px 20px;border-top:1px solid rgba(0,0,0,0.08);background:#f8fafc;display:flex;justify-content:flex-end;gap:8px;">
-                <button type="button" id="btn-cancel-contact-modal-manual"
-                  style="padding:7px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
-                <button type="button" id="btn-save-manual-contact"
-                  style="padding:7px 16px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;">
-                    <polyline points="20 6 9 17 4 12"></polyline>
-                  </svg> Save & Add
-                </button>
+                style="padding:14px 0 0 0; border-top:1px solid #e5e7eb; margin-top:16px; display:flex; justify-content:space-between; align-items:center;">
+                <button type="button" class="btn btn-default btn-sm cm-wiz-cancel-btn"
+                  id="btn-cancel-contact-modal-manual">Cancel</button>
+                <div style="display: flex; gap: 8px;">
+                  <button type="button" class="btn btn-secondary btn-sm cm-wiz-back-btn" id="cust-contact-modal-back"
+                    style="display: none;">Back</button>
+                  <button type="button" class="btn btn-primary btn-sm cm-wiz-next-btn"
+                    id="cust-contact-modal-next">Next</button>
+                  <button type="button" class="btn btn-success btn-sm cm-wiz-save-btn" id="cust-contact-modal-save"
+                    style="display: none;">✓ Save Contact</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3763,9 +3957,250 @@
             <button type="button" class="btn btn-ghost" id="btn-cancel-query-type-modal"
               style="width:100%; justify-content:center;">Cancel</button>
           </div>
-        </div>
-      </div>
+          <template id="tmpl-contact-wizard">
+            <div class="wiz-container" style="padding: 4px 0;">
+              <div class="cust-wiz-steps-bar"
+                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; border-bottom: 1px solid #e5e7eb; padding-bottom: 12px;">
+                <div class="cm-wiz-step-item active" data-step="1"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #3b7ef8; color: white; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #3b7ef8; transition: all 0.3s ease;">
+                    1</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 600; color: #1f2937; transition: all 0.3s ease;">Name</span>
+                </div>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="2"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    2</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Email</span>
+                </div>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="3"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    3</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Phone</span>
+                </div>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="4"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    4</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Details</span>
+                </div>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="5"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    5</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Review</span>
+                </div>
+              </div>
 
-    </div><!-- /page-new -->
-  </div>
-</div>
+              <div class="cm-wiz-panel" data-panel="1">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; text-align:left;">
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">First
+                      Name <span style="color:#dc2626;">*</span></label>
+                    <input class="cm-first-name form-control" placeholder="First name"
+                      style="height:34px; border-radius:6px; font-size:12.5px;" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Last
+                      Name</label>
+                    <input class="cm-last-name form-control" placeholder="Last name"
+                      style="height:34px; border-radius:6px; font-size:12.5px;" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="cm-wiz-panel" data-panel="2" style="display: none;">
+                <div class="cust-field" style="text-align:left;">
+                  <label
+                    style="font-weight: 700; color: #1f2937; font-size: 12.5px; margin-bottom: 6px; display:block;">Add
+                    New Email</label>
+                  <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 10px;">
+                    <input placeholder="Email Address" class="cm-new-email form-control"
+                      style="flex: 1; height: 34px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 10px; font-size: 12.5px;" />
+                    <label
+                      style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                      <input type="checkbox" class="cm-new-email-primary" style="width: 14px; height: 14px;" /> Primary
+                    </label>
+                    <button type="button" class="btn btn-primary btn-sm cm-new-email-add-btn"
+                      style="height: 34px; padding: 0 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">+
+                      Add</button>
+                  </div>
+                  <div
+                    style="font-weight: 700; color: #1f2937; font-size: 12px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 8px;">
+                    Added Emails</div>
+                  <div class="cm-emails-list"
+                    style="max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
+                </div>
+              </div>
+
+              <div class="cm-wiz-panel" data-panel="3" style="display: none;">
+                <div class="cust-field" style="text-align:left;">
+                  <label
+                    style="font-weight: 700; color: #1f2937; font-size: 12.5px; margin-bottom: 6px; display:block;">Add
+                    New Phone Number</label>
+                  <div
+                    style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; background: #f9fafb;">
+                    <div style="display: flex; gap: 6px; align-items: center;">
+                      <input placeholder="Phone Number" class="cm-new-phone form-control"
+                        style="flex: 1; height: 34px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 10px; font-size: 12.5px; background: #fff;" />
+                      <button type="button" class="btn btn-primary btn-sm cm-new-phone-add-btn"
+                        style="height: 34px; padding: 0 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">+
+                        Add</button>
+                    </div>
+                    <div style="display: flex; gap: 12px; margin-top: 2px;">
+                      <label
+                        style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" class="cm-new-phone-primary-phone" style="width: 14px; height: 14px;" />
+                        Primary Phone
+                      </label>
+                      <label
+                        style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" class="cm-new-phone-primary-mobile" style="width: 14px; height: 14px;" />
+                        Primary Mobile
+                      </label>
+                    </div>
+                  </div>
+                  <div
+                    style="font-weight: 700; color: #1f2937; font-size: 12px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 8px;">
+                    Added Phone Numbers</div>
+                  <div class="cm-phones-list"
+                    style="max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
+                </div>
+              </div>
+
+              <div class="cm-wiz-panel" data-panel="4" style="display: none;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; text-align:left;">
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Address</label>
+                    <select class="cm-address form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                      <option value="">-- Select Address --</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Status</label>
+                    <select class="cm-status form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                      <option value="Open">Open</option>
+                      <option value="Passive">Passive</option>
+                      <option value="Do Not Contact">Do Not Contact</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Designation</label>
+                    <select class="cm-designation-select form-control"
+                      style="height:34px; border-radius:6px; font-size:12px;">
+                      <option value="">-- Select --</option>
+                      <option value="CEO">CEO</option>
+                      <option value="CTO">CTO</option>
+                      <option value="CIO">CIO</option>
+                      <option value="IT Director">IT Director</option>
+                      <option value="IT Head">IT Head</option>
+                      <option value="IT Manager">IT Manager</option>
+                      <option value="IT Support">IT Support</option>
+                      <option value="Network Engineer">Network Engineer</option>
+                      <option value="System Administrator">System Administrator</option>
+                      <option value="Purchase Manager">Purchase Manager</option>
+                      <option value="Account Manager">Account Manager</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input placeholder="Custom Designation" class="cm-designation-custom form-control"
+                      style="margin-top: 4px; display: none; height:32px; font-size:12px;" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Department</label>
+                    <select class="cm-department-select form-control"
+                      style="height:34px; border-radius:6px; font-size:12px;">
+                      <option value="">-- Select --</option>
+                      <option value="Management">Management</option>
+                      <option value="IT">IT</option>
+                      <option value="Networking">Networking</option>
+                      <option value="Security">Security</option>
+                      <option value="Purchasing">Purchasing</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Operations">Operations</option>
+                      <option value="Sales">Sales</option>
+                      <option value="Human Resources">Human Resources</option>
+                      <option value="Support">Support</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input placeholder="Custom Department" class="cm-department-custom form-control"
+                      style="margin-top: 4px; display: none; height:32px; font-size:12px;" />
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Gender</label>
+                    <select class="cm-gender form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                      <option value="">-- Select --</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Date of
+                      Birth</label>
+                    <input type="date" class="cm-dob form-control"
+                      style="height:34px; border-radius:6px; font-size:12px;" />
+                  </div>
+                  <div style="grid-column:1/-1;">
+                    <label
+                      style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">LinkedIn
+                      Profile</label>
+                    <input placeholder="https://linkedin.com/in/username" class="cm-linkedin form-control"
+                      style="height:34px; border-radius:6px; font-size:12px;" />
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:6px; margin-top:2px;">
+                    <input type="checkbox" class="cm-is-primary" style="width: 15px; height: 15px; cursor: pointer;" />
+                    <span style="font-size: 12px; color: #374151; font-weight: 500; user-select: none;">Set as Primary
+                      Contact</span>
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:6px;">
+                    <input type="checkbox" class="cm-tpoc"
+                      style="width: 15px; height: 15px; cursor: pointer; accent-color:#3b7ef8;" />
+                    <span style="font-size: 12px; color: #374151; font-weight: 500; user-select: none;">Technical Point
+                      of Contact (TPOC/POC)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cm-wiz-panel" data-panel="5" style="display: none;">
+                <div class="cm-review-summary" style="padding: 2px 0; text-align:left;"></div>
+              </div>
+
+              <div
+                style="padding:12px 0 0 0; border-top:1px solid #e5e7eb; margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
+                <button type="button" class="btn btn-default btn-sm cm-wiz-cancel-btn">Cancel</button>
+                <div style="display: flex; gap: 6px;">
+                  <button type="button" class="btn btn-secondary btn-sm cm-wiz-back-btn"
+                    style="display: none;">Back</button>
+                  <button type="button" class="btn btn-primary btn-sm cm-wiz-next-btn">Next</button>
+                  <button type="button" class="btn btn-success btn-sm cm-wiz-save-btn" style="display: none;">✓ Save
+                    Contact</button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div><!-- /page-new -->
+      </div>
+    </div>

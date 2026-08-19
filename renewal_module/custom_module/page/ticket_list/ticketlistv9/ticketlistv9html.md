@@ -1,15 +1,8 @@
 <div id="page-dashboard" class="tl-page agent-shell">
   <div class="agent-main">
     <div class="agent-topbar">
-      <div class="topbar-title">Dashboard</div>
+      <div class="topbar-title">Ticket</div>
       <div class="topbar-right">
-        <button class="btn btn-primary btn-sm" data-go-new="1">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          New Ticket
-        </button>
       </div>
     </div>
 
@@ -148,21 +141,37 @@
                     </div>
                   </div>
                 </div>
+
+                <select id="filterTicketType" class="control-select placeholder" data-table-range-filter="ticket_type">
+                  <option value="">ticket type</option>
+                  <option value="Internal">Internal</option>
+                  <option value="External">External</option>
+                </select>
               </div>
               <div class="right-controls" style="display: flex; align-items: center; gap: 10px;">
                 <div class="dropdown" id="ticket-saved-filters-dropdown" style="display: inline-block;">
-                  <button class="btn btn-default btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" style="padding: 4px 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; background: white; border: 1px solid #d1d5db; border-radius: 6px;">
+                  <button class="btn btn-default btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                    data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"
+                    style="padding: 4px 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; background: white; border: 1px solid #d1d5db; border-radius: 6px;">
                     <i class="ti ti-bookmark" style="font-size: 14px;"></i>
                     <span class="saved-filter-label">Saved Filters</span>
                   </button>
-                  <div class="dropdown-menu dropdown-menu-right" style="min-width: 240px; padding: 12px; border-radius: 8px; box-shadow: var(--cust-shadow-lg); border: 1px solid var(--cust-line);">
+                  <div class="dropdown-menu dropdown-menu-right"
+                    style="min-width: 240px; padding: 12px; border-radius: 8px; box-shadow: var(--cust-shadow-lg); border: 1px solid var(--cust-line);">
                     <div style="margin-bottom: 10px;">
-                      <input type="text" class="form-control form-control-sm" id="new-ticket-saved-filter-name" placeholder="Filter Name" style="font-size: 12px; margin-bottom: 6px; height: 30px; border-radius: 4px;" />
-                      <button class="btn btn-primary btn-xs btn-block" id="btn-ticket-save-current-filter" style="width: 100%; font-size: 11px; padding: 4px; border-radius: 4px;">Save Current Filter</button>
+                      <input type="text" class="form-control form-control-sm" id="new-ticket-saved-filter-name"
+                        placeholder="Filter Name"
+                        style="font-size: 12px; margin-bottom: 6px; height: 30px; border-radius: 4px;" />
+                      <button class="btn btn-primary btn-xs btn-block" id="btn-ticket-save-current-filter"
+                        style="width: 100%; font-size: 11px; padding: 4px; border-radius: 4px;">Save Current
+                        Filter</button>
                     </div>
                     <div style="border-top: 1px solid var(--cust-line-soft); padding-top: 8px;">
-                      <div style="font-size: 11px; font-weight: 700; color: var(--cust-ink-faint); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Saved Filter List</div>
-                      <div id="ticket-saved-filters-list" style="max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;">
+                      <div
+                        style="font-size: 11px; font-weight: 700; color: var(--cust-ink-faint); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
+                        Saved Filter List</div>
+                      <div id="ticket-saved-filters-list"
+                        style="max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;">
                         <div class="text-muted text-center py-2" style="font-size: 12px;">No saved filters</div>
                       </div>
                     </div>
@@ -188,6 +197,16 @@
                   </button>
                 </div>
 
+                <button class="btn btn-primary btn-sm" data-go-new="1"
+                  style="display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; font-size: 13px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width:14px;height:14px;">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  New Ticket
+                </button>
+
               </div>
             </div>
           </div>
@@ -201,6 +220,7 @@
                 <th>Query Type</th>
                 <th>Priority</th>
                 <th>Status</th>
+                <th>Type</th>
                 <th>SLA</th>
                 <th>Assign Agent</th>
                 <th>Assigned To</th>
@@ -292,6 +312,7 @@
                 <div class="dh-badges" id="d-badges">
                   <span class="badge p-high"></span>
                   <span class="badge" style="background:var(--purple-bg);color:var(--purple);">🔧</span>
+                  <span class="badge tkt-type-badge" id="d-ticket-type-badge" style="display:none;"></span>
                 </div>
               </div>
               <div class="dh-actions hidden">
@@ -312,11 +333,13 @@
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg><b>Created: </b><strong id="d-opened-at"></strong></span>
-              <span class="dh-meta-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <span class="dh-meta-item" id="d-customer-meta-wrapper"><svg viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2">
                   <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
                   <circle cx="12" cy="7" r="4" />
-                </svg><b>Customer: </b><strong id="d-customer-meta"></strong></span>
-              <span class="dh-meta-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                </svg><b id="d-customer-label">Customer: </b><strong id="d-customer-meta"></strong></span>
+              <span class="dh-meta-item" id="d-location-meta-wrapper"><svg viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2">
                   <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z" />
                   <circle cx="12" cy="10" r="3" />
                 </svg><strong id="d-location-meta">-</strong></span>
@@ -450,18 +473,19 @@
           </div>
 
 
-          
+
 
           <!-- Compose -->
           <div class="card au" style="animation-delay:.14s;overflow:visible;">
             <div class="card-head"><span class="card-title">Add Reply</span></div>
             <div style="padding:16px 20px 20px;">
               <div class="compose-tabs">
-                <div class="compose-tab active" data-compose-mode="reply">Reply to Customer</div>
-                <div class="compose-tab" data-compose-mode="note">Internal Reply 🔒</div>
+                <div class="compose-tab active" data-compose-mode="reply" id="compose-tab-reply">Reply to Customer</div>
+                <div class="compose-tab" data-compose-mode="note" id="compose-tab-note">Internal Reply 🔒</div>
                 <div class="compose-tab" data-compose-mode="email" id="compose-tab-email">Send Email 📨
                 </div>
-                <div class="compose-tab" data-compose-mode="oem_update" id="compose-tab-oem-update" style="display: none;">OEM Update 📢</div>
+                <div class="compose-tab" data-compose-mode="oem_update" id="compose-tab-oem-update"
+                  style="display: none;">OEM Update 📢</div>
               </div>
 
               <!-- Email inline fields (only visible in email mode) -->
@@ -581,8 +605,7 @@
             </div>
 
             <!-- Activity list -->
-            <div id="activityList"
-              style="flex:1;overflow-y:auto;min-height:200px;max-height:400px;margin:0 -16px;padding:0 16px;">
+            <div id="activityList" style="flex:1;overflow-y:auto;max-height:400px;margin:0 -16px;padding:0 16px;">
               <div style="padding:20px;text-align:center;color:#9ca3af;font-size:12px;">
                 No activities yet
               </div>
@@ -974,7 +997,7 @@
                   </div>
                 </div>
               </div>
-              <div class="ds-field">
+              <div class="ds-field" id="d-salesperson-wrapper">
                 <div class="ds-label">Sales Person</div>
                 <div class="assignee-row-sm">
                   <div class="mini-av" id="d-salesperson-avatar"></div>
@@ -988,11 +1011,40 @@
             </div>
           </div>
 
-          <div class="ds-card" style="animation-delay:.08s">
-            <div class="ds-head">Contact Details</div>
+          <!-- Classification & Impact Card -->
+          <div class="ds-card" style="animation-delay:.07s" id="d-classification-card">
+            <div class="ds-head" id="d-classification-card-title">Classification & Impact</div>
+            <div class="ds-body">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12.5px;">
+                <div>
+                  <span
+                    style="color: var(--muted, #64748b); display:block; margin-bottom:2px; font-size:11px; font-weight:600; text-transform:uppercase;">Category</span>
+                  <strong id="d-classification-cat" style="color:var(--text);">-</strong>
+                </div>
+                <div>
+                  <span
+                    style="color: var(--muted, #64748b); display:block; margin-bottom:2px; font-size:11px; font-weight:600; text-transform:uppercase;">Subcategory</span>
+                  <strong id="d-classification-subcat" style="color:var(--text);">-</strong>
+                </div>
+                <div>
+                  <span
+                    style="color: var(--muted, #64748b); display:block; margin-bottom:2px; font-size:11px; font-weight:600; text-transform:uppercase;">Impact</span>
+                  <strong id="d-classification-impact" style="color:var(--text);">-</strong>
+                </div>
+                <div>
+                  <span
+                    style="color: var(--muted, #64748b); display:block; margin-bottom:2px; font-size:11px; font-weight:600; text-transform:uppercase;">Priority</span>
+                  <strong id="d-classification-priority" style="color:var(--text);">-</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ds-card" style="animation-delay:.08s" id="d-contact-card">
+            <div class="ds-head" id="d-contact-card-title">Contact Details</div>
             <div class="ds-body">
               <div class="d-flex justify-content-between align-items-center mb-2">
-                <div class="ds-label" style="margin-bottom:0;">Contact Persons</div>
+                <div class="ds-label" style="margin-bottom:0;" id="d-contact-label">Contact Persons</div>
                 <button type="button" class="btn btn-sm btn-default" id="d-add-contact-btn">Add
                   Contact</button>
               </div>
@@ -1157,284 +1209,359 @@
 
 <!-- Escalate to Vendor Modal (Wizard Stepper Format) -->
 <div class="bd custom-modal-overlay evm-backdrop" id="escalate-vendor-modal" style="display:none; z-index: 9999;">
-<div class="evm-modal-dialog" style="width:860px; max-width:100%; max-height:92vh;">
+  <div class="evm-modal-dialog" style="width:860px; max-width:100%; max-height:92vh;">
 
-  <!-- HEAD -->
-  <div class="mh">
-    <div class="mh-left">
-      <div class="mh-ico" style="background:var(--ink);">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-      </div>
-      <div>
-        <div class="mh-title" style="text-align: left;">Escalate to Vendor</div>
-        <div class="mh-sub" style="text-align: left;">Raise an OEM support case — structured 5-step workflow</div>
-      </div>
-    </div>
-    <div class="mh-ctx">
-      <span class="ctx-id" id="escalate-modal-ticket-id">-</span>
-      <span class="ctx-sep">|</span>
-      <span class="ctx-title" id="escalate-modal-ticket-subject">-</span>
-      <span class="ctx-badge" id="escalate-modal-ticket-priority">-</span>
-    </div>
-    <button type="button" class="mh-close custom-modal-close-btn" id="btn-close-escalate-vendor-modal" aria-label="Close">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    </button>
-  </div>
-
-  <!-- STEP RAIL -->
-  <div class="step-rail" id="esc-stepper-header">
-    <div class="sr esc-step-indicator active" data-step="1">
-      <div class="sr-num esc-step-num">1</div>
-      <div>
-        <div class="sr-lbl">Vendor selection</div>
-        <div class="sr-sub">OEM / partner</div>
-      </div>
-      <div class="sr-bar"></div>
-    </div>
-    <div class="esc-step-line" data-after="1" style="display:none;"></div>
-    <div class="sr esc-step-indicator" data-step="2">
-      <div class="sr-num esc-step-num">2</div>
-      <div>
-        <div class="sr-lbl">Portal & contacts</div>
-        <div class="sr-sub">Credentials & POC</div>
-      </div>
-      <div class="sr-bar"></div>
-    </div>
-    <div class="esc-step-line" data-after="2" style="display:none;"></div>
-    <div class="sr esc-step-indicator" data-step="3">
-      <div class="sr-num esc-step-num">3</div>
-      <div>
-        <div class="sr-lbl">Escalation details</div>
-        <div class="sr-sub">Type, priority & case</div>
-      </div>
-      <div class="sr-bar"></div>
-    </div>
-    <div class="esc-step-line" data-after="3" style="display:none;"></div>
-    <div class="sr esc-step-indicator" data-step="4">
-      <div class="sr-num esc-step-num">4</div>
-      <div>
-        <div class="sr-lbl">Status & Description</div>
-        <div class="sr-sub">State & comm. log</div>
-      </div>
-      <div class="sr-bar"></div>
-    </div>
-    <div class="esc-step-line" data-after="4" style="display:none;"></div>
-    <div class="sr esc-step-indicator" data-step="5">
-      <div class="sr-num esc-step-num">5</div>
-      <div>
-        <div class="sr-lbl">Notes & submit</div>
-        <div class="sr-sub">Confirm & raise</div>
-      </div>
-      <div class="sr-bar"></div>
-    </div>
-  </div>
-
-  <!-- BODY -->
-  <div class="mbody" style="flex:1; display:flex; min-height:0;">
-    <div class="mc" style="flex:1; padding:18px 20px; display:flex; flex-direction:column; gap:14px; min-width:0; overflow-y:auto;">
-      
-      <!-- Existing Escalations List Panel -->
-      <div id="esc-existing-list-panel" style="display:none; text-align: left;">
-        <div class="sec-h" style="margin-bottom:12px;">
-          <span class="sec-lbl">Existing OEM / Vendor Escalations:</span>
+    <!-- HEAD -->
+    <div class="mh">
+      <div class="mh-left">
+        <div class="mh-ico" style="background:var(--ink);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
         </div>
-        <div id="esc-existing-list-container" style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
-          <!-- Populated by JS -->
+        <div>
+          <div class="mh-title" style="text-align: left;">Escalate to Vendor</div>
+          <div class="mh-sub" style="text-align: left;">Raise an OEM support case — structured 5-step workflow</div>
         </div>
       </div>
-
-      <!-- STEP 1 PANEL -->
-      <div class="esc-step-panel" id="esc-step-panel-1">
-        <div class="sec-h" style="margin-bottom:12px;">
-          <span class="sec-lbl">Select Vendor / OEM <span class="req">*</span></span>
-        </div>
-        <div class="fg" style="margin-bottom:12px; text-align: left;">
-          <div id="escalate-selected-vendor-card" class="selected-model-card" style="margin-bottom: 16px; cursor:pointer;" onclick="window.openEscalateVendorBrandModal()">
-            <!-- Filled dynamically -->
-          </div>
-          <div class="sec-h" style="margin-top:16px; margin-bottom:12px;">
-            <span class="sec-lbl">Vendor Partner</span>
-          </div>
-          <div id="escalate-selected-vendor-partner-card" class="selected-model-card" style="cursor:pointer;" onclick="window.openEscalateVendorPartnerModal()">
-            <!-- Filled dynamically -->
-          </div>
-        </div>
+      <div class="mh-ctx">
+        <span class="ctx-id" id="escalate-modal-ticket-id">-</span>
+        <span class="ctx-sep">|</span>
+        <span class="ctx-title" id="escalate-modal-ticket-subject">-</span>
+        <span class="ctx-badge" id="escalate-modal-ticket-priority">-</span>
       </div>
+      <button type="button" class="mh-close custom-modal-close-btn" id="btn-close-escalate-vendor-modal"
+        aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+          stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+      </button>
+    </div>
 
-      <!-- STEP 2 PANEL (Login & Contact) -->
-      <div class="esc-step-panel" id="esc-step-panel-2" style="display:none; text-align: left;">
-        <form style="display:flex; flex-direction:column; gap:16px;" onsubmit="return false;">
-          <div class="fg">
-            <label class="fl">Vendor Portal URL</label>
-            <input class="fi" id="escalate-f-vendor-url" type="text" placeholder="e.g. https://support.dell.com" />
-          </div>
-          <div class="row2">
-            <div class="fg">
-              <label class="fl">Username / Email ID</label>
-              <input class="fi" id="escalate-f-vendor-username" type="text" placeholder="Username" />
-            </div>
-            <div class="fg">
-              <label class="fl">Password</label>
-              <div class="pw-w">
-                <input class="fi" id="escalate-f-vendor-password" type="password" placeholder="Password" autocomplete="current-password" />
-                <button type="button" class="pw-btn" id="btn-escalate-toggle-password" aria-label="Toggle">
-                  <svg class="eye-show" viewBox="0 0 24 24" stroke="currentColor" fill="none" style="width:14px; height:14px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                  <svg class="eye-hide" viewBox="0 0 24 24" stroke="currentColor" fill="none" style="display:none; width:14px; height:14px;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-          <!-- Multiple Contacts Section -->
-          <div class="cbox" style="margin-top:16px;">
-            <div class="cb-head">
-              <div class="cb-title">Vendor Contacts</div>
-              <button type="button" class="btn btn-sm" id="btn-escalate-add-contact">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Add Contact
-              </button>
-            </div>
-            <div id="escalate-contacts-list-container" style="display: flex; flex-direction: column;">
-              <!-- Dynamic Contact Cards Rendered here by JS -->
-            </div>
-          </div>
-        </form>
+    <!-- STEP RAIL -->
+    <div class="step-rail" id="esc-stepper-header">
+      <div class="sr esc-step-indicator active" data-step="1">
+        <div class="sr-num esc-step-num">1</div>
+        <div>
+          <div class="sr-lbl">Vendor selection</div>
+          <div class="sr-sub">OEM / partner</div>
+        </div>
+        <div class="sr-bar"></div>
       </div>
+      <div class="esc-step-line" data-after="1" style="display:none;"></div>
+      <div class="sr esc-step-indicator" data-step="2">
+        <div class="sr-num esc-step-num">2</div>
+        <div>
+          <div class="sr-lbl">Portal & contacts</div>
+          <div class="sr-sub">Credentials & POC</div>
+        </div>
+        <div class="sr-bar"></div>
+      </div>
+      <div class="esc-step-line" data-after="2" style="display:none;"></div>
+      <div class="sr esc-step-indicator" data-step="3">
+        <div class="sr-num esc-step-num">3</div>
+        <div>
+          <div class="sr-lbl">Escalation details</div>
+          <div class="sr-sub">Type, priority & case</div>
+        </div>
+        <div class="sr-bar"></div>
+      </div>
+      <div class="esc-step-line" data-after="3" style="display:none;"></div>
+      <div class="sr esc-step-indicator" data-step="4">
+        <div class="sr-num esc-step-num">4</div>
+        <div>
+          <div class="sr-lbl">Status & Description</div>
+          <div class="sr-sub">State & comm. log</div>
+        </div>
+        <div class="sr-bar"></div>
+      </div>
+      <div class="esc-step-line" data-after="4" style="display:none;"></div>
+      <div class="sr esc-step-indicator" data-step="5">
+        <div class="sr-num esc-step-num">5</div>
+        <div>
+          <div class="sr-lbl">Notes & submit</div>
+          <div class="sr-sub">Confirm & raise</div>
+        </div>
+        <div class="sr-bar"></div>
+      </div>
+    </div>
 
-      <!-- STEP 3 PANEL -->
-      <div class="esc-step-panel" id="esc-step-panel-3" style="display:none; text-align: left;">
-        <div style="display:flex; flex-direction:column; gap:16px;">
-          <div class="fg">
-            <div class="sec-h" style="margin-bottom:8px;">
-              <span class="sec-lbl">Escalation Type <span class="req">*</span></span>
-            </div>
-            <div class="tgrid" id="esc-vtype-grid">
-              <div class="vtype tc" data-val="Hardware Replacement">
-                <div class="tc-ico" style="background:#eff6ff;"><svg viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg></div>
-                <div class="tc-nm">Hardware Replacement</div>
-                <div class="tc-sub">Replacement of physical parts</div>
-              </div>
-              <div class="vtype tc" data-val="On-site Technician Visit">
-                <div class="tc-ico" style="background:#f0fdf4;"><svg viewBox="0 0 24 24" fill="none" stroke="#0f7a56" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></div>
-                <div class="tc-nm">On-site Technician Visit</div>
-                <div class="tc-sub">Schedule support engineer</div>
-              </div>
-              <div class="vtype tc" data-val="Part or Component Dispatch">
-                <div class="tc-ico" style="background:#fffbeb;"><svg viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg></div>
-                <div class="tc-nm">Part / Component Dispatch</div>
-                <div class="tc-sub">Direct shipment of parts</div>
-              </div>
-              <div class="vtype tc" data-val="License or Key Issue">
-                <div class="tc-ico" style="background:#f5f3ff;"><svg viewBox="0 0 24 24" fill="none" stroke="#5b21b6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></div>
-                <div class="tc-nm">License / Key Issue</div>
-                <div class="tc-sub">Software auth/renewals</div>
-              </div>
-              <div class="vtype tc" data-val="Cloud or SaaS Issue">
-                <div class="tc-ico" style="background:#ecfeff;"><svg viewBox="0 0 24 24" fill="none" stroke="#0f6e8a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></div>
-                <div class="tc-nm">Cloud / SaaS Issue</div>
-                <div class="tc-sub">Hosting/subscription issues</div>
-              </div>
-              <div class="vtype tc" data-val="Configuration">
-                <div class="tc-ico" style="background:#f8fafc;"><svg viewBox="0 0 24 24" fill="none" stroke="#4a5268" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M4.93 19.07l1.41-1.41M19.07 19.07l-1.41-1.41M1 12h3M20 12h3M12 1v3M12 20v3"/></svg></div>
-                <div class="tc-nm">Configuration</div>
-                <div class="tc-sub">Setup</div>
-              </div>
-              <div class="vtype tc" data-val="Firmware or Agent Issue or Software Issue">
-                <div class="tc-ico" style="background:#fff1f2;"><svg viewBox="0 0 24 24" fill="none" stroke="#c0392b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M12 12h.01M8 12h.01M16 12h.01"/></svg></div>
-                <div class="tc-nm">Firmware / Agent Issue</div>
-                <div class="tc-sub">Firmware or Software Issue</div>
-              </div>
-            </div>
+    <!-- BODY -->
+    <div class="mbody" style="flex:1; display:flex; min-height:0;">
+      <div class="mc"
+        style="flex:1; padding:18px 20px; display:flex; flex-direction:column; gap:14px; min-width:0; overflow-y:auto;">
+
+        <!-- Existing Escalations List Panel -->
+        <div id="esc-existing-list-panel" style="display:none; text-align: left;">
+          <div class="sec-h" style="margin-bottom:12px;">
+            <span class="sec-lbl">Existing OEM / Vendor Escalations:</span>
+          </div>
+          <div id="esc-existing-list-container"
+            style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
+            <!-- Populated by JS -->
           </div>
         </div>
-      </div>
 
-      <!-- STEP 4 PANEL -->
-      <div class="esc-step-panel" id="esc-step-panel-4" style="display:none; text-align: left;">
-        <div style="display:flex; flex-direction:column; gap:16px;">
-          <div class="fg">
-            <div class="sec-h" style="margin-bottom:8px;">
-              <span class="sec-lbl">Escalation Status <span class="req">*</span></span>
+        <!-- STEP 1 PANEL -->
+        <div class="esc-step-panel" id="esc-step-panel-1">
+          <div class="sec-h" style="margin-bottom:12px;">
+            <span class="sec-lbl">Select Vendor / OEM <span class="req">*</span></span>
+          </div>
+          <div class="fg" style="margin-bottom:12px; text-align: left;">
+            <div id="escalate-selected-vendor-card" class="selected-model-card"
+              style="margin-bottom: 16px; cursor:pointer;" onclick="window.openEscalateVendorBrandModal()">
+              <!-- Filled dynamically -->
             </div>
-            <select id="escalate-f-oemstatus" style="display:none;">
-              <option value="">Select Status</option>
-              <option>Not Yet Raised</option>
-              <option>Created</option>
-              <option>Initiated</option>
-              <option>Case Raised — Awaiting Vendor Response</option>
-              <option>Vendor Acknowledged — SLA Running</option>
-              <option>On-site Visit Scheduled</option>
-              <option>Parts Ordered / In Transit</option>
-              <option>Part Replaced — Pending Verification</option>
-              <option>Vendor Resolved — Verifying with Customer</option>
-              <option>Closed by Vendor</option>
-            </select>
-            <div id="selected-escalate-status-card" class="selected-model-card" style="cursor:pointer;" onclick="window.openEscStatusModal()">
+            <div class="sec-h" style="margin-top:16px; margin-bottom:12px;">
+              <span class="sec-lbl">Vendor Partner</span>
+            </div>
+            <div id="escalate-selected-vendor-partner-card" class="selected-model-card" style="cursor:pointer;"
+              onclick="window.openEscalateVendorPartnerModal()">
               <!-- Filled dynamically -->
             </div>
           </div>
-          <div class="fg">
-            <label class="fl">Description</label>
-            <div id="escalate-f-desc-editor" class="ta" style="min-height:120px;"></div>
-          </div>
         </div>
-      </div>
 
-      <!-- STEP 5 PANEL -->
-      <div class="esc-step-panel" id="esc-step-panel-5" style="display:none; text-align: left;">
-        <div style="display:flex; flex-direction:column; gap:16px;">
-          <!-- Add OEM Note Action -->
-          <div class="fg" style="margin-bottom:8px;">
-            <div id="escalate-add-note-trigger-wrap" style="display:block;">
-              <button type="button" class="btn btn-sm btn-ghost border" id="btn-escalate-add-note-trigger" style="font-weight:600; font-size:12px; display:inline-flex; align-items:center; gap:6px;">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Add OEM Note
-              </button>
+        <!-- STEP 2 PANEL (Login & Contact) -->
+        <div class="esc-step-panel" id="esc-step-panel-2" style="display:none; text-align: left;">
+          <form style="display:flex; flex-direction:column; gap:16px;" onsubmit="return false;">
+            <div class="fg">
+              <label class="fl">Vendor Portal URL</label>
+              <input class="fi" id="escalate-f-vendor-url" type="text" placeholder="e.g. https://support.dell.com" />
             </div>
-            <div id="escalate-add-note-input-wrap" style="display:none; width: 100%;">
-              <label class="flabel" id="escalate-notes-label">Add OEM Note</label>
-              <textarea id="escalate-f-notes" class="ta" style="min-height:100px; width: 100%; box-sizing: border-box;" placeholder="Internal tracking, SLA commitments, case history..."></textarea>
-              <div style="display:flex; gap:8px; margin-top:8px;">
-                <button type="button" class="btn btn-sm btn-blue" id="btn-escalate-add-note-save" style="display:none;">Save Note</button>
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-escalate-add-note-cancel">Cancel</button>
+            <div class="row2">
+              <div class="fg">
+                <label class="fl">Username / Email ID</label>
+                <input class="fi" id="escalate-f-vendor-username" type="text" placeholder="Username" />
               </div>
-              <span style="font-size:11px; color:var(--ghost); margin-top:4px; display:block;">Not visible to customer — vendor SLA commitments, case history, internal tracking</span>
+              <div class="fg">
+                <label class="fl">Password</label>
+                <div class="pw-w">
+                  <input class="fi" id="escalate-f-vendor-password" type="password" placeholder="Password"
+                    autocomplete="current-password" />
+                  <button type="button" class="pw-btn" id="btn-escalate-toggle-password" aria-label="Toggle">
+                    <svg class="eye-show" viewBox="0 0 24 24" stroke="currentColor" fill="none"
+                      style="width:14px; height:14px;">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    <svg class="eye-hide" viewBox="0 0 24 24" stroke="currentColor" fill="none"
+                      style="display:none; width:14px; height:14px;">
+                      <path
+                        d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-          <!-- Existing Escalation Notes Container -->
-          <div id="escalate-existing-notes-section" style="display:none; width: 100%;">
-            <div class="sec-h" style="margin-bottom:8px;">
-              <span class="sec-lbl">Existing OEM Notes</span>
+            <!-- Multiple Contacts Section -->
+            <div class="cbox" style="margin-top:16px;">
+              <div class="cb-head">
+                <div class="cb-title">Vendor Contacts</div>
+                <button type="button" class="btn btn-sm" id="btn-escalate-add-contact">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>Add Contact
+                </button>
+              </div>
+              <div id="escalate-contacts-list-container" style="display: flex; flex-direction: column;">
+                <!-- Dynamic Contact Cards Rendered here by JS -->
+              </div>
             </div>
-            <div id="escalate-existing-notes-list" style="max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-sizing: border-box;">
+          </form>
+        </div>
+
+        <!-- STEP 3 PANEL -->
+        <div class="esc-step-panel" id="esc-step-panel-3" style="display:none; text-align: left;">
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="fg">
+              <div class="sec-h" style="margin-bottom:8px;">
+                <span class="sec-lbl">Escalation Type <span class="req">*</span></span>
+              </div>
+              <div class="tgrid" id="esc-vtype-grid">
+                <div class="vtype tc" data-val="Hardware Replacement">
+                  <div class="tc-ico" style="background:#eff6ff;"><svg viewBox="0 0 24 24" fill="none" stroke="#2563eb"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path
+                        d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
+                    </svg></div>
+                  <div class="tc-nm">Hardware Replacement</div>
+                  <div class="tc-sub">Replacement of physical parts</div>
+                </div>
+                <div class="vtype tc" data-val="On-site Technician Visit">
+                  <div class="tc-ico" style="background:#f0fdf4;"><svg viewBox="0 0 24 24" fill="none" stroke="#0f7a56"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M23 21v-2a4 4 0 00-3-3.87" />
+                      <path d="M16 3.13a4 4 0 010 7.75" />
+                    </svg></div>
+                  <div class="tc-nm">On-site Technician Visit</div>
+                  <div class="tc-sub">Schedule support engineer</div>
+                </div>
+                <div class="vtype tc" data-val="Part or Component Dispatch">
+                  <div class="tc-ico" style="background:#fffbeb;"><svg viewBox="0 0 24 24" fill="none" stroke="#b45309"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path
+                        d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" />
+                    </svg></div>
+                  <div class="tc-nm">Part / Component Dispatch</div>
+                  <div class="tc-sub">Direct shipment of parts</div>
+                </div>
+                <div class="vtype tc" data-val="License or Key Issue">
+                  <div class="tc-ico" style="background:#f5f3ff;"><svg viewBox="0 0 24 24" fill="none" stroke="#5b21b6"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path
+                        d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                    </svg></div>
+                  <div class="tc-nm">License / Key Issue</div>
+                  <div class="tc-sub">Software auth/renewals</div>
+                </div>
+                <div class="vtype tc" data-val="Cloud or SaaS Issue">
+                  <div class="tc-ico" style="background:#ecfeff;"><svg viewBox="0 0 24 24" fill="none" stroke="#0f6e8a"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z" />
+                    </svg></div>
+                  <div class="tc-nm">Cloud / SaaS Issue</div>
+                  <div class="tc-sub">Hosting/subscription issues</div>
+                </div>
+                <div class="vtype tc" data-val="Configuration">
+                  <div class="tc-ico" style="background:#f8fafc;"><svg viewBox="0 0 24 24" fill="none" stroke="#4a5268"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="3" />
+                      <path
+                        d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M4.93 19.07l1.41-1.41M19.07 19.07l-1.41-1.41M1 12h3M20 12h3M12 1v3M12 20v3" />
+                    </svg></div>
+                  <div class="tc-nm">Configuration</div>
+                  <div class="tc-sub">Setup</div>
+                </div>
+                <div class="vtype tc" data-val="Firmware or Agent Issue or Software Issue">
+                  <div class="tc-ico" style="background:#fff1f2;"><svg viewBox="0 0 24 24" fill="none" stroke="#c0392b"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="2" y="6" width="20" height="12" rx="2" />
+                      <path d="M12 12h.01M8 12h.01M16 12h.01" />
+                    </svg></div>
+                  <div class="tc-nm">Firmware / Agent Issue</div>
+                  <div class="tc-sub">Firmware or Software Issue</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
+
+        <!-- STEP 4 PANEL -->
+        <div class="esc-step-panel" id="esc-step-panel-4" style="display:none; text-align: left;">
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="fg">
+              <div class="sec-h" style="margin-bottom:8px;">
+                <span class="sec-lbl">Escalation Status <span class="req">*</span></span>
+              </div>
+              <select id="escalate-f-oemstatus" style="display:none;">
+                <option value="">Select Status</option>
+                <option>Not Yet Raised</option>
+                <option>Created</option>
+                <option>Initiated</option>
+                <option>Case Raised — Awaiting Vendor Response</option>
+                <option>Vendor Acknowledged — SLA Running</option>
+                <option>On-site Visit Scheduled</option>
+                <option>Parts Ordered / In Transit</option>
+                <option>Part Replaced — Pending Verification</option>
+                <option>Vendor Resolved — Verifying with Customer</option>
+                <option>Closed by Vendor</option>
+              </select>
+              <div id="selected-escalate-status-card" class="selected-model-card" style="cursor:pointer;"
+                onclick="window.openEscStatusModal()">
+                <!-- Filled dynamically -->
+              </div>
+            </div>
+            <div class="fg">
+              <label class="fl">Description</label>
+              <div id="escalate-f-desc-editor" class="ta" style="min-height:120px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 5 PANEL -->
+        <div class="esc-step-panel" id="esc-step-panel-5" style="display:none; text-align: left;">
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <!-- Add OEM Note Action -->
+            <div class="fg" style="margin-bottom:8px;">
+              <div id="escalate-add-note-trigger-wrap" style="display:block;">
+                <button type="button" class="btn btn-sm btn-ghost border" id="btn-escalate-add-note-trigger"
+                  style="font-weight:600; font-size:12px; display:inline-flex; align-items:center; gap:6px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width:14px; height:14px;">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg> Add OEM Note
+                </button>
+              </div>
+              <div id="escalate-add-note-input-wrap" style="display:none; width: 100%;">
+                <label class="flabel" id="escalate-notes-label">Add OEM Note</label>
+                <textarea id="escalate-f-notes" class="ta"
+                  style="min-height:100px; width: 100%; box-sizing: border-box;"
+                  placeholder="Internal tracking, SLA commitments, case history..."></textarea>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                  <button type="button" class="btn btn-sm btn-blue" id="btn-escalate-add-note-save"
+                    style="display:none;">Save Note</button>
+                  <button type="button" class="btn btn-sm btn-secondary"
+                    id="btn-escalate-add-note-cancel">Cancel</button>
+                </div>
+                <span style="font-size:11px; color:var(--ghost); margin-top:4px; display:block;">Not visible to customer
+                  — vendor SLA commitments, case history, internal tracking</span>
+              </div>
+            </div>
+            <!-- Existing Escalation Notes Container -->
+            <div id="escalate-existing-notes-section" style="display:none; width: 100%;">
+              <div class="sec-h" style="margin-bottom:8px;">
+                <span class="sec-lbl">Existing OEM Notes</span>
+              </div>
+              <div id="escalate-existing-notes-list"
+                style="max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-sizing: border-box;">
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
 
+      <!-- SIDEBAR -->
+      <div class="spanel" id="spanel">
+        <!-- Populated dynamically via JS -->
+      </div>
     </div>
-    
-    <!-- SIDEBAR -->
-    <div class="spanel" id="spanel">
-      <!-- Populated dynamically via JS -->
-    </div>
-  </div>
 
-  <!-- FOOTER -->
-  <div class="mfoot" style="display:flex; justify-content:space-between; align-items:center;">
-    <div class="mf-prog">
-      <span class="mf-step" id="step-lbl">Step 1 of 5</span>
-      <div class="pm"><div class="pm-fill" id="pm-fill" style="width:0%;"></div></div>
+    <!-- FOOTER -->
+    <div class="mfoot" style="display:flex; justify-content:space-between; align-items:center;">
+      <div class="mf-prog">
+        <span class="mf-step" id="step-lbl">Step 1 of 5</span>
+        <div class="pm">
+          <div class="pm-fill" id="pm-fill" style="width:0%;"></div>
+        </div>
+      </div>
+      <div style="display:flex; gap:10px; margin-left:auto;">
+        <button type="button" class="btn btn-ghost" id="btn-escalate-back" style="display:none;">Back</button>
+        <button type="button" class="btn btn-ghost" id="btn-cancel-escalate-vendor-modal">Cancel</button>
+        <button type="button" class="btn btn-blue" id="btn-escalate-new-trigger" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg> New Escalation
+        </button>
+        <button type="button" class="btn btn-blue" id="btn-escalate-next">Next</button>
+        <button type="button" class="btn btn-green" id="btn-save-escalate-vendor" style="display:none;">Save &
+          Escalate</button>
+      </div>
     </div>
-    <div style="display:flex; gap:10px; margin-left:auto;">
-      <button type="button" class="btn btn-ghost" id="btn-escalate-back" style="display:none;">Back</button>
-      <button type="button" class="btn btn-ghost" id="btn-cancel-escalate-vendor-modal">Cancel</button>
-      <button type="button" class="btn btn-blue" id="btn-escalate-new-trigger" style="display:none;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> New Escalation
-      </button>
-      <button type="button" class="btn btn-blue" id="btn-escalate-next">Next</button>
-      <button type="button" class="btn btn-green" id="btn-save-escalate-vendor" style="display:none;">Save & Escalate</button>
-    </div>
-  </div>
 
-</div>
+  </div>
 </div>
 
 <!-- Schedule Technician Visit Modal -->
@@ -2432,8 +2559,6 @@
 
 </div><!-- /page-detail -->
 
-</div><!-- /page-detail -->
-
 <!-- PAGE 4 — NEW TICKET -->
 <div id="page-new" class="tl-page agent-shell">
   <div class="agent-main">
@@ -2463,32 +2588,32 @@
                 stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12" />
               </svg></div>
-            <div class="si-label">Ticket &amp; Customer</div>
-            <div class="si-sub">Basic &amp; Customer Info</div>
+            <div class="si-label">Ticket Type</div>
+            <div class="si-sub">Select External or Internal</div>
           </div>
           <div class="si" data-step="2">
             <div class="si-circle"><span class="num">2</span><svg class="chk" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12" />
               </svg></div>
-            <div class="si-label">Classification</div>
-            <div class="si-sub">Dept, Category, Priority &amp; Desc</div>
+            <div class="si-label" id="step-2-label">Basic &amp; Customer</div>
+            <div class="si-sub" id="step-2-sub">Subject &amp; Customer Info</div>
           </div>
           <div class="si" data-step="3">
             <div class="si-circle"><span class="num">3</span><svg class="chk" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12" />
               </svg></div>
-            <div class="si-label">OEM Escalation</div>
-            <div class="si-sub">Vendor Case &amp; Details</div>
+            <div class="si-label" id="step-3-label">Classification</div>
+            <div class="si-sub" id="step-3-sub">Dept, Category &amp; Desc</div>
           </div>
           <div class="si" data-step="4">
             <div class="si-circle"><span class="num">4</span><svg class="chk" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12" />
               </svg></div>
-            <div class="si-label">Attachments</div>
-            <div class="si-sub">Screenshots &amp; Docs</div>
+            <div class="si-label" id="step-4-label">OEM &amp; Attachments</div>
+            <div class="si-sub" id="step-4-sub">Vendor &amp; Files</div>
           </div>
           <div class="si" data-step="5">
             <div class="si-circle"><span class="num">5</span><svg class="chk" viewBox="0 0 24 24" fill="none"
@@ -2500,7 +2625,7 @@
           </div>
         </div>
         <div class="progress-bar-wrap hidden">
-          <div class="sp-fill" id="sp-fill" style="width:17%;"></div>
+          <div class="sp-fill" id="sp-fill" style="width:20%;"></div>
         </div>
       </div>
 
@@ -2508,57 +2633,236 @@
         <!-- FORM AREA -->
         <div class="form-area">
 
-          <!-- STEP 1 -->
+          <!-- STEP 1: Ticket Type Selection -->
           <div class="step-panel active" id="p1">
-            <div class="sph-title">Ticket &amp; Customer Information</div>
-
-            <div class="fg">
-              <label class="flabel">Subject <span class="req">*</span></label>
-              <input class="fi" id="f-subject" type="text"
-                placeholder="e.g. Dell Latitude 5540 — battery not charging beyond 42%" />
-              <span class="ferr" id="e-subject">Subject is required.</span>
+            <div class="sph-title">Select Ticket Type</div>
+            <div class="sph-desc" style="margin-bottom: 20px;">
+              Choose whether this ticket is for an External Customer or an Internal Team operation.
             </div>
 
+            <div class="tt-selection-grid"
+              style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
+              <!-- External Ticket Card -->
+              <div class="tt-card" id="tt-card-external" data-tt-type="External"
+                style="border: 1px solid var(--cust-line-soft, #e5e7eb); background: #ffffff; border-radius: 12px; padding: 20px; cursor: pointer; transition: all 0.2s ease; position: relative;">
+                <div class="tt-card-check"
+                  style="position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; border-radius: 50%; background: transparent; border: 2px solid #d1d5db; color: transparent; display: flex; align-items: center; justify-content: center;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"
+                    style="width: 13px; height: 13px;">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                </div>
+                <div
+                  style="width: 44px; height: 44px; border-radius: 10px; background: rgba(59, 130, 246, 0.12); color: #2563eb; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width: 24px; height: 24px;">
+                    <circle cx="12" cy="12" r="10" />
+                    <path
+                      d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
+                  </svg>
+                </div>
+                <div style="font-weight: 700; font-size: 16px; color: var(--cust-ink, #1f2937); margin-bottom: 6px;">
+                  External Ticket</div>
+                <div
+                  style="font-size: 12.5px; color: var(--cust-ink-subtle, #6b7280); line-height: 1.4; margin-bottom: 12px;">
+                  Customer-facing issue. Requires customer lookup and selecting contact person(s).
+                </div>
+                <span class="badge"
+                  style="background: #e0f2fe; color: #0369a1; font-weight: 600; font-size: 11px; padding: 4px 8px; border-radius: 6px;">
+                  🌐 External Customer
+                </span>
+              </div>
 
-            <div class="fg">
-              <label class="flabel">Raised via Channel <span class="req">*</span></label>
-              <div class="sw">
-                <select class="si2" id="f-channel">
-                  <option value="">— How was this ticket raised? —</option>
-                  <option value="Customer Portal" selected>Customer Portal</option>
-                  <option value="Phone Call">Phone Call</option>
-                  <option value="Email">Email</option>
-                  <option value="WhatsApp">WhatsApp</option>
-                  <option value="Walk-in">Walk-in</option>
-                  <option value="Agent Created">Agent Created</option>
-                </select>
+              <!-- Internal Ticket Card -->
+              <div class="tt-card" id="tt-card-internal" data-tt-type="Internal"
+                style="border: 1px solid var(--cust-line-soft, #e5e7eb); background: #ffffff; border-radius: 12px; padding: 20px; cursor: pointer; transition: all 0.2s ease; position: relative;">
+                <div class="tt-card-check"
+                  style="position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; border-radius: 50%; background: transparent; border: 2px solid #d1d5db; color: transparent; display: flex; align-items: center; justify-content: center;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"
+                    style="width: 13px; height: 13px;">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                </div>
+                <div
+                  style="width: 44px; height: 44px; border-radius: 10px; background: rgba(124, 58, 237, 0.12); color: #7c3aed; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width: 24px; height: 24px;">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+                    <polyline points="9 22 9 12 15 12 15 22" />
+                  </svg>
+                </div>
+                <div style="font-weight: 700; font-size: 16px; color: var(--cust-ink, #1f2937); margin-bottom: 6px;">
+                  Internal Ticket</div>
+                <div
+                  style="font-size: 12.5px; color: var(--cust-ink-subtle, #6b7280); line-height: 1.4; margin-bottom: 12px;">
+                  Internal team task, IT maintenance, or internal operational request. Customer lookup skipped.
+                </div>
+                <span class="badge"
+                  style="background: #f3e8ff; color: #6b21a8; font-weight: 600; font-size: 11px; padding: 4px 8px; border-radius: 6px;">
+                  🏢 Internal Team
+                </span>
               </div>
             </div>
 
-            <div class="fg">
-              <label class="flabel">Customer <span class="req">*</span></label>
-              <div class="cs-wrap">
-                <div class="cs-irow">
-                  <div class="cs-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <circle cx="11" cy="11" r="8" />
-                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                    </svg></div>
-                  <input class="fi cs-fi" id="f-csearch" type="text" placeholder="Search by name, company or email..."
-                    oninput="searchC(this.value)" onfocus="if(this.value.trim())searchC(this.value)"
-                    autocomplete="off" />
-                </div>
-                <div class="cs-dd" id="cs-dd"></div>
+            <input type="hidden" id="f-ticket-type" value="" />
+
+            <div class="step-nav">
+              <div></div>
+              <button class="btn btn-primary" onclick="goNext(1)">Continue<svg viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg></button>
+            </div>
+          </div>
+
+          <!-- STEP 2: Basic & Customer Information -->
+          <div class="step-panel" id="p2">
+            <div class="sph-title" id="p2-sph-title">Customer &amp; Basic Information</div>
+
+            <!-- External Ticket Fields Container (Hidden when Internal Ticket selected) -->
+            <div id="ext-ticket-fields-step2">
+              <div class="fg">
+                <label class="flabel">Subject <span class="req">*</span></label>
+                <input class="fi" id="f-subject" type="text"
+                  placeholder="e.g. Dell Latitude 5540 — battery not charging beyond 42%" />
+                <span class="ferr" id="e-subject">Subject is required.</span>
               </div>
-              <div class="cust-card" id="cust-card">
-                <div class="cc-av2" id="cc-av2"></div>
-                <div style="flex:1;">
-                  <div class="cc-n" id="cc-n"></div>
-                  <div class="cc-m" id="cc-m"></div>
-                  <a class="cc-lnk" id="cc-lnk" href="#" onclick="return false;">↗ View Profile</a>
+
+              <div class="fg">
+                <label class="flabel">Raised via Channel <span class="req">*</span></label>
+                <div class="sw">
+                  <select class="si2" id="f-channel">
+                    <option value="">— How was this ticket raised? —</option>
+                    <option value="Customer Portal" selected>Customer Portal</option>
+                    <option value="Phone Call">Phone Call</option>
+                    <option value="Email">Email</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Walk-in">Walk-in</option>
+                    <option value="Agent Created">Agent Created</option>
+                  </select>
                 </div>
-                <button class="cc-chg" onclick="clearC()">Change</button>
               </div>
-              <span class="ferr" id="e-cust">Please select a customer.</span>
+
+              <!-- Customer Search & Card (Shown only when External) -->
+              <div class="fg" id="cust-fg">
+                <label class="flabel">Customer <span class="req">*</span></label>
+                <div class="cs-wrap">
+                  <div class="cs-irow">
+                    <div class="cs-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8" />
+                        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                      </svg></div>
+                    <input class="fi cs-fi" id="f-csearch" type="text" placeholder="Search by name, company or email..."
+                      oninput="searchC(this.value)" onfocus="if(this.value.trim())searchC(this.value)"
+                      autocomplete="off" />
+                  </div>
+                  <div class="cs-dd" id="cs-dd"></div>
+                </div>
+                <div class="cust-card" id="cust-card">
+                  <div class="cc-av2" id="cc-av2"></div>
+                  <div style="flex:1;">
+                    <div class="cc-n" id="cc-n"></div>
+                    <div class="cc-m" id="cc-m"></div>
+                    <a class="cc-lnk" id="cc-lnk" href="#" onclick="return false;">↗ View Profile</a>
+                  </div>
+                  <button class="cc-chg" onclick="clearC()">Change</button>
+                </div>
+                <span class="ferr" id="e-cust">Please select a customer.</span>
+              </div>
+
+              <!-- Contacts Selection -->
+              <div class="fg" id="contact-grp" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
+                  <label class="flabel" style="margin-bottom:0;">Contact Person(s) <span class="req">*</span></label>
+                  <button type="button" class="btn btn-ghost" onclick="openContactModal()"
+                    style="padding: 4px 10px; font-size: 12px; border-radius: 4px;">+ Add
+                    Contact</button>
+                </div>
+                <div class="flist" id="wizard-contacts-list" style="margin-top: 8px; margin-bottom: 8px;">
+                  <!-- Dynamically populated with selected contacts -->
+                </div>
+                <span class="ferr" id="e-cust-contact">Please add at least one contact.</span>
+              </div>
+            </div>
+
+            <!-- Internal Ticket Step 2: Basic & Requester Info -->
+            <div id="int-ticket-step2-container" style="display:none;">
+              <div class="fg">
+                <label class="flabel">Subject <span class="req">*</span></label>
+                <input class="fi" id="f-int-subject" type="text"
+                  placeholder="e.g. VPN not connecting from home network">
+                <span class="ferr" id="e-int-subject" style="display:none;">Subject is required.</span>
+              </div>
+
+              <!-- Section Divider: Requester Information -->
+              <div
+                style="font-weight: 700; font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--cust-ink, #374151); margin: 24px 0 14px; display: flex; align-items: center; gap: 8px;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="var(--brand, #3b82f6)" stroke-width="2"
+                  style="width: 16px; height: 16px;">
+                  <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                Requester Information
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                <div class="fg">
+                  <label class="flabel">Employee ID<span class="opt">(Link Employee)</span></label>
+                  <div class="cs-wrap" id="int-emp-wrap" style="position:relative;">
+                    <div class="cs-irow">
+                      <div class="cs-ico">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                          <circle cx="12" cy="7" r="4" />
+                        </svg>
+                      </div>
+                      <input class="fi cs-fi" id="f-int-employee-id" type="text"
+                        placeholder="Search by Employee ID, Name..." oninput="window.searchIntEmployee(this.value)"
+                        onfocus="window.searchIntEmployee(this.value)" autocomplete="off" />
+                    </div>
+                    <div class="cs-dd" id="f-int-emp-dd" style="max-height: 220px; overflow-y: auto;"></div>
+                  </div>
+                </div>
+                <div class="fg">
+                  <label class="flabel">Requester Name <span class="req">*</span></label>
+                  <input class="fi" id="f-int-requester-name" type="text" placeholder="Employee name">
+                  <span class="ferr" id="e-int-req-name" style="display:none;">Requester Name is required.</span>
+                </div>
+                <div class="fg">
+                  <label class="flabel">Department</label>
+                  <div class="cs-wrap" id="int-dept-wrap" style="position:relative;">
+                    <div class="cs-irow">
+                      <div class="cs-ico">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path
+                            d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5m0 0v-5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5" />
+                        </svg>
+                      </div>
+                      <input class="fi cs-fi" id="f-int-dept-input" type="text"
+                        placeholder="Select or search department..." oninput="window.searchIntDepartment(this.value)"
+                        onfocus="window.searchIntDepartment(this.value)" autocomplete="off" />
+                    </div>
+                    <div class="cs-dd" id="f-int-dept-dd" style="max-height: 220px; overflow-y: auto;"></div>
+                    <select class="si2" id="f-int-department" style="display:none;">
+                      <option value="">Select Department</option>
+                    </select>
+                  </div>
+                  <span class="ferr" id="e-int-dept" style="display:none;">Department is required.</span>
+                </div>
+                <div class="fg">
+                  <label class="flabel">Location / Office</label>
+                  <input class="fi" id="f-int-location" type="text" placeholder="e.g. Hyderabad Office">
+                </div>
+                <div class="fg">
+                  <label class="flabel">Email Address</label>
+                  <input class="fi" id="f-int-email" type="email" placeholder="name@company.com">
+                </div>
+                <div class="fg">
+                  <label class="flabel">Phone Number</label>
+                  <input class="fi" id="f-int-phone" type="text" placeholder="+91 98765 43210">
+                </div>
+              </div>
             </div>
 
             <!-- Contacts Selection -->
@@ -2576,88 +2880,6 @@
             </div>
 
             <div class="step-nav">
-              <div></div>
-              <button class="btn btn-primary" onclick="goNext(1)">Continue<svg viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                  <polyline points="12 5 19 12 12 19" />
-                </svg></button>
-            </div>
-          </div>
-
-          <!-- STEP 2 -->
-          <div class="step-panel" id="p2">
-
-            <div class="sph-title">Classification &amp; Priority</div>
-            <div class="sph-desc">Route the ticket to the right team and set urgency so SLA kicks in
-              correctly.</div>
-
-
-            <!-- Department Selection -->
-            <div class="fg" id="dept-grp">
-              <label class="flabel" style="margin-bottom:6px;">Department <span class="req">*</span></label>
-              <div id="selected-dept-card" class="selected-model-card" onclick="openDeptModal()">
-                <!-- Filled dynamically -->
-              </div>
-              <span class="ferr" id="e-dept">Please select a department.</span>
-            </div>
-
-            <!-- Active Subscription Picker -->
-            <div class="fg" id="sub-grp" style="display:none;">
-              <label class="flabel" style="margin-bottom:6px;">Active Subscription / Asset <span class="req"
-                  id="sub-req" style="display:none;">*</span></label>
-              <div id="selected-sub-card" class="selected-model-card" onclick="openSubscriptionModal()">
-                <!-- Filled dynamically -->
-              </div>
-              <span class="ferr" id="e-sub">Please select a subscription or asset.</span>
-            </div>
-
-            <!-- Query Type Selection -->
-            <div class="fg" id="query-type-grp" style="display:none;">
-              <label class="flabel" style="margin-bottom:6px;">Query Type <span class="req"
-                  id="query-type-req">*</span></label>
-              <div id="selected-query-type-card" class="selected-model-card" onclick="openQueryTypeModal()">
-                <!-- Filled dynamically -->
-              </div>
-              <!-- Hidden select element for backwards compatibility -->
-              <select id="f-cat" style="display:none;" onchange="onCatChg()">
-                <option value="">— Select category —</option>
-              </select>
-              <span class="ferr" id="e-cat" style="display:none;">Please select a query type.</span>
-            </div>
-            <!--Description-->
-            <div class="fg">
-              <label class="flabel">Description <span class="req">*</span></label>
-              <textarea class="ta" id="f-desc" style="display:none;"></textarea>
-              <div id="f-desc-editor" class="ta" style="min-height:120px;"></div>
-              <span class="ferr" id="e-desc">Description is required.</span>
-            </div>
-            <div class="fg">
-              <label class="flabel">Priority <span class="req">*</span></label>
-              <div class="prio-grid">
-                <div class="prio-card plow" data-priority="Low">
-                  <div class="prio-em">🟢</div>
-                  <div class="prio-nm">Low</div>
-                  <div class="prio-sl">SLA 24h</div>
-                </div>
-                <div class="prio-card pmed sel" data-priority="Medium">
-                  <div class="prio-em">🟡</div>
-                  <div class="prio-nm">Medium</div>
-                  <div class="prio-sl">SLA 8h</div>
-                </div>
-                <div class="prio-card phigh" data-priority="High">
-                  <div class="prio-em">🔴</div>
-                  <div class="prio-nm">High</div>
-                  <div class="prio-sl">SLA 4h</div>
-                </div>
-                <div class="prio-card pcrit" data-priority="Critical">
-                  <div class="prio-em">🚨</div>
-                  <div class="prio-nm">Critical</div>
-                  <div class="prio-sl">SLA 2h</div>
-                </div>
-              </div>
-            </div>
-            <div class="step-nav">
               <button class="btn btn-ghost" onclick="goBack(2)"><svg viewBox="0 0 24 24" fill="none"
                   stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
                   <polyline points="19 12 5 12" />
@@ -2671,80 +2893,155 @@
             </div>
           </div>
 
-          <!-- STEP 3 -->
+          <!-- STEP 3: Classification & Priority -->
           <div class="step-panel" id="p3">
 
-            <div class="sph-title">OEM / Vendor Escalation</div>
-            <div class="sph-desc">If this needs vendor involvement, enable the toggle and fill in escalation
-              details.
-            </div>
-            <div class="oem-tog" id="oem-tog" onclick="togOEM()">
-              <div class="oem-togico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M18.36 6.64a9 9 0 11-12.73 0" />
-                  <line x1="12" y1="2" x2="12" y2="12" />
-                </svg></div>
-              <div>
-                <div class="oem-togl">Requires OEM / Vendor Escalation</div>
-                <div class="oem-togs">Raise a case with Dell, Cisco, Microsoft, Fortinet, HP or others
-                </div>
-              </div>
-              <div class="oem-sw"></div>
-            </div>
-            <form class="oem-body" id="oem-body" onsubmit="return false;">
-              <div class="fg" style="margin-bottom:0;"><label class="flabel">Select Vendor / OEM <span
-                    class="req">*</span></label>
-                <div id="selected-vendor-card" class="selected-model-card" onclick="openVendorModal()">
+            <div class="sph-title">Classification &amp; Priority</div>
+            <div class="sph-desc">Route the ticket to the right team and set urgency so SLA kicks in correctly.</div>
+
+            <!-- External Ticket Fields Container (Step 3) -->
+            <div id="ext-ticket-fields-step3">
+              <!-- Department Selection -->
+              <div class="fg" id="dept-grp">
+                <label class="flabel" style="margin-bottom:6px;">Department <span class="req">*</span></label>
+                <div id="selected-dept-card" class="selected-model-card" onclick="openDeptModal()">
                   <!-- Filled dynamically -->
                 </div>
+                <span class="ferr" id="e-dept">Please select a department.</span>
               </div>
-              <div class="fg" id="other-vend-row" style="display:none;margin-bottom:0;"><label class="flabel">Vendor
-                  Name <span class="req">*</span></label><input class="fi" id="f-othervend" type="text"
-                  placeholder="Enter vendor name" /></div>
-              <div class="fg" style="margin-bottom:0;">
-                <label class="flabel">Vendor Partner</label>
-                <div id="selected-vendor-partner-card" class="selected-model-card"
-                  onclick="window.openVendorPartnerModal()">
+
+              <!-- Active Subscription Picker -->
+              <div class="fg" id="sub-grp" style="display:none;">
+                <label class="flabel" style="margin-bottom:6px;">Active Subscription / Asset <span class="req"
+                    id="sub-req" style="display:none;">*</span></label>
+                <div id="selected-sub-card" class="selected-model-card" onclick="openSubscriptionModal()">
                   <!-- Filled dynamically -->
                 </div>
+                <span class="ferr" id="e-sub">Please select a subscription or asset.</span>
               </div>
-              <div class="fg" style="margin-bottom:0;"><label class="flabel">Escalation Type <span
-                    class="req">*</span></label>
-                <div class="oem-type-grid">
-                  <div class="oem-tb sel" onclick="selOEMType(this)">🔧 Hardware Replacement</div>
-                  <div class="oem-tb" onclick="selOEMType(this)">🧑‍💻 On-site Technician Visit</div>
-                  <div class="oem-tb" onclick="selOEMType(this)">📦 Part or Component Dispatch</div>
-                  <div class="oem-tb" onclick="selOEMType(this)">🔑 License or Key Issue</div>
-                  <div class="oem-tb" onclick="selOEMType(this)">☁️ Cloud or SaaS Issue</div>
-                  <div class="oem-tb" onclick="selOEMType(this)">📋 Configuration or Firmware</div>
+
+              <!-- Query Type Selection -->
+              <div class="fg" id="query-type-grp" style="display:none;">
+                <label class="flabel" style="margin-bottom:6px;">Query Type <span class="req"
+                    id="query-type-req">*</span></label>
+                <div id="selected-query-type-card" class="selected-model-card" onclick="openQueryTypeModal()">
+                  <!-- Filled dynamically -->
+                </div>
+                <select id="f-cat" style="display:none;" onchange="onCatChg()">
+                  <option value="">— Select category —</option>
+                </select>
+                <span class="ferr" id="e-cat" style="display:none;">Please select a query type.</span>
+              </div>
+
+              <!-- Description -->
+              <div class="fg">
+                <label class="flabel">Description <span class="req">*</span></label>
+                <textarea class="ta" id="f-desc" style="display:none;"></textarea>
+                <div id="f-desc-editor" class="ta" style="min-height:120px;"></div>
+                <span class="ferr" id="e-desc">Description is required.</span>
+              </div>
+
+              <!-- Priority Selection -->
+              <div class="fg">
+                <label class="flabel">Priority <span class="req">*</span></label>
+                <div class="prio-grid">
+                  <div class="prio-card plow" data-priority="Low">
+                    <div class="prio-em">🟢</div>
+                    <div class="prio-nm">Low</div>
+                    <div class="prio-sl">SLA 24h</div>
+                  </div>
+                  <div class="prio-card pmed sel" data-priority="Medium">
+                    <div class="prio-em">🟡</div>
+                    <div class="prio-nm">Medium</div>
+                    <div class="prio-sl">SLA 8h</div>
+                  </div>
+                  <div class="prio-card phigh" data-priority="High">
+                    <div class="prio-em">🔴</div>
+                    <div class="prio-nm">High</div>
+                    <div class="prio-sl">SLA 4h</div>
+                  </div>
+                  <div class="prio-card pcrit" data-priority="Critical">
+                    <div class="prio-em">🚨</div>
+                    <div class="prio-nm">Critical</div>
+                    <div class="prio-sl">SLA 2h</div>
+                  </div>
                 </div>
               </div>
-              <div class="fg" style="margin-bottom:0;"><label class="flabel">Escalation Status</label>
+            </div>
+
+            <!-- Internal Ticket Step 3: Priority & Classification Container -->
+            <div id="int-ticket-step3-container" style="display:none;">
+              <div class="fg" style="margin-bottom: 20px;">
+                <label class="flabel">Priority <span class="req">*</span></label>
+                <div class="prio-grid">
+                  <div class="prio-card plow" data-priority="Low">
+                    <div class="prio-em">🟢</div>
+                    <div class="prio-nm">Low</div>
+                    <div class="prio-sl">SLA 24h</div>
+                  </div>
+                  <div class="prio-card pmed sel" data-priority="Medium">
+                    <div class="prio-em">🟡</div>
+                    <div class="prio-nm">Medium</div>
+                    <div class="prio-sl">SLA 8h</div>
+                  </div>
+                  <div class="prio-card phigh" data-priority="High">
+                    <div class="prio-em">🔴</div>
+                    <div class="prio-nm">High</div>
+                    <div class="prio-sl">SLA 4h</div>
+                  </div>
+                  <div class="prio-card pcrit" data-priority="Critical">
+                    <div class="prio-em">🚨</div>
+                    <div class="prio-nm">Critical</div>
+                    <div class="prio-sl">SLA 2h</div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
+                <div class="fg" style="margin-bottom: 0;">
+                  <label class="flabel">Category <span class="req">*</span></label>
+                  <div class="sw">
+                    <select class="si2" id="f-int-category" onchange="window.onIntCategoryChange(this.value)">
+                      <option value="IT">IT</option>
+                      <option value="HR">HR</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Facilities">Facilities</option>
+                      <option value="Operations">Operations</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="fg" style="margin-bottom: 0;">
+                  <label class="flabel">Subcategory</label>
+                  <div class="sw">
+                    <select class="si2" id="f-int-subcategory">
+                      <option value="Network">Network</option>
+                      <option value="Hardware">Hardware</option>
+                      <option value="Software">Software</option>
+                      <option value="Access Request">Access Request</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="fg" style="margin-bottom: 16px;">
+                <label class="flabel">Impact</label>
                 <div class="sw">
-                  <select class="si2" id="f-oemstatus">
-                    <option>Not Yet Raised</option>
-                    <option>Initiated</option>
-                    <option>Created</option>
-                    <option>Case Raised — Awaiting Vendor Response</option>
-                    <option>Vendor Acknowledged — SLA Running</option>
-                    <option>On-site Visit Scheduled</option>
-                    <option>Parts Ordered / In Transit</option>
-                    <option>Part Replaced — Pending Verification</option>
-                    <option>Vendor Resolved — Verifying with Customer</option>
-                    <option>Closed by Vendor</option>
+                  <select class="si2" id="f-int-impact">
+                    <option value="Single User">Single User</option>
+                    <option value="Team">Team</option>
+                    <option value="Organization-wide">Organization-wide</option>
                   </select>
                 </div>
               </div>
-              <div class="fg" style="margin-bottom:0;">
-                <label class="flabel">OEM Description</label>
-                <div id="f-oem-desc-editor" class="ta" style="min-height:120px;"></div>
-                <input type="hidden" id="f-oem-desc" />
+
+              <div class="fg" style="margin-bottom: 16px;">
+                <label class="flabel">Description <span class="req">*</span></label>
+                <textarea class="ta" id="f-int-desc" style="min-height:120px;"
+                  placeholder="Describe the issue in detail..."></textarea>
+                <span class="ferr" id="e-int-desc" style="display:none;">Description is required.</span>
               </div>
-              <div class="fg" style="margin-bottom:0;"><label class="flabel">Internal OEM Notes <span class="opt">(not
-                    visible to customer)</span></label><textarea class="ta" id="f-oemnotes"
-                  style="min-height:80px;background:#fffbeb;border-color:#fde68a;"
-                  placeholder="Vendor SLA commitments, case history, internal tracking..."></textarea>
-              </div>
-            </form>
+            </div>
+
             <div class="step-nav">
               <button class="btn btn-ghost" onclick="goBack(3)"><svg viewBox="0 0 24 24" fill="none"
                   stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
@@ -2759,22 +3056,131 @@
             </div>
           </div>
 
-          <!-- STEP 4 -->
+          <!-- STEP 4: Details & Attachments -->
           <div class="step-panel" id="p4">
-            <div class="sph-title">Attachments</div>
-            <div class="sph-desc">Upload screenshots, diagnostic logs or supporting documents. Optional but
-              recommended.
+            <div class="sph-title" id="p4-sph-title">OEM Escalation &amp; Attachments</div>
+            <div class="sph-desc" id="p4-sph-desc">Optionally enable vendor escalation or upload screenshots and files.
             </div>
-            <div class="az" id="new-attach-zone">
-              <div class="az-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                  <path
-                    d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
-                </svg></div>
-              <div class="az-l">Click to attach or drag &amp; drop</div>
-              <div class="az-s">Screenshots, PDFs, logs — up to 10 MB each</div>
+
+            <!-- External Ticket Fields Container (Step 4) -->
+            <div id="ext-ticket-fields-step4">
+              <div class="oem-tog" id="oem-tog" onclick="togOEM()">
+                <div class="oem-togico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M18.36 6.64a9 9 0 11-12.73 0" />
+                    <line x1="12" y1="2" x2="12" y2="12" />
+                  </svg></div>
+                <div>
+                  <div class="oem-togl">Requires OEM / Vendor Escalation</div>
+                  <div class="oem-togs">Raise a case with Dell, Cisco, Microsoft, Fortinet, HP or others</div>
+                </div>
+                <div class="oem-sw"></div>
+              </div>
+              <form class="oem-body" id="oem-body" onsubmit="return false;">
+                <div class="fg" style="margin-bottom:0;"><label class="flabel">Select Vendor / OEM <span
+                      class="req">*</span></label>
+                  <div id="selected-vendor-card" class="selected-model-card" onclick="openVendorModal()">
+                    <!-- Filled dynamically -->
+                  </div>
+                </div>
+                <div class="fg" id="other-vend-row" style="display:none;margin-bottom:0;"><label class="flabel">Vendor
+                    Name <span class="req">*</span></label><input class="fi" id="f-othervend" type="text"
+                    placeholder="Enter vendor name" /></div>
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="flabel">Vendor Partner</label>
+                  <div id="selected-vendor-partner-card" class="selected-model-card"
+                    onclick="window.openVendorPartnerModal()">
+                    <!-- Filled dynamically -->
+                  </div>
+                </div>
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="flabel">Vendor Case # / Reference ID <span class="opt">(Optional)</span></label>
+                  <input class="fi" id="f-vcase" type="text" placeholder="e.g. SR-98412051 or DELL-992381" />
+                </div>
+                <div class="fg" style="margin-bottom:0;"><label class="flabel">Escalation Type <span
+                      class="req">*</span></label>
+                  <div class="oem-type-grid">
+                    <div class="oem-tb sel" onclick="selOEMType(this)">🔧 Hardware Replacement</div>
+                    <div class="oem-tb" onclick="selOEMType(this)">🧑‍💻 On-site Technician Visit</div>
+                    <div class="oem-tb" onclick="selOEMType(this)">📦 Part or Component Dispatch</div>
+                    <div class="oem-tb" onclick="selOEMType(this)">🔑 License or Key Issue</div>
+                    <div class="oem-tb" onclick="selOEMType(this)">☁️ Cloud or SaaS Issue</div>
+                    <div class="oem-tb" onclick="selOEMType(this)">📋 Configuration or Firmware</div>
+                  </div>
+                </div>
+                <div class="fg" style="margin-bottom:0;"><label class="flabel">Escalation Status</label>
+                  <div class="sw">
+                    <select class="si2" id="f-oemstatus">
+                      <option>Not Yet Raised</option>
+                      <option>Initiated</option>
+                      <option>Created</option>
+                      <option>Case Raised — Awaiting Vendor Response</option>
+                      <option>Vendor Acknowledged — SLA Running</option>
+                      <option>On-site Visit Scheduled</option>
+                      <option>Parts Ordered / In Transit</option>
+                      <option>Part Replaced — Pending Verification</option>
+                      <option>Vendor Resolved — Verifying with Customer</option>
+                      <option>Closed by Vendor</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="flabel">OEM Description</label>
+                  <div id="f-oem-desc-editor" class="ta" style="min-height:120px;"></div>
+                  <input type="hidden" id="f-oem-desc" />
+                </div>
+                <div class="fg" style="margin-bottom:0;"><label class="flabel">Internal OEM Notes <span class="opt">(not
+                      visible to customer)</span></label><textarea class="ta" id="f-oemnotes"
+                    style="min-height:80px;background:#fffbeb;border-color:#fde68a;"
+                    placeholder="Vendor SLA commitments, case history, internal tracking..."></textarea>
+                </div>
+              </form>
+
+              <div style="margin-top: 20px;">
+                <label class="flabel">Attachments</label>
+                <div class="az" id="new-attach-zone">
+                  <div class="az-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                      <path
+                        d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
+                    </svg></div>
+                  <div class="az-l">Click to attach or drag &amp; drop</div>
+                  <div class="az-s">Screenshots, PDFs, logs — up to 10 MB each</div>
+                </div>
+                <input type="file" id="file-in" multiple style="display:none;" />
+                <div class="flist" id="flist"></div>
+              </div>
             </div>
-            <input type="file" id="file-in" multiple style="display:none;" />
-            <div class="flist" id="flist"></div>
+
+            <!-- Internal Ticket Step 4: Details & Attachments Container -->
+            <div id="int-ticket-step4-container" style="display:none;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                <div class="fg">
+                  <label class="flabel">Affected Application / System</label>
+                  <input class="fi" id="f-int-system" type="text" placeholder="e.g. ERP/CRM, Email, VPN">
+                </div>
+                <div class="fg">
+                  <label class="flabel">Asset / Device Information</label>
+                  <input class="fi" id="f-int-asset" type="text" placeholder="e.g. Laptop / Printer / Server ID">
+                </div>
+              </div>
+
+              <div class="fg">
+                <label class="flabel">Attachments <span class="opt">(Optional)</span></label>
+                <div class="az" id="int-attach-zone">
+                  <div class="az-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                      <path
+                        d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
+                    </svg>
+                  </div>
+                  <div class="az-l">Click to attach or drag &amp; drop</div>
+                  <div class="az-s">Screenshots, PDFs, logs — up to 10 MB each</div>
+                </div>
+                <input type="file" id="f-int-file-input" style="display:none;" multiple>
+                <div id="f-int-file-list" style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px;">
+                </div>
+              </div>
+            </div>
+
             <div class="step-nav">
               <button class="btn btn-ghost" onclick="goBack(4)"><svg viewBox="0 0 24 24" fill="none"
                   stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;">
@@ -2791,8 +3197,8 @@
 
           <!-- STEP 5 REVIEW -->
           <div class="step-panel" id="p5">
-            <div class="sph-title">Review &amp; Submit</div>
-            <div class="sph-desc">Everything looks good? Submit to create the ticket and notify the
+            <div class="sph-title" id="p5-sph-title">Review &amp; Submit</div>
+            <div class="sph-desc" id="p5-sph-desc">Everything looks good? Submit to create the ticket and notify the
               customer.</div>
             <div class="rv-grid">
               <div class="rv-card">
@@ -2804,12 +3210,12 @@
                 <div class="rv-val" id="r-channel">—</div>
               </div>
               <div class="rv-card">
-                <div class="rv-lbl">Customer</div>
+                <div class="rv-lbl" id="r-cust-lbl">Customer</div>
                 <div class="rv-val" id="r-cust">—</div>
                 <div class="rv-sub" id="r-co">—</div>
               </div>
               <div class="rv-card">
-                <div class="rv-lbl">Subscription / Asset</div>
+                <div class="rv-lbl" id="r-sub-lbl">Subscription / Asset</div>
                 <div class="rv-val" id="r-sub">—</div>
               </div>
               <div class="rv-card">
@@ -2854,7 +3260,8 @@
             <div class="rv-full" id="r-oem-desc-block" style="display:none; margin-top: 12px; margin-bottom: 12px;">
               <div class="rv-fl">OEM Description</div>
               <div class="rv-fv" id="r-oem-desc-val"
-                style="padding: 14px 16px; background: var(--orange-bg); border: 1px solid rgba(194,94,0,0.15); border-radius: var(--r-sm); color: var(--text-soft); font-size: 13px; line-height: 1.5; min-height: 80px;">—</div>
+                style="padding: 14px 16px; background: var(--orange-bg); border: 1px solid rgba(194,94,0,0.15); border-radius: var(--r-sm); color: var(--text-soft); font-size: 13px; line-height: 1.5; min-height: 80px;">
+                —</div>
             </div>
             <div
               style="padding:11px 13px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);font-size:12.5px;color:var(--muted-2); text-align: left;"
@@ -2909,15 +3316,15 @@
                   <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                   <circle cx="9" cy="7" r="4" />
                 </svg></div>
-              <div class="sb-hl">Customer</div>
+              <div class="sb-hl" id="s-cust-title">Customer</div>
             </div>
             <div class="sb-bd">
               <div class="sbr">
-                <div class="sbrl">Name</div>
+                <div class="sbrl" id="s-cust-lbl">Name</div>
                 <div class="sbrv" id="s-cust">—</div>
               </div>
               <div class="sbr">
-                <div class="sbrl">Subscription</div>
+                <div class="sbrl" id="s-sub-lbl">Subscription</div>
                 <div class="sbrv" id="s-sub">—</div>
               </div>
             </div>
@@ -3203,44 +3610,221 @@
               </div>
             </div>
 
-            <!-- Add Manually Tab Content -->
-            <div class="tab-content-pane" id="pane-add-manually">
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px 20px;">
-                <div>
-                  <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">First Name <span style="color:#dc2626;">*</span></label>
-                  <input id="m-contact-fname" type="text" class="act-input" placeholder="First name" style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+            <!-- Add Manually Tab Content (5-Step Wizard copied from customer_list) -->
+            <div class="tab-content-pane" id="pane-add-manually" style="padding: 16px 20px;">
+              <!-- Wizard step bar indicator -->
+              <div class="cust-wiz-steps-bar"
+                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; border-bottom: 1px solid var(--cust-line-soft, #e5e7eb); padding-bottom: 15px;">
+                <div class="cm-wiz-step-item active" data-step="1"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #3b7ef8; color: white; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #3b7ef8; transition: all 0.3s ease;">
+                    1</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 600; color: #1f2937; transition: all 0.3s ease;">Name</span>
                 </div>
-                <div>
-                  <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Last Name</label>
-                  <input id="m-contact-lname" type="text" class="act-input" placeholder="Last name" style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="2"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    2</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Email</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Designation / Role</label>
-                  <input id="m-contact-designation" type="text" class="act-input" placeholder="e.g. IT Manager" style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="3"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    3</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Phone</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Email</label>
-                  <input id="m-contact-email" type="email" class="act-input" placeholder="email@company.com" style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="4"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    4</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Details</span>
                 </div>
-                <div style="grid-column:1/-1;">
-                  <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Mobile</label>
-                  <input id="m-contact-phone" type="tel" class="act-input" placeholder="+91 XXXXX XXXXX" style="height:34px;width:100%;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 10px;font-size:13px;outline:none;">
-                </div>
-                <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px; margin-top:4px;">
-                  <input type="checkbox" id="m-contact-tpoc" style="width:16px;height:16px;cursor:pointer;accent-color:#3b7ef8;">
-                  <label for="m-contact-tpoc" style="font-size:12px;font-weight:600;color:#374151;cursor:pointer;margin-bottom:0;user-select:none;">Technical Point of Contact (TPOC)</label>
+                <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+                <div class="cm-wiz-step-item" data-step="5"
+                  style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+                  <div class="step-circle"
+                    style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">
+                    5</div>
+                  <span
+                    style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Review</span>
                 </div>
               </div>
-              <div style="padding:12px 20px;border-top:1px solid rgba(0,0,0,0.08);background:#f8fafc;display:flex;justify-content:flex-end;gap:8px;">
-                <button type="button" id="btn-cancel-contact-modal-manual" style="padding:7px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
-                <button type="button" id="btn-save-manual-contact" style="padding:7px 16px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px; height:14px; margin-right:4px; vertical-align:middle; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Save & Add
-                </button>
+
+              <!-- Step 1 Panel: Name -->
+              <div class="cm-wiz-panel" data-panel="1">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">First Name <span style="color:#dc2626;">*</span></label>
+                    <input id="cm-first-name" placeholder="First name" class="form-control" style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Last Name</label>
+                    <input id="cm-last-name" placeholder="Last name" class="form-control" style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 2 Panel: Email -->
+              <div class="cm-wiz-panel" data-panel="2" style="display: none;">
+                <div class="cust-field">
+                  <label style="font-weight: 700; color: #1f2937; font-size: 13.5px; margin-bottom: 6px; display:block;">Add New Email</label>
+                  <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 12px;">
+                    <input id="cm-new-email" placeholder="Email Address" class="form-control"
+                      style="flex: 1; height: 38px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 12px; font-size: 13px;" />
+                    <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                      <input type="checkbox" id="cm-new-email-primary" style="width: 15px; height: 15px;" /> Primary
+                    </label>
+                    <button type="button" class="btn btn-primary btn-sm cm-new-email-add-btn" id="cm-new-email-add-btn"
+                      style="height: 38px; padding: 0 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">+ Add</button>
+                  </div>
+                  <div style="font-weight: 700; color: #1f2937; font-size: 13px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 10px;">Added Emails</div>
+                  <div id="cm-emails-list" class="cm-emails-list" style="max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
+              </div>
+
+              <!-- Step 3 Panel: Phone -->
+              <div class="cm-wiz-panel" data-panel="3" style="display: none;">
+                <div class="cust-field">
+                  <label style="font-weight: 700; color: #1f2937; font-size: 13.5px; margin-bottom: 6px; display:block;">Add New Phone Number</label>
+                  <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; background: #f9fafb;">
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                      <input id="cm-new-phone" placeholder="Phone Number" class="form-control cm-new-phone"
+                        style="flex: 1; height: 38px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 12px; font-size: 13px; background: #fff;" />
+                      <button type="button" class="btn btn-primary btn-sm cm-new-phone-add-btn" id="cm-new-phone-add-btn"
+                        style="height: 38px; padding: 0 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">+ Add</button>
+                    </div>
+                    <div style="display: flex; gap: 16px; margin-top: 2px;">
+                      <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" id="cm-new-phone-primary-phone" class="cm-new-phone-primary-phone" style="width: 15px; height: 15px;" /> Primary Phone
+                      </label>
+                      <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                        <input type="checkbox" id="cm-new-phone-primary-mobile" class="cm-new-phone-primary-mobile" style="width: 15px; height: 15px;" /> Primary Mobile
+                      </label>
+                    </div>
+                  </div>
+                  <div style="font-weight: 700; color: #1f2937; font-size: 13px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 10px;">Added Phone Numbers</div>
+                  <div id="cm-phones-list" class="cm-phones-list" style="max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+                </div>
+              </div>
+
+              <!-- Step 4 Panel: Details -->
+              <div class="cm-wiz-panel" data-panel="4" style="display: none;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Address</label>
+                    <select id="cm-address" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Address --</option>
+                    </select>
+                    <input type="hidden" id="cm-company-name" />
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Status</label>
+                    <select id="cm-status" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="Open">Open</option>
+                      <option value="Passive">Passive</option>
+                      <option value="Do Not Contact">Do Not Contact</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Designation <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-designation-select" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Designation --</option>
+                      <option value="CEO">CEO</option>
+                      <option value="CTO">CTO</option>
+                      <option value="CIO">CIO</option>
+                      <option value="IT Director">IT Director</option>
+                      <option value="IT Head">IT Head</option>
+                      <option value="IT Manager">IT Manager</option>
+                      <option value="IT Support">IT Support</option>
+                      <option value="Network Engineer">Network Engineer</option>
+                      <option value="System Administrator">System Administrator</option>
+                      <option value="Purchase Manager">Purchase Manager</option>
+                      <option value="Account Manager">Account Manager</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input id="cm-designation-custom" placeholder="Enter Custom Designation" class="form-control"
+                      style="margin-top: 6px; display: none; height:34px; font-size:13px;" />
+                    <input type="hidden" id="cm-designation" />
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Department <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-department-select" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select Department --</option>
+                      <option value="Management">Management</option>
+                      <option value="IT">IT</option>
+                      <option value="Networking">Networking</option>
+                      <option value="Security">Security</option>
+                      <option value="Purchasing">Purchasing</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Operations">Operations</option>
+                      <option value="Sales">Sales</option>
+                      <option value="Human Resources">Human Resources</option>
+                      <option value="Support">Support</option>
+                      <option value="Custom">Custom...</option>
+                    </select>
+                    <input id="cm-department-custom" placeholder="Enter Custom Department" class="form-control"
+                      style="margin-top: 6px; display: none; height:34px; font-size:13px;" />
+                    <input type="hidden" id="cm-department" />
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Gender <span style="color:#dc2626;">*</span></label>
+                    <select id="cm-gender" class="form-control" style="height:38px; border-radius:6px; font-size:13px;">
+                      <option value="">-- Select --</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Date of Birth</label>
+                    <input id="cm-dob" type="date" class="form-control" style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div style="grid-column:1/-1;">
+                    <label style="font-size:12px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">LinkedIn Profile</label>
+                    <input id="cm-linkedin" placeholder="https://linkedin.com/in/username" class="form-control" style="height:38px; border-radius:6px; font-size:13px;" />
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px; margin-top:4px;">
+                    <input type="checkbox" id="cm-is-primary" style="width: 16px; height: 16px; cursor: pointer;" />
+                    <span style="font-size: 13px; color: #374151; font-weight: 500; user-select: none;">Set as Primary Contact</span>
+                  </div>
+                  <div style="grid-column:1/-1; display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="m-contact-tpoc" style="width: 16px; height: 16px; cursor: pointer; accent-color:#3b7ef8;" />
+                    <span style="font-size: 13px; color: #374151; font-weight: 500; user-select: none;">Technical Point of Contact (TPOC)</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 5 Panel: Review -->
+              <div class="cm-wiz-panel" data-panel="5" style="display: none;">
+                <div id="cm-review-summary" class="cm-review-summary" style="padding: 4px 0;"></div>
+              </div>
+
+              <input type="hidden" id="cm-contact-id" value="" />
+
+              <!-- Wizard Footer Navigation -->
+              <div style="padding:14px 0 0 0; border-top:1px solid #e5e7eb; margin-top:16px; display:flex; justify-content:space-between; align-items:center;">
+                <button type="button" class="btn btn-default btn-sm cm-wiz-cancel-btn" id="btn-cancel-contact-modal-manual">Cancel</button>
+                <div style="display: flex; gap: 8px;">
+                  <button type="button" class="btn btn-secondary btn-sm cm-wiz-back-btn" id="cust-contact-modal-back" style="display: none;">Back</button>
+                  <button type="button" class="btn btn-primary btn-sm cm-wiz-next-btn" id="cust-contact-modal-next">Next</button>
+                  <button type="button" class="btn btn-success btn-sm cm-wiz-save-btn" id="cust-contact-modal-save" style="display: none;">✓ Save Contact</button>
+                </div>
               </div>
             </div>
           </div>
           <!-- Removing the shared footer so we can put it uniquely in Existing Contacts if needed, or hide it. 
-               Wait, let's keep the shared footer for the Existing Contacts tab. -->
+               Wait, lets keep the shared footer for the Existing Contacts tab. -->
           <div class="custom-modal-footer" id="contact-modal-shared-footer"
             style="padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:center;">
             <button type="button" class="btn btn-ghost" id="btn-cancel-contact-modal"
@@ -3323,7 +3907,197 @@
             <button type="button" class="btn btn-ghost" id="btn-cancel-query-type-modal"
               style="width:100%; justify-content:center;">Cancel</button>
           </div>
-        </div>
-      </div>
+      <template id="tmpl-contact-wizard">
+        <div class="wiz-container" style="padding: 4px 0;">
+          <div class="cust-wiz-steps-bar"
+            style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; border-bottom: 1px solid #e5e7eb; padding-bottom: 12px;">
+            <div class="cm-wiz-step-item active" data-step="1"
+              style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+              <div class="step-circle"
+                style="width: 24px; height: 24px; border-radius: 50%; background: #3b7ef8; color: white; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #3b7ef8; transition: all 0.3s ease;">1</div>
+              <span style="font-size: 10px; margin-top: 4px; font-weight: 600; color: #1f2937; transition: all 0.3s ease;">Name</span>
+            </div>
+            <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+            <div class="cm-wiz-step-item" data-step="2"
+              style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+              <div class="step-circle"
+                style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">2</div>
+              <span style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Email</span>
+            </div>
+            <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+            <div class="cm-wiz-step-item" data-step="3"
+              style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+              <div class="step-circle"
+                style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">3</div>
+              <span style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Phone</span>
+            </div>
+            <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+            <div class="cm-wiz-step-item" data-step="4"
+              style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+              <div class="step-circle"
+                style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">4</div>
+              <span style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Details</span>
+            </div>
+            <div style="flex: 1; height: 2px; background: #e5e7eb; margin-bottom: 14px;"></div>
+            <div class="cm-wiz-step-item" data-step="5"
+              style="display: flex; flex-direction: column; align-items: center; flex: 1; cursor: pointer;">
+              <div class="step-circle"
+                style="width: 24px; height: 24px; border-radius: 50%; background: #f3f4f6; color: #9ca3af; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 2px solid #e5e7eb; transition: all 0.3s ease;">5</div>
+              <span style="font-size: 10px; margin-top: 4px; font-weight: 500; color: #9ca3af; transition: all 0.3s ease;">Review</span>
+            </div>
+          </div>
 
+          <div class="cm-wiz-panel" data-panel="1">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; text-align:left;">
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">First Name <span style="color:#dc2626;">*</span></label>
+                <input class="cm-first-name form-control" placeholder="First name" style="height:34px; border-radius:6px; font-size:12.5px;" />
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:4px;">Last Name</label>
+                <input class="cm-last-name form-control" placeholder="Last name" style="height:34px; border-radius:6px; font-size:12.5px;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="cm-wiz-panel" data-panel="2" style="display: none;">
+            <div class="cust-field" style="text-align:left;">
+              <label style="font-weight: 700; color: #1f2937; font-size: 12.5px; margin-bottom: 6px; display:block;">Add New Email</label>
+              <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 10px;">
+                <input placeholder="Email Address" class="cm-new-email form-control"
+                  style="flex: 1; height: 34px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 10px; font-size: 12.5px;" />
+                <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                  <input type="checkbox" class="cm-new-email-primary" style="width: 14px; height: 14px;" /> Primary
+                </label>
+                <button type="button" class="btn btn-primary btn-sm cm-new-email-add-btn"
+                  style="height: 34px; padding: 0 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">+ Add</button>
+              </div>
+              <div style="font-weight: 700; color: #1f2937; font-size: 12px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 8px;">Added Emails</div>
+              <div class="cm-emails-list" style="max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
+            </div>
+          </div>
+
+          <div class="cm-wiz-panel" data-panel="3" style="display: none;">
+            <div class="cust-field" style="text-align:left;">
+              <label style="font-weight: 700; color: #1f2937; font-size: 12.5px; margin-bottom: 6px; display:block;">Add New Phone Number</label>
+              <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; background: #f9fafb;">
+                <div style="display: flex; gap: 6px; align-items: center;">
+                  <input placeholder="Phone Number" class="cm-new-phone form-control"
+                    style="flex: 1; height: 34px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 10px; font-size: 12.5px; background: #fff;" />
+                  <button type="button" class="btn btn-primary btn-sm cm-new-phone-add-btn"
+                    style="height: 34px; padding: 0 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">+ Add</button>
+                </div>
+                <div style="display: flex; gap: 12px; margin-top: 2px;">
+                  <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                    <input type="checkbox" class="cm-new-phone-primary-phone" style="width: 14px; height: 14px;" /> Primary Phone
+                  </label>
+                  <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; cursor: pointer; margin: 0; user-select: none;">
+                    <input type="checkbox" class="cm-new-phone-primary-mobile" style="width: 14px; height: 14px;" /> Primary Mobile
+                  </label>
+                </div>
+              </div>
+              <div style="font-weight: 700; color: #1f2937; font-size: 12px; margin-bottom: 6px; border-top: 1px solid #e5e7eb; padding-top: 8px;">Added Phone Numbers</div>
+              <div class="cm-phones-list" style="max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
+            </div>
+          </div>
+
+          <div class="cm-wiz-panel" data-panel="4" style="display: none;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; text-align:left;">
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Address</label>
+                <select class="cm-address form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                  <option value="">-- Select Address --</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Status</label>
+                <select class="cm-status form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                  <option value="Open">Open</option>
+                  <option value="Passive">Passive</option>
+                  <option value="Do Not Contact">Do Not Contact</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Designation</label>
+                <select class="cm-designation-select form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                  <option value="">-- Select --</option>
+                  <option value="CEO">CEO</option>
+                  <option value="CTO">CTO</option>
+                  <option value="CIO">CIO</option>
+                  <option value="IT Director">IT Director</option>
+                  <option value="IT Head">IT Head</option>
+                  <option value="IT Manager">IT Manager</option>
+                  <option value="IT Support">IT Support</option>
+                  <option value="Network Engineer">Network Engineer</option>
+                  <option value="System Administrator">System Administrator</option>
+                  <option value="Purchase Manager">Purchase Manager</option>
+                  <option value="Account Manager">Account Manager</option>
+                  <option value="Custom">Custom...</option>
+                </select>
+                <input placeholder="Custom Designation" class="cm-designation-custom form-control"
+                  style="margin-top: 4px; display: none; height:32px; font-size:12px;" />
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Department</label>
+                <select class="cm-department-select form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                  <option value="">-- Select --</option>
+                  <option value="Management">Management</option>
+                  <option value="IT">IT</option>
+                  <option value="Networking">Networking</option>
+                  <option value="Security">Security</option>
+                  <option value="Purchasing">Purchasing</option>
+                  <option value="Finance">Finance</option>
+                  <option value="Operations">Operations</option>
+                  <option value="Sales">Sales</option>
+                  <option value="Human Resources">Human Resources</option>
+                  <option value="Support">Support</option>
+                  <option value="Custom">Custom...</option>
+                </select>
+                <input placeholder="Custom Department" class="cm-department-custom form-control"
+                  style="margin-top: 4px; display: none; height:32px; font-size:12px;" />
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Gender</label>
+                <select class="cm-gender form-control" style="height:34px; border-radius:6px; font-size:12px;">
+                  <option value="">-- Select --</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">Date of Birth</label>
+                <input type="date" class="cm-dob form-control" style="height:34px; border-radius:6px; font-size:12px;" />
+              </div>
+              <div style="grid-column:1/-1;">
+                <label style="font-size:11px; font-weight:600; color:#374151; display:block; margin-bottom:3px;">LinkedIn Profile</label>
+                <input placeholder="https://linkedin.com/in/username" class="cm-linkedin form-control" style="height:34px; border-radius:6px; font-size:12px;" />
+              </div>
+              <div style="grid-column:1/-1; display:flex; align-items:center; gap:6px; margin-top:2px;">
+                <input type="checkbox" class="cm-is-primary" style="width: 15px; height: 15px; cursor: pointer;" />
+                <span style="font-size: 12px; color: #374151; font-weight: 500; user-select: none;">Set as Primary Contact</span>
+              </div>
+              <div style="grid-column:1/-1; display:flex; align-items:center; gap:6px;">
+                <input type="checkbox" class="cm-tpoc" style="width: 15px; height: 15px; cursor: pointer; accent-color:#3b7ef8;" />
+                <span style="font-size: 12px; color: #374151; font-weight: 500; user-select: none;">Technical Point of Contact (TPOC/POC)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="cm-wiz-panel" data-panel="5" style="display: none;">
+            <div class="cm-review-summary" style="padding: 2px 0; text-align:left;"></div>
+          </div>
+
+          <div style="padding:12px 0 0 0; border-top:1px solid #e5e7eb; margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
+            <button type="button" class="btn btn-default btn-sm cm-wiz-cancel-btn">Cancel</button>
+            <div style="display: flex; gap: 6px;">
+              <button type="button" class="btn btn-secondary btn-sm cm-wiz-back-btn" style="display: none;">Back</button>
+              <button type="button" class="btn btn-primary btn-sm cm-wiz-next-btn">Next</button>
+              <button type="button" class="btn btn-success btn-sm cm-wiz-save-btn" style="display: none;">✓ Save Contact</button>
+            </div>
+          </div>
+        </div>
+      </template>
     </div><!-- /page-new -->
+  </div>
+</div>
