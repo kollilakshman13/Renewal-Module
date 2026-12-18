@@ -57,6 +57,39 @@
     }
 })();
 
+if (window.frappe) {
+    window.frappe.re_route = window.frappe.re_route || {};
+    window.frappe.re_route["designations"] = "saleiq-designations";
+    window.frappe.re_route["people"] = "saleiq-people";
+    window.frappe.re_route["teams"] = "saleiq-team";
+    window.frappe.re_route["role-permission"] = "saleiq-role-permissi";
+}
+
+// Clean URLs that may carry a sub-path, e.g. /app/user-profile/<email>. frappe.re_route only matches the
+// whole path, so these are handled here. The address bar is replaced (no extra history entry), so Back works.
+//   /app/access-levels            -> saleiq-access-levels
+//   /app/user-profile[/<user>]    -> saleiq-user-profile[/<user>]   (takes over Frappe's own user-profile page)
+(function saleiqRouteAliases() {
+    const ALIASES = {
+        "access-levels": "saleiq-access-levels",
+        "user-profile": "saleiq-user-profile",
+    };
+    const router = window.frappe && frappe.router;
+    if (!router || typeof router.re_route !== "function" || router.__saleiqAliases) return;
+    router.__saleiqAliases = true;
+    const original = router.re_route;
+    router.re_route = function (sub_path) {
+        const parts = String(sub_path || "").split("/");
+        const target = ALIASES[parts[0]];
+        if (target) {
+            frappe.route_flags.replace_route = true;
+            frappe.set_route([target].concat(parts.slice(1)));
+            return true;
+        }
+        return original.apply(this, arguments);
+    };
+})();
+
 $(function () {
 
     const supportRoles = new Set([
@@ -285,4 +318,11 @@ $(function () {
         }
     })(0);
 
+    if (window.frappe) {
+        frappe.re_route = frappe.re_route || {};
+        frappe.re_route["designations"] = "saleiq-designations";
+        frappe.re_route["people"] = "saleiq-people";
+        frappe.re_route["teams"] = "saleiq-team";
+        frappe.re_route["role-permission"] = "saleiq-role-permissi";
+    }
 });

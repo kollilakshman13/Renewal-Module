@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2026-12-14 12:48:40.476754",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-14 12:48:40.476754",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "orc-list-report",
+ "owner": "Administrator",
+ "page_name": "orc-list-report",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "ORC List Report"
+}

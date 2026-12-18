@@ -63,11 +63,11 @@ def get_conditions(filters):
 
     if filters.get("territory"):
         conditions.append("tc.territory IN %(territory)s")
-        values["territory"] = tuple(filters.get("territory"))	
+        values["territory"] = tuple(filters.get("territory"))   
 
     if filters.get("industry"):
         conditions.append("tc.industry IN %(industry)s")
-        values["industry"] = tuple(filters.get("industry"))	    
+        values["industry"] = tuple(filters.get("industry"))     
 
     # Created By (User): MultiSelectList
     if filters.get("created_by"):

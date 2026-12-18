@@ -6,4 +6,4 @@ from frappe.tests.utils import FrappeTestCase
 
 
 class TestAssetAllocation(FrappeTestCase):
-	pass
+    pass

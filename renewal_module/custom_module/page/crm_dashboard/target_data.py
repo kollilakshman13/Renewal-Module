@@ -7,7 +7,7 @@ from datetime import date
 
 from dateutil import relativedelta
 from renewal_module.renewal_module.report.sales_data_based_on_invoice.sales_data_based_on_invoice import (
-	get_data,
+    get_data,
 )
 from frappe.utils import cint, flt, formatdate
 from frappe.utils import get_timespan_date_range
@@ -94,52 +94,52 @@ def get_target_data(sales_person=None):
             INNER join
             (
             select
-				`tabSales Order Item`.parent,
-				`tabSales Order`.transaction_date,
-				`tabFiscal Year`.name as fiscal_year,
-				`tabFiscal Year`.year_start_date as year_start_date,
-				`tabFiscal Year`.year_end_date as year_end_date,
-				`tabSales Order`.project, 
-				`tabSales Order`.customer, `tabSales Order`.customer_group,
-				`tabSales Order`.territory, `tabSales Order Item`.item_code,
-				`tabSales Order Item`.item_name, `tabSales Order Item`.description,
-				`tabSales Order Item`.warehouse, `tabSales Order Item`.item_group,
-				`tabSales Order Item`.brand, 
-				`tabSales Order Item`.stock_qty as qty,
-				`tabSales Order Item`.base_net_rate, `tabSales Order Item`.base_net_amount,
-				(CASE when top.p_qty IS NULL  then 0 
-				else top.p_qty END )as purchase_qty ,
-				(CASE when top.p_rate IS NULL  then 0 
-				when top.p_rate IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_rate
-				else top.p_rate END )as buying_rate,
-				(CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL then 0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_amount 
-				else top.p_amount END )as buying_amount,
-				(CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL  then  0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount = 0  then  0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount > 0 then  `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
-				else `tabSales Order Item`.base_net_amount - top.p_amount END )as margin,
-				(CASE when top.orc = 1 then torc.commission_amount
-				else 0 END) as orc,
-				(CASE 
-				when top.p_amount  IS NULL and torc.commission_amount IS not NULL  then `tabSales Order Item`.amount - torc.commission_amount
-				when top.p_amount  IS NULL and torc.commission_amount IS NULL  then 0
-				WHEN top.p_amount is not NULL and torc.commission_amount IS not NULL then (`tabSales Order Item`.amount - top.p_amount) - torc.commission_amount
-				WHEN top.p_amount is not NULL and torc.commission_amount IS NULL then `tabSales Order Item`.amount - top.p_amount
-				else 0  END )as profit ,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                `tabSales Order Item`.parent,
+                `tabSales Order`.transaction_date,
+                `tabFiscal Year`.name as fiscal_year,
+                `tabFiscal Year`.year_start_date as year_start_date,
+                `tabFiscal Year`.year_end_date as year_end_date,
+                `tabSales Order`.project, 
+                `tabSales Order`.customer, `tabSales Order`.customer_group,
+                `tabSales Order`.territory, `tabSales Order Item`.item_code,
+                `tabSales Order Item`.item_name, `tabSales Order Item`.description,
+                `tabSales Order Item`.warehouse, `tabSales Order Item`.item_group,
+                `tabSales Order Item`.brand, 
+                `tabSales Order Item`.stock_qty as qty,
+                `tabSales Order Item`.base_net_rate, `tabSales Order Item`.base_net_amount,
+                (CASE when top.p_qty IS NULL  then 0 
+                else top.p_qty END )as purchase_qty ,
+                (CASE when top.p_rate IS NULL  then 0 
+                when top.p_rate IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_rate
+                else top.p_rate END )as buying_rate,
+                (CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL then 0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_amount 
+                else top.p_amount END )as buying_amount,
+                (CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL  then  0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount = 0  then  0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount > 0 then  `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
+                else `tabSales Order Item`.base_net_amount - top.p_amount END )as margin,
+                (CASE when top.orc = 1 then torc.commission_amount
+                else 0 END) as orc,
+                (CASE 
+                when top.p_amount  IS NULL and torc.commission_amount IS not NULL  then `tabSales Order Item`.amount - torc.commission_amount
+                when top.p_amount  IS NULL and torc.commission_amount IS NULL  then 0
+                WHEN top.p_amount is not NULL and torc.commission_amount IS not NULL then (`tabSales Order Item`.amount - top.p_amount) - torc.commission_amount
+                WHEN top.p_amount is not NULL and torc.commission_amount IS NULL then `tabSales Order Item`.amount - top.p_amount
+                else 0  END )as profit ,
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END )* 0.1 as support,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END) * 0.1 as MDF,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
@@ -155,43 +155,43 @@ def get_target_data(sales_person=None):
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END )* 0.1) as net_profit,
-				`tabSales Team`.sales_person,
-				(CASE when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL  then Null
-				when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier
-				else top.supplier END )as supplier,
-				(CASE when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL  then Null
-				when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier_quotation
-				else top.sq_name END )as supplier_quotation,
-				tu.full_name as user
-	from
-			    `tabSales Order` inner join `tabSales Order Item` on `tabSales Order Item`.parent = `tabSales Order`.name
-				LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
-				and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
-				Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
-				and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
-				left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,
-				tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
-				toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
-				from 
-				`tabOpportunity Item` toi
-				left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
-				 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
-				from `tabSupplier Quotation` tsq 
-				left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
-				) as tsqi on tsqi.parent = tsq.name 
-				) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
-				) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
-				LEFT JOIN 
-				(SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
-				toi2.item_code as item_code , toi2.qty as qty ,
-				toi2.rate as rate , toi2.description as description 
-				FROM `tabORC Item` toi2 
-				left join `tabORC List` tol on toi2.parent = tol.name
-				WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
-				and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
-				LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
-				LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
-				LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
+                `tabSales Team`.sales_person,
+                (CASE when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL  then Null
+                when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier
+                else top.supplier END )as supplier,
+                (CASE when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL  then Null
+                when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier_quotation
+                else top.sq_name END )as supplier_quotation,
+                tu.full_name as user
+    from
+                `tabSales Order` inner join `tabSales Order Item` on `tabSales Order Item`.parent = `tabSales Order`.name
+                LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
+                and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
+                Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
+                and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
+                left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,
+                tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
+                toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
+                from 
+                `tabOpportunity Item` toi
+                left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
+                 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
+                from `tabSupplier Quotation` tsq 
+                left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
+                ) as tsqi on tsqi.parent = tsq.name 
+                ) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
+                ) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
+                LEFT JOIN 
+                (SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
+                toi2.item_code as item_code , toi2.qty as qty ,
+                toi2.rate as rate , toi2.description as description 
+                FROM `tabORC Item` toi2 
+                left join `tabORC List` tol on toi2.parent = tol.name
+                WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
+                and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
+                LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
+                LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
+                LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
         where
                     `tabSales Order`.docstatus=1  and `tabFiscal Year`.name = '{fiscal_year1}' {condition}
                 GROUP BY
@@ -204,7 +204,7 @@ def get_target_data(sales_person=None):
         
     ORDER BY
         tsop.fiscal_year DESC, fiscal_month ASC;
-	
+    
     """, as_dict=True)
 
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_data)))
@@ -500,53 +500,53 @@ def get_sales_target_tm(sales_person=None):
     result = frappe.db.sql(f"""
                 SELECT sum(tsid.net_profit) as achieved
             From(
-            SELECT			
+            SELECT          
                            `tabSales Invoice`.posting_date ,
-			`tabSales Invoice`.name ,
-			`tabSales Invoice`.customer ,
-			top.supplier,
-			tsoi.item_code ,
-			tsoi.item_group ,
+            `tabSales Invoice`.name ,
+            `tabSales Invoice`.customer ,
+            top.supplier,
+            tsoi.item_code ,
+            tsoi.item_group ,
             tsoi.brand ,
-			tsoi.qty as sales_qty,
-			tsoi.rate as sales_rate ,
-			tsoi.amount as sales_amount,
-			(CASE when top.p_qty IS NULL  then 0 
-			else top.p_qty END )as purchase_qty ,
-			(CASE when top.p_rate IS NULL  then 0 
-			else top.p_rate END )as purchase_rate,
-			(CASE when top.p_amount IS NULL  and tso.cof_id is NULL then 0
-				when top.p_amount IS NULL and tso.cof_id is not NULL then tcofi.purchase_amount
-			else top.p_amount END )as purchase_amount,
-			(CASE when top.orc = 1 then torc.commission_amount
-			else 0 END) as orc_amount,
-			(CASE 
-			when top.p_amount  IS NULL and torc.commission_amount IS not NULL and tso.cof_id is NULL  then tsoi.amount - torc.commission_amount
-			when top.p_amount  IS NULL and torc.commission_amount IS not NULL and tso.cof_id is Not NULL  then tsoi.amount - (tcofi.purchase_amount - torc.commission_amount)
-			when top.p_amount  IS NULL and torc.commission_amount IS NULL and tso.cof_id is NULL  then 0
-			when top.p_amount  IS NULL and torc.commission_amount IS NULL and tso.cof_id is not NULL  then tsoi.amount - tcofi.purchase_amount
-			WHEN top.p_amount is not NULL and torc.commission_amount IS not NULL then (tsoi.amount - top.p_amount) - torc.commission_amount
-			WHEN top.p_amount is not NULL and torc.commission_amount IS NULL then tsoi.amount - top.p_amount
-			else 0  END )as profit ,
-			(CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+            tsoi.qty as sales_qty,
+            tsoi.rate as sales_rate ,
+            tsoi.amount as sales_amount,
+            (CASE when top.p_qty IS NULL  then 0 
+            else top.p_qty END )as purchase_qty ,
+            (CASE when top.p_rate IS NULL  then 0 
+            else top.p_rate END )as purchase_rate,
+            (CASE when top.p_amount IS NULL  and tso.cof_id is NULL then 0
+                when top.p_amount IS NULL and tso.cof_id is not NULL then tcofi.purchase_amount
+            else top.p_amount END )as purchase_amount,
+            (CASE when top.orc = 1 then torc.commission_amount
+            else 0 END) as orc_amount,
+            (CASE 
+            when top.p_amount  IS NULL and torc.commission_amount IS not NULL and tso.cof_id is NULL  then tsoi.amount - torc.commission_amount
+            when top.p_amount  IS NULL and torc.commission_amount IS not NULL and tso.cof_id is Not NULL  then tsoi.amount - (tcofi.purchase_amount - torc.commission_amount)
+            when top.p_amount  IS NULL and torc.commission_amount IS NULL and tso.cof_id is NULL  then 0
+            when top.p_amount  IS NULL and torc.commission_amount IS NULL and tso.cof_id is not NULL  then tsoi.amount - tcofi.purchase_amount
+            WHEN top.p_amount is not NULL and torc.commission_amount IS not NULL then (tsoi.amount - top.p_amount) - torc.commission_amount
+            WHEN top.p_amount is not NULL and torc.commission_amount IS NULL then tsoi.amount - top.p_amount
+            else 0  END )as profit ,
+            (CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN tsoi.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE tsoi.base_net_amount - top.p_amount END )as profit1 ,
-				(CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN tsoi.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE tsoi.base_net_amount - top.p_amount END )* 0.1 as support,
-				(CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN tsoi.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE tsoi.base_net_amount - top.p_amount END ) * 0.1 as MDF,
-				(CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND tso.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN tsoi.base_net_amount - tcofi.purchase_amount
@@ -557,42 +557,42 @@ def get_sales_target_tm(sales_person=None):
             WHEN top.p_amount IS NULL AND tso.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN tsoi.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN tsoi.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE tsoi.base_net_amount - top.p_amount END)*0.1 ) as net_profit,
-			`tabSales Team`.sales_person,
-			tu.full_name as user
-		FROM
-			`tabSales Invoice Item` tsii
-			INNER JOIN `tabSales Invoice`  on `tabSales Invoice`.name = tsii.parent
-			Left JOIN `tabSales Order Item` tsoi on tsii.so_detail = tsoi.name and tsoi.parent = tsii.sales_order 
-			left join `tabSales Order` tso on tsoi.parent = tso.name and tso.name = tsii.sales_order
-			LEFT JOIN `tabCustomer Order Form Item` tcofi on tso.cof_id = tcofi.parent and tcofi.item_code =tsoi.item_code
-				and tsoi.rate = tcofi.rate and tsoi.qty = tcofi.qty and tsoi.description = tcofi.description 
-			INNER JOIN `tabQuotation Item` tqi on tsoi.prevdoc_docname = tqi.parent and tsoi.description = tqi.description and tsoi.item_code = tqi.item_code 
-			left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
-			toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
-			from 
-			`tabOpportunity Item` toi
-			left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate , tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity
-			from `tabSupplier Quotation` tsq 
-			left join (SELECT parent , item_code , rate, qty, amount   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1) as tsqi on tsqi.parent = tsq.name 
-			) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty
-			LEFT JOIN 
-			(SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id, toi2.item_code as item_code , toi2.qty as qty ,
-			toi2.rate as rate , toi2.description as description 
-			FROM `tabORC Item` toi2 
-			left join `tabORC List` tol on toi2.parent = tol.name
-			WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
-			and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
-			LEFT JOIN `tabSales Team`  on tsoi.parent = `tabSales Team`.parent
-			LEFT JOIN `tabTarget Detail` ttd on ttd.parent = `tabSales Team`.sales_person
-			LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
-		where
-				`tabSales Invoice`.docstatus=1  
+            `tabSales Team`.sales_person,
+            tu.full_name as user
+        FROM
+            `tabSales Invoice Item` tsii
+            INNER JOIN `tabSales Invoice`  on `tabSales Invoice`.name = tsii.parent
+            Left JOIN `tabSales Order Item` tsoi on tsii.so_detail = tsoi.name and tsoi.parent = tsii.sales_order 
+            left join `tabSales Order` tso on tsoi.parent = tso.name and tso.name = tsii.sales_order
+            LEFT JOIN `tabCustomer Order Form Item` tcofi on tso.cof_id = tcofi.parent and tcofi.item_code =tsoi.item_code
+                and tsoi.rate = tcofi.rate and tsoi.qty = tcofi.qty and tsoi.description = tcofi.description 
+            INNER JOIN `tabQuotation Item` tqi on tsoi.prevdoc_docname = tqi.parent and tsoi.description = tqi.description and tsoi.item_code = tqi.item_code 
+            left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
+            toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
+            from 
+            `tabOpportunity Item` toi
+            left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate , tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity
+            from `tabSupplier Quotation` tsq 
+            left join (SELECT parent , item_code , rate, qty, amount   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1) as tsqi on tsqi.parent = tsq.name 
+            ) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty
+            LEFT JOIN 
+            (SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id, toi2.item_code as item_code , toi2.qty as qty ,
+            toi2.rate as rate , toi2.description as description 
+            FROM `tabORC Item` toi2 
+            left join `tabORC List` tol on toi2.parent = tol.name
+            WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
+            and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
+            LEFT JOIN `tabSales Team`  on tsoi.parent = `tabSales Team`.parent
+            LEFT JOIN `tabTarget Detail` ttd on ttd.parent = `tabSales Team`.sales_person
+            LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
+        where
+                `tabSales Invoice`.docstatus=1  
                            AND MONTH(`tabSales Invoice`.posting_date) = MONTH(CURRENT_DATE)  -- Filter for current month
         AND YEAR(`tabSales Invoice`.posting_date) = YEAR(CURRENT_DATE) {condition}
-        GROUP BY tsii.name			
-		ORDER BY
-			`tabSales Invoice`.name DESC) as tsid    
-	
+        GROUP BY tsii.name          
+        ORDER BY
+            `tabSales Invoice`.name DESC) as tsid    
+    
     """)[0][0]
 
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(result)))
@@ -650,52 +650,52 @@ FROM
 INNER join
 (
 select
-				`tabSales Order Item`.parent,
-				`tabSales Order`.transaction_date,
-				`tabFiscal Year`.name as fiscal_year,
-				`tabFiscal Year`.year_start_date as year_start_date,
-				`tabFiscal Year`.year_end_date as year_end_date,
-				`tabSales Order`.project, 
-				`tabSales Order`.customer, `tabSales Order`.customer_group,
-				`tabSales Order`.territory, `tabSales Order Item`.item_code,
-				`tabSales Order Item`.item_name, `tabSales Order Item`.description,
-				`tabSales Order Item`.warehouse, `tabSales Order Item`.item_group,
-				`tabSales Order Item`.brand, 
-				`tabSales Order Item`.stock_qty as qty,
-				`tabSales Order Item`.base_net_rate, `tabSales Order Item`.base_net_amount,
-				(CASE when top.p_qty IS NULL  then 0 
-				else top.p_qty END )as purchase_qty ,
-				(CASE when top.p_rate IS NULL  then 0 
-				when top.p_rate IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_rate
-				else top.p_rate END )as buying_rate,
-				(CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL then 0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_amount 
-				else top.p_amount END )as buying_amount,
-				(CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL  then  0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount = 0  then  0
-				when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount > 0 then  `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
-				else `tabSales Order Item`.base_net_amount - top.p_amount END )as margin,
-				(CASE when top.orc = 1 then torc.commission_amount
-				else 0 END) as orc,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                `tabSales Order Item`.parent,
+                `tabSales Order`.transaction_date,
+                `tabFiscal Year`.name as fiscal_year,
+                `tabFiscal Year`.year_start_date as year_start_date,
+                `tabFiscal Year`.year_end_date as year_end_date,
+                `tabSales Order`.project, 
+                `tabSales Order`.customer, `tabSales Order`.customer_group,
+                `tabSales Order`.territory, `tabSales Order Item`.item_code,
+                `tabSales Order Item`.item_name, `tabSales Order Item`.description,
+                `tabSales Order Item`.warehouse, `tabSales Order Item`.item_group,
+                `tabSales Order Item`.brand, 
+                `tabSales Order Item`.stock_qty as qty,
+                `tabSales Order Item`.base_net_rate, `tabSales Order Item`.base_net_amount,
+                (CASE when top.p_qty IS NULL  then 0 
+                else top.p_qty END )as purchase_qty ,
+                (CASE when top.p_rate IS NULL  then 0 
+                when top.p_rate IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_rate
+                else top.p_rate END )as buying_rate,
+                (CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL then 0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.purchase_amount 
+                else top.p_amount END )as buying_amount,
+                (CASE when top.p_amount IS NULL and `tabSales Order`.cof_id is NULL  then  0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount = 0  then  0
+                when top.p_amount IS NULL and `tabSales Order`.cof_id is not NULL and tcofi.purchase_amount > 0 then  `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
+                else `tabSales Order Item`.base_net_amount - top.p_amount END )as margin,
+                (CASE when top.orc = 1 then torc.commission_amount
+                else 0 END) as orc,
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END )as profit ,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END )* 0.1 as support,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END ) * 0.1 as MDF,
-				(CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
+                (CASE WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NULL AND torc.commission_amount IS NULL THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount = 0 THEN 0
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (tcofi.purchase_amount + torc.commission_amount)
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
@@ -706,58 +706,58 @@ select
             WHEN top.p_amount IS NULL AND `tabSales Order`.cof_id IS NOT NULL AND tcofi.purchase_amount > 0 AND torc.commission_amount IS NULL THEN `tabSales Order Item`.base_net_amount - tcofi.purchase_amount
             WHEN top.p_amount IS NOT NULL  AND torc.commission_amount IS NOT NULL THEN `tabSales Order Item`.base_net_amount - (top.p_amount + torc.commission_amount)
             ELSE `tabSales Order Item`.base_net_amount - top.p_amount END )*0.1 ) as net_profit,
-				`tabSales Team`.sales_person,
-				(CASE when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL  then Null
-				when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier
-				else top.supplier END )as supplier,
-				(CASE when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL  then Null
-				when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier_quotation
-				else top.sq_name END )as supplier_quotation,
+                `tabSales Team`.sales_person,
+                (CASE when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL  then Null
+                when top.supplier IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier
+                else top.supplier END )as supplier,
+                (CASE when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL  then Null
+                when top.sq_name IS NULL and `tabSales Order`.cof_id is not NULL then tcofi.supplier_quotation
+                else top.sq_name END )as supplier_quotation,
         CASE
             WHEN MONTH(CURRENT_DATE) BETWEEN MONTH(`tabFiscal Year`.year_start_date) AND MONTH(`tabFiscal Year`.year_start_date) + 2 THEN 'Q1'
             WHEN MONTH(CURRENT_DATE) BETWEEN MONTH(`tabFiscal Year`.year_start_date) + 3 AND MONTH(`tabFiscal Year`.year_start_date) + 5 THEN 'Q2'
             WHEN MONTH(CURRENT_DATE) BETWEEN MONTH(`tabFiscal Year`.year_start_date) + 6 AND MONTH(`tabFiscal Year`.year_start_date) + 8 THEN 'Q3'
             WHEN MONTH(CURRENT_DATE) BETWEEN MONTH(`tabFiscal Year`.year_start_date) + 9 AND MONTH(`tabFiscal Year`.year_start_date) + 11 THEN 'Q4'
         END AS current_fiscal_quarter,
-				tu.full_name as user
-	from
-			    `tabSales Order` inner join `tabSales Order Item` on `tabSales Order Item`.parent = `tabSales Order`.name
-				LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
-				and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
-				Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
-				and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
-				left join 
-				(
-				SELECT toi.parent as opportunity,toi.name ,
-				toi.item_code as s_item_code , toi.qty as s_qty ,
-				tpq.name as sq_name, tpq.supplier as supplier,
-				tpq.item_code as sq_item_code,
-				toi.rate as s_rate , tpq.rate as p_rate ,
-				tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, 
-				toi.description as description 
-				from 
-				`tabOpportunity Item` toi
-				left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
-				 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
-				from `tabSupplier Quotation` tsq 
-				left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
-				) as tsqi on tsqi.parent = tsq.name 
-				) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
-				) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
-				LEFT JOIN 
-				(SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
-				toi2.item_code as item_code , toi2.qty as qty ,
-				toi2.rate as rate , toi2.description as description 
-				FROM `tabORC Item` toi2 
-				left join `tabORC List` tol on toi2.parent = tol.name
-				WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
-				and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
-				LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
-				LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
-				LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
-	where
-				`tabSales Order`.docstatus=1  and `tabFiscal Year`.name = '{fiscal_year1}' {condition}
-				 AND  YEAR(`tabSales Order`.transaction_date) = YEAR(CURRENT_DATE)
+                tu.full_name as user
+    from
+                `tabSales Order` inner join `tabSales Order Item` on `tabSales Order Item`.parent = `tabSales Order`.name
+                LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
+                and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
+                Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
+                and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
+                left join 
+                (
+                SELECT toi.parent as opportunity,toi.name ,
+                toi.item_code as s_item_code , toi.qty as s_qty ,
+                tpq.name as sq_name, tpq.supplier as supplier,
+                tpq.item_code as sq_item_code,
+                toi.rate as s_rate , tpq.rate as p_rate ,
+                tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, 
+                toi.description as description 
+                from 
+                `tabOpportunity Item` toi
+                left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
+                 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
+                from `tabSupplier Quotation` tsq 
+                left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
+                ) as tsqi on tsqi.parent = tsq.name 
+                ) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
+                ) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
+                LEFT JOIN 
+                (SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
+                toi2.item_code as item_code , toi2.qty as qty ,
+                toi2.rate as rate , toi2.description as description 
+                FROM `tabORC Item` toi2 
+                left join `tabORC List` tol on toi2.parent = tol.name
+                WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
+                and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
+                LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
+                LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
+                LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
+    where
+                `tabSales Order`.docstatus=1  and `tabFiscal Year`.name = '{fiscal_year1}' {condition}
+                 AND  YEAR(`tabSales Order`.transaction_date) = YEAR(CURRENT_DATE)
     AND MONTH(`tabSales Order`.transaction_date) BETWEEN 
         (CASE 
             WHEN MONTH(CURRENT_DATE) BETWEEN 1 AND 3 THEN 1
@@ -774,18 +774,18 @@ select
         END)
     
 
-				
+                
     GROUP BY
-			     	`tabSales Order Item`.name
-			order by
-				`tabSales Order`.name desc) as tsop on `tabSales Target`.sales_person = tsop.sales_person and
-				`tabSales Target`.fiscal_year= tsop.fiscal_year
+                    `tabSales Order Item`.name
+            order by
+                `tabSales Order`.name desc) as tsop on `tabSales Target`.sales_person = tsop.sales_person and
+                `tabSales Target`.fiscal_year= tsop.fiscal_year
 GROUP BY
     tsop.fiscal_year
     
 ORDER BY
     tsop.fiscal_year DESC;
-	
+    
     """, as_dict=True)
 
     #frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(result)))
@@ -908,44 +908,44 @@ inner JOIN (
         `tabSales Team`.sales_person,
         tu.full_name AS user
     FROM`tabSales Order` inner join `tabSales Order Item` on `tabSales Order Item`.parent = `tabSales Order`.name
-				LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
-				and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
-				Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
-				and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
-				left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,
-				tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
-				toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
-				from 
-				`tabOpportunity Item` toi
-				left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
-				 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
-				from `tabSupplier Quotation` tsq 
-				left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
-				) as tsqi on tsqi.parent = tsq.name 
-				) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
-				) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
-				LEFT JOIN 
-				(SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
-				toi2.item_code as item_code , toi2.qty as qty ,
-				toi2.rate as rate , toi2.description as description 
-				FROM `tabORC Item` toi2 
-				left join `tabORC List` tol on toi2.parent = tol.name
-				WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
-				and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
-				LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
-				LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
-				LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
-	where
-				`tabSales Order`.docstatus=1  
-				AND `tabFiscal Year`.year_start_date <= CURRENT_DATE
+                LEFT JOIN `tabCustomer Order Form Item` tcofi on `tabSales Order`.cof_id = tcofi.parent and tcofi.item_code =`tabSales Order Item`.item_code
+                and `tabSales Order Item`.rate = tcofi.rate and `tabSales Order Item`.qty = tcofi.qty and `tabSales Order Item`.description = tcofi.description 
+                Left join `tabQuotation Item` tqi on `tabSales Order Item`.prevdoc_docname = tqi.parent 
+                and `tabSales Order Item`.item_code = tqi.item_code and `tabSales Order Item`.qty = tqi.qty and `tabSales Order Item`.rate = tqi.rate
+                left join (SELECT toi.parent as opportunity,toi.name , toi.item_code as s_item_code , toi.qty as s_qty ,
+                tpq.name as sq_name, tpq.supplier as supplier,tpq.item_code as sq_item_code,
+                toi.rate as s_rate , tpq.rate as p_rate ,tpq.qty as p_qty, tpq.amount as p_amount, toi.orc as orc, toi.description as description 
+                from 
+                `tabOpportunity Item` toi
+                left join (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
+                 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
+                from `tabSupplier Quotation` tsq 
+                left join (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
+                ) as tsqi on tsqi.parent = tsq.name 
+                ) as tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
+                ) as top on top.opportunity = tqi.prevdoc_docname and top.s_item_code = tqi.item_code and top.s_qty = tqi.qty and top.description = tqi.description
+                LEFT JOIN 
+                (SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
+                toi2.item_code as item_code , toi2.qty as qty ,
+                toi2.rate as rate , toi2.description as description 
+                FROM `tabORC Item` toi2 
+                left join `tabORC List` tol on toi2.parent = tol.name
+                WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = top.opportunity and top.s_item_code = torc.item_code 
+                and top.s_qty = torc.qty and top.s_rate = torc.rate and top.description = torc.description
+                LEFT JOIN `tabSales Team` on `tabSales Order Item`.parent = `tabSales Team`.parent
+                LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
+                LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= `tabSales Order`.transaction_date  and `tabSales Order`.transaction_date <= `tabFiscal Year`.year_end_date
+    where
+                `tabSales Order`.docstatus=1  
+                AND `tabFiscal Year`.year_start_date <= CURRENT_DATE
                 AND `tabFiscal Year`.year_end_date >= CURRENT_DATE
                            and `tabFiscal Year`.name = '{fiscal_year1}' {condition}
-				
-			GROUP BY
-			     	`tabSales Order Item`.name
-			order by
-				`tabSales Order`.name desc,`tabSales Order`.transaction_date desc) as tsop on `tabSales Target`.sales_person = tsop.sales_person and
-				`tabSales Target`.fiscal_year= tsop.fiscal_year
+                
+            GROUP BY
+                    `tabSales Order Item`.name
+            order by
+                `tabSales Order`.name desc,`tabSales Order`.transaction_date desc) as tsop on `tabSales Target`.sales_person = tsop.sales_person and
+                `tabSales Target`.fiscal_year= tsop.fiscal_year
 
 GROUP BY
     tsop.fiscal_year 

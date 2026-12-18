@@ -1,10 +1,66 @@
+(function patchBootstrapTip() {
+	if (window._bsTipPatched) return;
+	window._bsTipPatched = true;
+	["tooltip", "popover"].forEach((plugin) => {
+		try {
+			if (window.jQuery && jQuery.fn && jQuery.fn[plugin] && jQuery.fn[plugin].Constructor) {
+				const proto = jQuery.fn[plugin].Constructor.prototype;
+				const origGetTipElement = proto.getTipElement;
+				if (typeof origGetTipElement === "function") {
+					proto.getTipElement = function () {
+						if (!this.tip && !this._config && !this.config) {
+							return document.createElement("div");
+						}
+						try {
+							return origGetTipElement.apply(this, arguments);
+						} catch (e) {
+							return this.tip || document.createElement("div");
+						}
+					};
+				}
+			}
+		} catch (e) { }
+	});
+})();
+
 frappe.pages['quote-list'].on_page_load = function (wrapper) {
-	new QuoteListPage(wrapper);
+	frappe.quote_list_page = new QuoteListPage(wrapper);
 };
 
 frappe.pages['quote-list'].on_page_show = function (wrapper) {
+
+	if (!frappe._qlFilterPopoverCleanup) {
+		frappe._qlFilterPopoverCleanup = true;
+		const sweep = () => {
+			$("body > .popover.filter-popover, body > .popover.show").off().remove();
+			try {
+				$("#qlOpenFilters, #sqOpenFilters, #olOpenFilters").each(function () {
+					const pop = $(this).data("bs.popover");
+					if (pop && pop.tip) $(pop.tip).off();
+					$(this).popover("dispose");
+				});
+			} catch (e) { }
+		};
+		if (frappe.router && frappe.router.on) frappe.router.on("change", sweep);
+		$(window).on("popstate.filterSweep", sweep);
+
+		$(window).off("popstate.qlFilterSync").on("popstate.qlFilterSync", () => {
+			const route = (frappe.get_route && frappe.get_route()) || [];
+			if (route[0] === "quote-list" && (!route[1] || route[1] === "list")) {
+				if (frappe.quote_list_page && !frappe.quote_list_page.isLoading) {
+					frappe.quote_list_page.applyUrlFilters();
+					frappe.quote_list_page._refetchAndRender();
+				}
+			}
+		});
+	}
+	// Capture route_options NOW, before Frappe clears it
+	const _routeOpp = (frappe.route_options && frappe.route_options.opportunity) || null;
+	if (_routeOpp) frappe.route_options = null;   // consume it
+
 	const pageWrapper = wrapper || $(".page")[0] || document.body;
 	$("body").attr("data-route", "quote-list");
+	frappe.require(["/assets/renewal_module/js/issue_themes/shared/sales_partner_utils.js"]);
 	ensureQuoteListAssets();
 
 	const ensureSupportLayoutLoaded = (cb) => {
@@ -19,6 +75,18 @@ frappe.pages['quote-list'].on_page_show = function (wrapper) {
 		loadSupportLayout(pageWrapper, () => {
 			if (!frappe.quote_list_page || frappe.quote_list_page.wrapper !== pageWrapper) {
 				frappe.quote_list_page = new QuoteListPage(pageWrapper);
+			}
+			// hand the captured filter to the instance as a standard advanced filter (+ persist to URL)
+			if (_routeOpp) {
+				const sf = frappe.quote_list_page.saved_filters || [];
+				const hasOpp = sf.some(f => Array.isArray(f) && f[1] === "opportunity");
+				if (!hasOpp) sf.push(["Quotation", "opportunity", "=", _routeOpp]);
+				frappe.quote_list_page.saved_filters = sf;
+				try {
+					const u = new URL(window.location.href);
+					u.searchParams.set("opportunity", _routeOpp);
+					window.history.replaceState({}, "", u);
+				} catch (e) { }
 			}
 			frappe.quote_list_page.render();
 		});
@@ -46,6 +114,7 @@ function ensureQuoteListAssets() {
 class QuoteListPage {
 	constructor(wrapper) {
 		this.wrapper = wrapper;
+		frappe.quote_list_page = this;
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
 			title: "",
@@ -57,6 +126,7 @@ class QuoteListPage {
 		this.hasFetchedOwners = false;
 		this.isLoading = false;
 		this.statusFilter = "";
+		this.ptApprovalFilter = "";
 		this.selectedCustomers = [];
 		this.selectedOwners = [];
 		this.ownerOptions = [];
@@ -76,12 +146,14 @@ class QuoteListPage {
 		this.isLoadingDetail = false;
 		this.detailItems = [];
 		this.activeTab = "notes";
-		this.activeFilter = "all";
+		this.activeFilter = "scheduled";
+		this.detailAuditLogs = [];
 
 		this.tabConfig = {
 			notes: { label: "+ Add Note", icon: "ti-notes", inputId: "inputNotes" },
 			calls: { label: "+ Log Call", icon: "ti-phone", inputId: "inputCalls" },
 			tasks: { label: "+ Add Task", icon: "ti-checklist", inputId: "inputTasks" },
+			appointments: { label: "+ Appointment", icon: "ti-calendar-event", inputId: "inputAppointments" },
 			comments: { label: "+ Comment", icon: "ti-message-circle", inputId: "inputComments" },
 			attachments: { label: null, icon: null, inputId: null },
 		};
@@ -138,6 +210,23 @@ class QuoteListPage {
 	}
 
 	loadDataAndRender(routeName = "") {
+		// Only restore/apply list filters if viewing list (routeName is empty or "list")
+		if (!routeName || routeName === "list") {
+			this.applyUrlFilters();
+		}
+
+		// pick up opportunity — from Connections (route_options) or the URL — as a standard advanced filter
+		const ro = frappe.route_options || {};
+		const urlOpp = new URLSearchParams(window.location.search).get("opportunity") || "";
+		const incomingOpp = ro.opportunity || urlOpp || "";
+		if (ro.opportunity) { frappe.route_options = null; this._writeOppToUrl(incomingOpp); }
+		if (incomingOpp) {
+			this.saved_filters = this.saved_filters || [];
+			if (!this.saved_filters.some(f => Array.isArray(f) && f[1] === "opportunity")) {
+				this.saved_filters.push(["Quotation", "opportunity", "=", incomingOpp]);
+			}
+		}
+
 		if (this.isLoading) return;
 		this.isLoading = true;
 		this.renderListLoading();
@@ -150,89 +239,126 @@ class QuoteListPage {
 					return this.renderNewView();
 				}
 				if (routeName && routeName !== "new") {
-					this.selectedRecord = this.records.find((r) => r.id === routeName) || null;
+					this.selectedRecord = this.records.find((r) => r.id === routeName) || { id: routeName };
 					this.detailRecord = null;
 				} else {
 					this.selectedRecord = null;
 					this.detailRecord = null;
 				}
 				if (this.selectedRecord) return this.renderDetailView();
-				this.applyUrlFilters();
 				this.renderListView();
 			})
 			.finally(() => { this.isLoading = false; });
 	}
 
+	_refetchAndRender() {
+		this.hasFetched = false;
+		this.renderListLoading();
+		this.fetchRecords().then(() => this.renderListView());
+	}
+
+
+	_writeOppToUrl(oppId) {
+		try {
+			const url = new URL(window.location.href);
+			if (oppId) url.searchParams.set("opportunity", oppId);
+			else url.searchParams.delete("opportunity");
+			window.history.replaceState({}, "", url);
+		} catch (e) { /* no-op */ }
+	}
+
 	// ─── DATA FETCH ───────────────────────────────────────
 	fetchOwnerOptions() {
-		if (this.hasFetchedOwners) return Promise.resolve();
+		if (this.hasFetchedOwners && this.ownerOptions && this.ownerOptions.length) return Promise.resolve(this.ownerOptions);
 		return new Promise((resolve) => {
 			frappe.call({
-				method: "frappe.client.get_list",
-				args: {
-					doctype: "User",
-					fields: ["name", "full_name"],
-					filters: { enabled: 1 },
-					limit_page_length: 2000,
-					order_by: "full_name asc",
-				},
+				method: "renewal_module.custom_module.page.quote_list.quote_list.get_system_users",
 				callback: (r) => {
 					this.ownerOptions = ((r && r.message) || []).map((row) => ({
 						value: row.name,
 						label: row.full_name ? `${row.full_name} (${row.name})` : row.name,
 					}));
 					this.hasFetchedOwners = true;
-					resolve();
+					resolve(this.ownerOptions);
 				},
-				error: () => { this.ownerOptions = []; resolve(); },
+				error: () => { this.ownerOptions = []; resolve([]); },
 			});
 		});
 	}
 
 	fetchRecords() {
-		if (this.hasFetched) return Promise.resolve();
+		// advanced filters → server. Build a signature so we only refetch when they change.
+		const serverFilters = this._buildServerFilters();
+		const sig = JSON.stringify(serverFilters);
+		if (this.hasFetched && this._lastFilterSig === sig && this.records && this.records.length) {
+			return Promise.resolve(this.records);
+		}
+		this._lastFilterSig = sig;
 
-		const callGetList = (limitStart, limitPageLength) => new Promise((resolve, reject) => {
+		const callArgs = {};
+		if (serverFilters && serverFilters.length) {
+			callArgs.filters = JSON.stringify(serverFilters);
+		}
+
+		return new Promise((resolve) => {
 			frappe.call({
-				method: "frappe.client.get_list",
-				args: {
-					doctype: "Quotation",
-					fields: [
-						"name", "status", "custom_subject", "custom_status",
-						"party_name", "customer_name",
-						"owner", "grand_total",
-						"transaction_date", "valid_till",
-					],
-					limit_start: limitStart,
-					limit_page_length: limitPageLength,
-					order_by: "modified desc",
+				method: "renewal_module.custom_module.page.quote_list.quote_list.get_all_quotations",
+				args: callArgs,
+				callback: (r) => {
+					const allRows = (r && r.message) || [];
+					this.records = allRows.map((doc) => ({
+						id: doc.name,
+						name: doc.name,
+						subject: doc.subject || doc.name,
+						party: doc.customer_name || doc.party_name || "-",
+						customer_name: doc.customer_name || "",
+						party_name: doc.party_name || "",
+						status: doc.status || "Draft",
+						custom_status: doc.custom_status || "Draft",
+						pt_approval_status: doc.pt_approval_status || "",
+						amount: Number(doc.grand_total || 0),
+						owner: doc.owner || "-",
+						creation: this.formatDate(doc.transaction_date || doc.creation),
+						creation_raw: doc.creation || "",
+						transaction_date_raw: doc.transaction_date || "",
+						valid_till: doc.valid_till ? this.formatDate(doc.valid_till) : "—",
+						opportunity: doc.opportunity || "",
+					}));
+					this.hasFetched = true;
+					resolve(this.records);
 				},
-				callback: (r) => resolve((r && r.message) || []),
-				error: reject,
+				error: (err) => {
+					console.error("get_all_quotations error:", err);
+					this.records = [];
+					this.hasFetched = false;
+					resolve([]);
+				},
 			});
 		});
+	}
 
-		let start = 0, allRows = [];
-		const fetchNextPage = () => callGetList(start, 500).then((rows) => {
-			allRows = allRows.concat(rows);
-			if (rows.length < 500) return;
-			start += 500;
-			return fetchNextPage();
+	// Convert saved_filters (FilterGroup output) into get_list-ready filter arrays.
+	_buildServerFilters() {
+		const out = [];
+		(this.saved_filters || []).forEach((f) => {
+			// FilterGroup emits ["Quotation", fieldname, operator, value]
+			if (Array.isArray(f)) {
+				if (f.length >= 4) {
+					out.push([f[0], f[1], f[2], f[3]]);
+				} else if (f.length === 3) {
+					out.push(["Quotation", f[0], f[1], f[2]]);
+				}
+			} else if (f && typeof f === "object") {
+				const dt = f.doctype || this.filterDoctype || "Quotation";
+				const fld = f.fieldname || f.field;
+				const op = f.operator || f.op || "=";
+				const val = f.value;
+				if (fld) {
+					out.push([dt, fld, op, val]);
+				}
+			}
 		});
-
-		return fetchNextPage().then(() => {
-			this.records = allRows.map((doc) => ({
-				id: doc.name,
-				subject: doc.name,
-				party: doc.customer_name || doc.party_name || "-",
-				status: doc.status || "Draft",
-				amount: Number(doc.grand_total || 0),
-				owner: doc.owner || "-",
-				creation: this.formatDate(doc.transaction_date),
-				valid_till: doc.valid_till ? this.formatDate(doc.valid_till) : "—",
-			}));
-			this.hasFetched = true;
-		}).catch(() => { this.records = []; });
+		return out;
 	}
 
 	fetchDetailRecord(recordId) {
@@ -247,118 +373,92 @@ class QuoteListPage {
 	}
 
 	fetchDetailActivities(recordId) {
+		const oppName = recordId || this.detailRecord?.name || this.selectedRecord?.id;
+		if (!oppName) {
+			this.detailActivities = [];
+			return Promise.resolve([]);
+		}
+
 		return new Promise((resolve) => {
-			Promise.all([
-				// Notes — Comment doctype, type "Comment"
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Comment",
-						fields: ["name", "content", "comment_type", "owner", "creation"],
-						filters: [
-							["Comment", "reference_doctype", "=", "Quotation"],
-							["Comment", "reference_name", "=", recordId],
-							["Comment", "comment_type", "in", ["Comment", "Info"]],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => res((r.message || []).map(c => ({
+			frappe.call({
+				method: "renewal_module.custom_module.page.quote_list.quote_list.get_quotation_activities",
+				args: { parent: oppName },
+				callback: (r) => {
+					const data = r.message || {};
+					const notes = (data.notes || []).map(c => {
+						let when = "—";
+						if (c.added_on) {
+							try {
+								when = frappe.datetime.str_to_obj(c.added_on).toLocaleString("en-IN", {
+									day: "2-digit", month: "short", year: "numeric",
+									hour: "2-digit", minute: "2-digit"
+								});
+							} catch (e) { when = String(c.added_on).slice(0, 16); }
+						}
+						return {
+							id: c.name,
+							title: this._htmlToText(c.note || ""),
+							rawNote: c.note || "",
+							type: "Note", tab: "notes",
+							owner: c.added_by || "",
+							created: when,
+							status: "completed", meta: ""
+						};
+					});
+
+					const comments = (data.comments || []).map(c => ({
 						id: c.name,
-						title: c.content || "",
-						type: c.comment_type === "Comment" ? "Comment" : "Note",
-						tab: c.comment_type === "Comment" ? "comments" : "notes",
+						title: this._htmlToText(c.content || ""),
+						type: "Comment", tab: "comments",
 						owner: c.owner || "",
 						created: this.formatActivityTime(c.creation),
 						status: "completed", meta: "",
-					}))),
-					error: () => res([]),
-				})),
+					}));
 
-				// Call List
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Call List",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Call List", "reference", "=", "Quotation"],
-							["Call List", "reference_to", "=", recordId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Call List", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							const today = frappe.datetime.get_today();
-							res(docs.map(c => ({
-								id: c.name,
-								title: c.subject || c.name,
-								type: "Call", tab: "calls",
-								owner: c.owner || "",
-								created: this.formatActivityTime(c.creation),
-								status: (c.start_date && c.start_date >= today) ? "scheduled" : "completed",
-								meta: c.start_date
-									? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : "",
-							})));
-						});
-					},
-					error: () => res([]),
-				})),
+					const calls = (data.calls || []).map(c => ({
+						id: c.name,
+						title: c.subject || c.name,
+						type: "Call", tab: "calls",
+						owner: c.owner || "",
+						created: this.formatActivityTime(c.creation),
+						status: (c.status === "Scheduled" ? "scheduled" : "completed"),
+						meta: c.start_date
+							? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : "",
+					}));
 
-				// Task
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Task",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Task", "reference", "=", "Quotation"],
-							["Task", "reference_to", "=", recordId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						const today = frappe.datetime.get_today();
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Task", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => {
-								const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
-								return {
-									id: c.name, title: c.subject || c.name,
-									type: "Task", tab: "tasks", owner: c.owner || "",
-									created: this.formatActivityTime(c.creation),
-									status: (endDay && endDay >= today) ? "scheduled" : "completed",
-									meta: [c.priority, c.exp_end_date ? this.formatDate(c.exp_end_date) : ""].filter(Boolean).join(" · "),
-								};
-							}));
-						});
-					},
-					error: () => res([]),
-				})),
-			]).then(([notesAndComments, calls, tasks]) => {
-				const notes = notesAndComments.filter(a => a.tab === "notes");
-				const comments = notesAndComments.filter(a => a.tab === "comments");
-				this.detailActivities = [...notes, ...calls, ...tasks, ...comments];
-				resolve(this.detailActivities);
+					const appointments = (data.appointments || []).map(c => ({
+						id: c.name,
+						title: c.subject || c.name,
+						type: "Appointment", tab: "appointments",
+						owner: c.owner || "",
+						created: this.formatActivityTime(c.scheduled_time || c.creation),
+						status: c.status === "Closed" ? "completed" : "scheduled",
+						meta: c.scheduled_time
+							? new Date(c.scheduled_time).toLocaleString("en-IN", {
+								day: "2-digit", month: "short",
+								hour: "2-digit", minute: "2-digit"
+							}) : ""
+					}));
+
+					const today = frappe.datetime ? frappe.datetime.get_today() : new Date().toISOString().slice(0, 10);
+					const tasks = (data.tasks || []).map(c => {
+						const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
+						return {
+							id: c.name, title: c.subject || c.name,
+							type: "Task", tab: "tasks", owner: c.owner || "",
+							created: this.formatActivityTime(c.creation),
+							status: (endDay && endDay >= today) ? "scheduled" : "completed",
+							meta: [c.priority, c.exp_end_date ? this.formatDate(c.exp_end_date) : ""].filter(Boolean).join(" · "),
+						};
+					});
+
+					this.detailActivities = [...notes, ...calls, ...appointments, ...tasks, ...comments];
+					resolve(this.detailActivities);
+				},
+				error: () => {
+					this.detailActivities = [];
+					resolve([]);
+				}
 			});
 		});
 	}
@@ -417,6 +517,122 @@ class QuoteListPage {
 		});
 	}
 
+	fetchDetailAuditLog(recordId) {
+		const me = this;
+		return new Promise((resolve) => {
+			frappe.call({
+				method: "renewal_module.custom_module.page.quote_list.quote_list.get_quotation_audit_log",
+				args: { parent: recordId },
+				callback: (r) => {
+					me.detailAuditLogs = (r.message || []).map(c => ({
+						id: c.name,
+						subject: c.subject || "Activity",
+						content: c.content || "",
+						owner: c.owner || "",
+						created: me.formatActivityTime(c.creation),
+					}));
+					resolve(me.detailAuditLogs);
+				},
+				error: () => {
+					// Fallback to client get_list
+					frappe.call({
+						method: "frappe.client.get_list",
+						args: {
+							doctype: "Activity Log",
+							fields: ["name", "subject", "content", "owner", "creation"],
+							filters: [
+								["Activity Log", "reference_doctype", "=", "Quotation"],
+								["Activity Log", "reference_name", "=", recordId],
+							],
+							limit_page_length: 200,
+							order_by: "creation desc",
+						},
+						callback: (r2) => {
+							me.detailAuditLogs = (r2.message || []).map(c => ({
+								id: c.name,
+								subject: c.subject || "Activity",
+								content: c.content || "",
+								owner: c.owner || "",
+								created: me.formatActivityTime(c.creation),
+							}));
+							resolve(me.detailAuditLogs);
+						},
+						error: () => { me.detailAuditLogs = []; resolve([]); },
+					});
+				},
+			});
+		});
+	}
+
+	_logActivity(subject, content) {
+		const me = this;
+		const record = me.detailRecord || me.selectedRecord || {};
+		const parentName = record.name || record.id || (me.selectedRecord ? me.selectedRecord.id : "");
+		if (!parentName) return Promise.resolve(null);
+
+		// 1. Immediately prepend to local state and re-render DOM with zero delay
+		const tempEntry = {
+			id: "temp_" + Date.now(),
+			subject: subject,
+			content: content || "",
+			owner: frappe.session.user || "You",
+			created: "Just now",
+		};
+		me.detailAuditLogs = me.detailAuditLogs || [];
+		me.detailAuditLogs.unshift(tempEntry);
+		me.injectDetailAuditLog();
+
+		// 2. Persist to server and sync
+		return new Promise((resolve) => {
+			frappe.call({
+				method: "renewal_module.custom_module.page.quote_list.quote_list.add_quotation_activity_log",
+				args: {
+					parent: parentName,
+					subject: subject,
+					content: content || "",
+				},
+				callback: (r) => {
+					if (r && r.message) {
+						tempEntry.id = r.message.name;
+						tempEntry.owner = r.message.owner || tempEntry.owner;
+						tempEntry.created = me.formatActivityTime(r.message.creation);
+						me.injectDetailAuditLog();
+					}
+					resolve(r?.message);
+				},
+				error: () => {
+					frappe.call({
+						method: "frappe.client.insert",
+						args: {
+							doc: {
+								doctype: "Activity Log",
+								subject: subject,
+								content: content || "",
+								reference_doctype: "Quotation",
+								reference_name: parentName,
+								communication_date: frappe.datetime.now_datetime(),
+								status: "Linked",
+							}
+						},
+						callback: (r2) => {
+							if (r2 && r2.message) {
+								tempEntry.id = r2.message.name;
+								tempEntry.owner = r2.message.owner || tempEntry.owner;
+								tempEntry.created = me.formatActivityTime(r2.message.creation);
+								me.injectDetailAuditLog();
+							}
+							resolve(r2?.message);
+						},
+						error: (err) => {
+							console.error("Activity Log insert failed:", subject, err);
+							resolve(null);
+						},
+					});
+				},
+			});
+		});
+	}
+
 	// ─── HELPERS ──────────────────────────────────────────
 	formatActivityTime(timestamp) {
 		if (!timestamp) return "Just now";
@@ -429,7 +645,10 @@ class QuoteListPage {
 			if (m < 60) return `${m}m ago`;
 			if (h < 24) return `${h}h ago`;
 			if (d < 7) return `${d}d ago`;
-			return created.toLocaleDateString("en-IN", { month: "short", day: "numeric" });
+			if (created.getFullYear() !== new Date().getFullYear()) {
+				return created.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+			}
+			return created.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 		} catch (e) { return "Just now"; }
 	}
 
@@ -446,6 +665,21 @@ class QuoteListPage {
 		return `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 	}
 
+	_stripHtml(html) {
+		if (!html) return "";
+		const tmp = document.createElement("div");
+		tmp.innerHTML = String(html);
+		return (tmp.textContent || tmp.innerText || "").trim();
+	}
+
+	_htmlToText(html) {
+		if (!html) return "";
+		let s = String(html).replace(/<br\s*\/?>/gi, "\n");
+		const tmp = document.createElement("div");
+		tmp.innerHTML = s;
+		return (tmp.textContent || tmp.innerText || "").trim();
+	}
+
 	getStatusClass(status) {
 		return {
 			"Draft": "ql-status-draft",
@@ -456,6 +690,16 @@ class QuoteListPage {
 			"Cancelled": "ql-status-cancelled",
 			"Expired": "ql-status-expired",
 		}[status] || "ql-status-draft";
+	}
+
+	getCustomStatusColors(status) {
+		const map = {
+			"Draft": { bg: "rgba(59,126,248,0.1)", color: "#3b7ef8", border: "rgba(59,126,248,0.25)" },
+			"Quote Sent": { bg: "rgba(217,119,6,0.12)", color: "#d97706", border: "rgba(217,119,6,0.3)" },
+			"Confirmed": { bg: "rgba(22,163,74,0.12)", color: "#16a34a", border: "rgba(22,163,74,0.3)" },
+			"Closed": { bg: "rgba(107,114,128,0.12)", color: "#6b7280", border: "rgba(107,114,128,0.3)" },
+		};
+		return map[status] || map["Draft"];
 	}
 
 	escapeAttr(value) {
@@ -483,9 +727,22 @@ class QuoteListPage {
 	renderListView() {
 		this.page.set_title("Quotations");
 		document.title = "Quotations";
+		// Clean up detail connections dropdown and scroll listeners
+		$("#qlConnectionsDropdown").remove();
+		$(document).off("click.qlConnDD");
+		if (this._closeQlConnOnScroll) {
+			window.removeEventListener("scroll", this._closeQlConnOnScroll, true);
+			this._closeQlConnOnScroll = null;
+		}
+		$(window).off("scroll.qlConnDD");
+		$("#support-page-content").off("scroll.qlConnDD");
+
 		$("#support-page-content").removeClass("ql-content-scroll").addClass("ql-content-fixed");
 
-		const customerOptions = Array.from(new Set(this.records.map((r) => String(r.party || "").trim()).filter((n) => n && n !== "-"))).sort();
+		const customerSet = new Set(this.records.map((r) => String(r.party || "").trim()).filter((n) => n && n !== "-"));
+		(this.selectedCustomers || []).forEach(c => customerSet.add(c));
+		const customerOptions = Array.from(customerSet).sort();
+
 		const ownerOptions = this.ownerOptions.length
 			? this.ownerOptions
 			: Array.from(new Set(this.records.map((r) => String(r.owner || "").trim()).filter(Boolean))).sort().map((o) => ({ value: o, label: o }));
@@ -493,20 +750,45 @@ class QuoteListPage {
 		const visibleRows = rows.slice(0, this.pageSize);
 		const appliedCount = (this.saved_filters || []).length;
 		const amountSortIcon = this.amountSortDir === "asc" ? "ti-sort-ascending" : this.amountSortDir === "desc" ? "ti-sort-descending" : "ti-arrows-sort";
-		const statusOptions = ["", ...Array.from(new Set(this.records.map((r) => r.status).filter(Boolean)))];
+
+		const statusSet = new Set(this.records.map((r) => r.status).filter(Boolean));
+		if (this.statusFilter) statusSet.add(this.statusFilter);
+		const statusOptions = ["", ...Array.from(statusSet).sort()];
 
 		const tableRows = visibleRows.map((row) => {
-			const safeParty = this.escapeAttr(row.party || "-");
-			const safeOwner = this.escapeAttr(row.owner || "-");
-			const safeSubject = this.escapeAttr(row.subject || "-");
+			const safeParty = this.escapeAttr(row.party || "");
+			const safeOwner = this.escapeAttr(row.owner || "");
+			const safeSubject = this.escapeAttr(row.subject || "");
+			const safequotation = this.escapeAttr(row.name || row.id || "");
+
+			let ptBadgeHtml = "";
+			const ptStatus = String(row.pt_approval_status || "").trim();
+			if (ptStatus === "Pending") {
+				ptBadgeHtml = `<span class="ql-pt-badge ql-pt-pending" title="Payment Terms Approval Pending" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:12px;font-size:10px;font-weight:600;background:#fef3c7;color:#b45309;border:1px solid #fde68a;white-space:nowrap;"><i class="ti ti-clock" style="font-size:11px;"></i> PT Pending</span>`;
+			} else if (ptStatus === "Approved") {
+				ptBadgeHtml = `<span class="ql-pt-badge ql-pt-approved" title="Payment Terms Approved" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:12px;font-size:10px;font-weight:600;background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;white-space:nowrap;"><i class="ti ti-check" style="font-size:11px;"></i> PT Approved</span>`;
+			} else if (ptStatus === "Rejected") {
+				ptBadgeHtml = `<span class="ql-pt-badge ql-pt-rejected" title="Payment Terms Rejected" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:12px;font-size:10px;font-weight:600;background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;white-space:nowrap;"><i class="ti ti-x" style="font-size:11px;"></i> PT Rejected</span>`;
+			} else if (ptStatus === "Required") {
+				ptBadgeHtml = `<span class="ql-pt-badge ql-pt-required" title="Payment Terms Approval Required" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:12px;font-size:10px;font-weight:600;background:#fff1f2;color:#e11d48;border:1px solid #fecdd3;white-space:nowrap;"><i class="ti ti-alert-triangle" style="font-size:11px;"></i> PT Needs Approval</span>`;
+			}
+
 			return `
 			<tr class="ql-list-row" data-name="${row.id}">
 				<td class="ql-cell-id-subject">
 					<div class="ql-cell-subject" title="${safeSubject}" style="color:#3b7ef8;font-weight:600;cursor:pointer;">${safeSubject}</div>
-					<div class="ql-cell-id" title="${safeSubject}">${safeSubject}</div>
+					<div class="ql-cell-id" title="${safequotation}">${safequotation}</div>
 				</td>
 				<td><span class="ql-customer-text" title="${safeParty}">${safeParty}</span></td>
-				<td><span class="ql-status ${this.getStatusClass(row.custom_status)}">${row.custom_status}</span></td>
+				<td class="ql-cell-status">
+					${(() => {
+					const sc = this.getCustomStatusColors(row.custom_status);
+					return `<span style="display:inline-flex;align-items:center;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;background:${sc.bg};color:${sc.color};border:1px solid ${sc.border};white-space:nowrap;">${this.escapeAttr(row.custom_status)}</span>`;
+				})()}
+				</td>
+				<td class="ql-cell-pt-status">
+					${ptBadgeHtml || ""}
+				</td>
 				<td class="ql-cell-amt">${this.formatCurrency(row.amount)}</td>
 				<td class="ql-cell-owner" title="${safeOwner}">${safeOwner}</td>
 				<td class="ql-cell-dates">
@@ -525,6 +807,14 @@ class QuoteListPage {
 					<select id="qlStatusFilter" class="ql-input ql-select">
 						${statusOptions.map((s) => `<option value="${s}" ${this.statusFilter === s ? "selected" : ""}>${s || "Status"}</option>`).join("")}
 					</select>
+					<select id="qlPtApprovalFilter" class="ql-input ql-select" style="min-width:145px;">
+						<option value="" ${!this.ptApprovalFilter ? "selected" : ""}>Payment Terms: All</option>
+						<option value="Pending" ${this.ptApprovalFilter === "Pending" ? "selected" : ""}>⏳ PT Pending</option>
+						<option value="Approved" ${this.ptApprovalFilter === "Approved" ? "selected" : ""}>✓ PT Approved</option>
+						<option value="Rejected" ${this.ptApprovalFilter === "Rejected" ? "selected" : ""}>✕ PT Rejected</option>
+						<option value="Required" ${this.ptApprovalFilter === "Required" ? "selected" : ""}>⚠️ PT Needs Approval</option>
+					</select>
+					
 					<div class="ql-list-toolbar-right">
 						<div class="ql-filter-wrap">
 							<button id="qlOpenFilters" class="btn ql-filter-trigger" type="button" style="white-space:nowrap;padding:0;overflow:hidden;">
@@ -543,6 +833,7 @@ class QuoteListPage {
 							<col class="col-id-subject">
 							<col class="col-customer">
 							<col class="col-status">
+							<col class="col-pt-status">
 							<col class="col-amount">
 							<col class="col-owner">
 							<col class="col-dates">
@@ -551,7 +842,8 @@ class QuoteListPage {
 							<tr>
 								<th>Quotation</th>
 								<th>Customer</th>
-								<th>Status</th>
+								<th class="th-status">Status</th>
+								<th class="th-pt-status">Payment Terms</th>
 								<th id="qlSortAmount" class="ql-sortable ${this.amountSortDir ? "ql-sort-active" : ""}">
 									Grand Total <i class="ti ${amountSortIcon}"></i>
 								</th>
@@ -560,7 +852,7 @@ class QuoteListPage {
 							</tr>
 						</thead>
 						<tbody>
-							${tableRows || '<tr><td colspan="6" class="ql-empty">No records found</td></tr>'}
+							${tableRows || '<tr><td colspan="7" class="ql-empty">No records found</td></tr>'}
 						</tbody>
 					</table>
 				</div>
@@ -624,11 +916,14 @@ class QuoteListPage {
 		candidates.push(this.$content ? this.$content.find("#qlOpenFilters") : $("#qlOpenFilters"));
 		candidates.forEach(($btn) => {
 			if (!$btn?.length) return;
-			try { $btn.popover("hide"); } catch (e) { }
-			try { $btn.popover("dispose"); } catch (e) { }
+			try {
+				const pop = $btn.data("bs.popover");
+				if (pop && pop.tip) $(pop.tip).off();
+				$btn.popover("dispose");
+			} catch (e) { }
 			$btn.find(".ql-filter-btn-close").css("display", "none");
 		});
-		$("body > .popover.filter-popover, body > .popover.show").remove();
+		$("body > .popover.filter-popover, body > .popover.show").off().remove();
 		this.activeFilterPopoverButton = null;
 		$(document).off("mousedown.qlStandardFilter");
 	}
@@ -671,9 +966,30 @@ class QuoteListPage {
 
 			popover_content.find(".filter-action-buttons").remove();
 			popover_content.append(footer);
+			footer.css({ marginTop: "2px", paddingTop: "3px", borderTop: "none", gap: "4px" });
+			footer.find(".filter-action-right").css({ display: "inline-flex", alignItems: "center", gap: "8px" });
+			footer.find(".ql-std-btn").css({ height: "26px", padding: "0 9px", borderRadius: "8px", fontSize: "11px", fontWeight: "600", boxShadow: "none" });
+			footer.find(".ql-std-btn-add").css({ background: "#f8fafc", color: "#334155", border: "1px solid rgba(15,23,42,0.14)" });
+			footer.find(".ql-std-btn-clear").css({ background: "#fff", color: "#0f172a", border: "1px solid rgba(15,23,42,0.2)", marginRight: "0" });
+			footer.find(".ql-std-btn-apply").css({ background: "#2f6fe5", color: "#fff", border: "1px solid #2f6fe5" });
 			footer.find(".add-filter").on("click", () => FG.add_filter(DOCTYPE, "name", "=", "", false));
-			footer.find(".clear-filters").on("click", () => { FG.clear_filters(); me.saved_filters = []; me.pageSize = 20; safeClose(); me.renderListView(); });
-			footer.find(".apply-filters").on("click", () => { me.saved_filters = FG.get_filters() || []; me.pageSize = 20; safeClose(); me.renderListView(); });
+			footer.find(".clear-filters").on("click", () => {
+				FG.clear_filters();
+				me.saved_filters = [];
+				me.pageSize = 20;
+				me.updateUrlWithFilters();
+				safeClose();
+				me._refetchAndRender();
+			});
+			footer.find(".apply-filters").on("click", () => {
+				const raw = FG.get_filters() || [];
+				me.saved_filters = me.normalizeFiltersFromFilterGroup(raw);
+				me.pageSize = 20;
+				me.updateUrlWithFilters();
+				safeClose();
+				me._refetchAndRender();
+			});
+
 
 			try {
 				$btn.popover({
@@ -681,6 +997,7 @@ class QuoteListPage {
 					placement: "bottom",
 					content: popover_content[0],
 					trigger: "manual",
+					animation: false,
 					container: document.body,
 					template: '<div class="popover filter-popover" role="tooltip"><div class="arrow"></div><h3 class="popover-header"></h3><div class="popover-body"></div></div>',
 					popperConfig: {
@@ -700,43 +1017,194 @@ class QuoteListPage {
 				if (tipElement) {
 					$(tipElement).addClass("filter-popover");
 					$(tipElement).find(".popover-body").css({ padding: "6px 8px", overflow: "visible" });
+					$(tipElement).find(".filter-area").css({ lineHeight: "1.15", width: "100%" });
+					$(tipElement).find(".filter-group .form-control, .filter-group input, .filter-group select").css({ height: "26px", minHeight: "26px", paddingTop: "2px", paddingBottom: "2px", fontSize: "11px" });
+					$(tipElement).find(".filter-group .filter-row, .filter-group .filter-field").css({ marginBottom: "2px" });
+					$(tipElement).find(".filter-group .text-muted, .filter-group small").css({ display: "none" });
+					$(tipElement).find("hr, .filter-group hr").css({ display: "none" });
 				}
-			} catch (err) { safeClose(); return; }
+			} catch (err) { console.error("Filter popover error", err); safeClose(); return; }
 
-			$(document).off("mousedown.qlStandardFilter").on("mousedown.qlStandardFilter", (e) => {
+			$(document).off("mousedown.olStandardFilter").on("mousedown.olStandardFilter", (e) => {
 				// Also exclude .popover and all its children (inputs inside the filter popover), calendar datepickers, and select/autocomplete dropdown menus
-				if (!$(e.target).closest(".popover, .filter-popover, #qlOpenFilters, .flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .awesomplete, .dropdown-menu").length) safeClose();
+				if (!$(e.target).closest(".popover, .filter-popover, #olOpenFilters, .flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .awesomplete, .dropdown-menu").length) safeClose();
 			});
 		});
 	}
 
-	// ─── FILTER LOGIC ─────────────────────────────────────
-	applyUrlFilters() {
-		const urlParams = new URLSearchParams(window.location.search);
-		const filters_encoded = urlParams.get("filters") || "";
-		if (filters_encoded) {
-			try {
-				const parsed = JSON.parse(filters_encoded);
-				this.saved_filters = Array.isArray(parsed) ? parsed : [];
-			} catch (e) {
-				try {
-					const decoded = decodeURIComponent(filters_encoded);
-					const parsed = JSON.parse(decoded);
-					this.saved_filters = Array.isArray(parsed) ? parsed : [];
-				} catch (err) {
-					console.warn("Failed to parse adv filters:", err);
-				}
+	// ─── FILTER URL & STORAGE LOGIC ───────────────────────
+	normalizeFiltersFromFilterGroup(rawFilters) {
+		return (rawFilters || []).map(f => {
+			if (Array.isArray(f)) {
+				const normalized = [...f];
+				const opIdx = (normalized.length === 4 || normalized.length === 5) ? 2 : (normalized.length === 3 ? 1 : 2);
+				let op = normalized[opIdx] || "=";
+				let opLower = String(op).toLowerCase();
+
+				if (opLower === "equals" || opLower === "=" || opLower === "==") op = "=";
+				else if (opLower === "not equals" || opLower === "not equal" || opLower === "!=" || opLower === "<>") op = "!=";
+				else if (opLower === "like" || opLower === "contains") op = "like";
+				else if (opLower === "not like" || opLower === "does not contain") op = "not like";
+				else if (opLower === "in") op = "in";
+				else if (opLower === "not in" || opLower === "nin") op = "not in";
+				else if (opLower === "is") op = "is";
+				else if (opLower === "between") op = "Between";
+				else if (opLower === "timespan") op = "Timespan";
+
+				normalized[opIdx] = op;
+				return normalized;
 			}
+			return f;
+		});
+	}
+
+	saveCurrentFiltersToStorage() {
+		try {
+			const qs = window.location.search || "";
+			if (qs) {
+				localStorage.setItem("quote_list_last_filters", qs);
+			}
+		} catch (err) {
+			console.warn("Failed to save quote list filters before navigation:", err);
 		}
 	}
 
+	updateUrlWithFilters() {
+		try {
+			const newUrl = new URL(window.location.href);
+
+			if (this.selectedCustomers && this.selectedCustomers.length) {
+				newUrl.searchParams.set("customer", this.selectedCustomers.map(encodeURIComponent).join(","));
+			} else {
+				newUrl.searchParams.delete("customer");
+			}
+
+			if (this.selectedOwners && this.selectedOwners.length) {
+				newUrl.searchParams.set("owner", this.selectedOwners.map(encodeURIComponent).join(","));
+			} else {
+				newUrl.searchParams.delete("owner");
+			}
+
+			if (this.statusFilter) {
+				newUrl.searchParams.set("status", this.statusFilter);
+			} else {
+				newUrl.searchParams.delete("status");
+			}
+
+			if (this.ptApprovalFilter) {
+				newUrl.searchParams.set("pt_status", this.ptApprovalFilter);
+			} else {
+				newUrl.searchParams.delete("pt_status");
+			}
+
+			if (this.amountSortDir) {
+				newUrl.searchParams.set("sort", this.amountSortDir);
+			} else {
+				newUrl.searchParams.delete("sort");
+			}
+
+			if (this.saved_filters && this.saved_filters.length) {
+				const encoded = encodeURIComponent(JSON.stringify(this.saved_filters));
+				newUrl.searchParams.set("filters", encoded);
+			} else {
+				newUrl.searchParams.delete("filters");
+			}
+
+			// Keep standalone opportunity query param aligned if present in saved_filters
+			const oppFilter = (this.saved_filters || []).find(f => Array.isArray(f) && f[1] === "opportunity");
+			if (oppFilter && oppFilter[3]) {
+				newUrl.searchParams.set("opportunity", oppFilter[3]);
+			} else if (newUrl.searchParams.has("opportunity")) {
+				newUrl.searchParams.delete("opportunity");
+			}
+
+			window.history.replaceState({}, "", newUrl.toString());
+		} catch (err) {
+			console.error("Failed to update URL with filters:", err);
+		}
+	}
+
+	applyUrlFilters() {
+		// Restore saved filters when returning from detail view (no URL params present).
+		if (!window.location.search) {
+			const savedQs = localStorage.getItem("quote_list_last_filters") || "";
+			if (savedQs) {
+				window.history.replaceState({}, "", window.location.pathname + savedQs);
+				localStorage.removeItem("quote_list_last_filters");
+			}
+		}
+
+		const params = new URLSearchParams(window.location.search);
+
+		// Customer multi-filter
+		const customerRaw = params.get("customer") || "";
+		this.selectedCustomers = customerRaw
+			? customerRaw.split(",").map(c => {
+				try { return decodeURIComponent(c.trim()); } catch (e) { return c.trim(); }
+			}).filter(Boolean)
+			: [];
+
+		// Owner multi-filter
+		const ownerRaw = params.get("owner") || "";
+		this.selectedOwners = ownerRaw
+			? ownerRaw.split(",").map(o => {
+				try { return decodeURIComponent(o.trim()); } catch (e) { return o.trim(); }
+			}).filter(Boolean)
+			: [];
+
+		// Status dropdown
+		const statusRaw = params.get("status") || "";
+		this.statusFilter = statusRaw ? decodeURIComponent(statusRaw).trim() : "";
+
+		// Payment terms approval filter
+		const ptStatusRaw = params.get("pt_status") || "";
+		this.ptApprovalFilter = ptStatusRaw ? decodeURIComponent(ptStatusRaw).trim() : "";
+
+		// Sort
+		const sortRaw = params.get("sort") || "";
+		if (sortRaw === "asc" || sortRaw === "desc") {
+			this.amountSortDir = sortRaw;
+		}
+
+		// Advanced filters
+		const filters_encoded = params.get("filters") || "";
+		let restored_saved_filters = [];
+		if (filters_encoded) {
+			try {
+				let parsed = null;
+				try {
+					parsed = JSON.parse(filters_encoded);
+				} catch (e1) {
+					let decoded = decodeURIComponent(filters_encoded);
+					parsed = JSON.parse(decoded);
+				}
+				if (parsed && Array.isArray(parsed)) {
+					restored_saved_filters = this.normalizeFiltersFromFilterGroup(parsed);
+				}
+			} catch (e) {
+				console.error("Failed to decode advanced filters:", e);
+			}
+		}
+
+		// Opportunity param
+		const oppParam = params.get("opportunity") || "";
+		if (oppParam && !restored_saved_filters.some(f => Array.isArray(f) && f[1] === "opportunity")) {
+			restored_saved_filters.push(["Quotation", "opportunity", "=", oppParam]);
+		}
+
+		if (restored_saved_filters.length) {
+			this.saved_filters = restored_saved_filters;
+		}
+	}
+
+	// ─── FILTER LOGIC ─────────────────────────────────────
 	getFilteredRows() {
 		const sc = new Set(this.selectedCustomers), so = new Set(this.selectedOwners);
 		const filtered = this.records.filter((row) => {
 			if (this.statusFilter && row.status !== this.statusFilter) return false;
+			if (this.ptApprovalFilter && row.pt_approval_status !== this.ptApprovalFilter) return false;
 			if (sc.size && !sc.has(String(row.party || ""))) return false;
 			if (so.size && !so.has(String(row.owner || ""))) return false;
-			if ((this.saved_filters || []).length && !this.saved_filters.every((f) => this.matchStandardFilter(row, f))) return false;
 			return true;
 		});
 		if (!this.amountSortDir) return filtered;
@@ -749,20 +1217,88 @@ class QuoteListPage {
 		if (field === "custom_status") return row.custom_status;
 		if (field === "owner") return row.owner;
 		if (field === "grand_total" || field === "amount") return row.amount;
+		if (field === "creation") return row.creation_raw || "";
+		if (field === "transaction_date") return row.transaction_date_raw || "";
 		return "";
 	}
 
 	normalizeStandardFilter(rawFilter) {
 		if (Array.isArray(rawFilter)) {
-			if (rawFilter.length >= 4) return { field: String(rawFilter[1] || "").trim(), op: String(rawFilter[2] || "=").trim().toLowerCase(), value: rawFilter[3] };
-			if (rawFilter.length >= 3) return { field: String(rawFilter[0] || "").trim(), op: String(rawFilter[1] || "=").trim().toLowerCase(), value: rawFilter[2] };
+			if (rawFilter.length >= 4) return { doctype: String(rawFilter[0] || this.filterDoctype), field: String(rawFilter[1] || "").trim(), op: String(rawFilter[2] || "=").trim().toLowerCase(), value: rawFilter[3] };
+			if (rawFilter.length >= 3) return { doctype: this.filterDoctype, field: String(rawFilter[0] || "").trim(), op: String(rawFilter[1] || "=").trim().toLowerCase(), value: rawFilter[2] };
 		}
-		if (rawFilter && typeof rawFilter === "object") return { field: String(rawFilter.fieldname || rawFilter.field || "").trim(), op: String(rawFilter.operator || rawFilter.op || "=").trim().toLowerCase(), value: rawFilter.value };
-		return { field: "", op: "=", value: "" };
+		if (rawFilter && typeof rawFilter === "object") return { doctype: rawFilter.doctype || this.filterDoctype, field: String(rawFilter.fieldname || rawFilter.field || "").trim(), op: String(rawFilter.operator || rawFilter.op || "=").trim().toLowerCase(), value: rawFilter.value };
+		return { doctype: this.filterDoctype, field: "", op: "=", value: "" };
+	}
+
+	getTimespanRange(span) {
+		const today = new Date(); today.setHours(0, 0, 0, 0);
+		const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+		const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
+		const addMonths = (d, n) => { const r = new Date(d); r.setMonth(r.getMonth() + n); return r; };
+		const startOfWeek = (d) => addDays(d, -d.getDay());
+		const endOfWeek = (d) => addDays(startOfWeek(d), 6);
+		const startOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+		const endOfMonth = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
+		const startOfQuarter = (d) => { const q = Math.floor(d.getMonth() / 3); return new Date(d.getFullYear(), q * 3, 1); };
+		const endOfQuarter = (d) => { const s = startOfQuarter(d); return new Date(s.getFullYear(), s.getMonth() + 3, 0); };
+		const startOfYear = (d) => new Date(d.getFullYear(), 0, 1);
+		const endOfYear = (d) => new Date(d.getFullYear(), 11, 31);
+		const map = {
+			"today": [today, today],
+			"yesterday": [addDays(today, -1), addDays(today, -1)],
+			"tomorrow": [addDays(today, 1), addDays(today, 1)],
+			"this week": [startOfWeek(today), endOfWeek(today)],
+			"last week": [addDays(startOfWeek(today), -7), addDays(endOfWeek(today), -7)],
+			"next week": [addDays(startOfWeek(today), 7), addDays(endOfWeek(today), 7)],
+			"this month": [startOfMonth(today), endOfMonth(today)],
+			"last month": [startOfMonth(addMonths(today, -1)), endOfMonth(addMonths(today, -1))],
+			"next month": [startOfMonth(addMonths(today, 1)), endOfMonth(addMonths(today, 1))],
+			"last 6 months": [addMonths(today, -6), today],
+			"this quarter": [startOfQuarter(today), endOfQuarter(today)],
+			"last quarter": [startOfQuarter(addMonths(today, -3)), endOfQuarter(addMonths(today, -3))],
+			"next quarter": [startOfQuarter(addMonths(today, 3)), endOfQuarter(addMonths(today, 3))],
+			"this year": [startOfYear(today), endOfYear(today)],
+			"last year": [startOfYear(addMonths(today, -12)), endOfYear(addMonths(today, -12))],
+			"next year": [startOfYear(addMonths(today, 12)), endOfYear(addMonths(today, 12))],
+		};
+		const pair = map[span];
+		if (pair) return { from: fmt(pair[0]), to: fmt(pair[1]) };
+		const m = span.match(/^(last|next)\s+(\d+)\s+days?$/);
+		if (m) {
+			const dir = m[1];
+			const n = parseInt(m[2], 10);
+			if (dir === "last") return { from: fmt(addDays(today, -n)), to: fmt(today) };
+			return { from: fmt(today), to: fmt(addDays(today, n)) };
+		}
+		return null;
+	}
+
+	toIsoDate(d) {
+		const s = String(d || "").trim();
+		if (!s) return s;
+		if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+		try {
+			const converted = frappe.datetime.user_to_str(s);
+			if (converted && /^\d{4}-\d{2}-\d{2}/.test(converted)) return converted.slice(0, 10);
+		} catch (e) { /* fall through */ }
+		return s;
+	}
+
+	toUserDateStr(d) {
+		const s = String(d || "").trim();
+		if (!s) return s;
+		if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s;
+		try {
+			const converted = frappe.datetime.str_to_user(s);
+			if (converted) return converted;
+		} catch (e) { /* fall through */ }
+		return s;
 	}
 
 	matchStandardFilter(row, rawFilter) {
-		const { field, op, value } = this.normalizeStandardFilter(rawFilter);
+		const { doctype, field, op, value } = this.normalizeStandardFilter(rawFilter);
+		if (doctype && doctype !== this.filterDoctype) return true;   // resolved separately via childFilterParents
 		if (!field) return true;
 		const left = this.getFilterFieldValue(row, field);
 		const isAmt = field === "amount" || field === "grand_total";
@@ -770,8 +1306,33 @@ class QuoteListPage {
 		const normArr = (v) => Array.isArray(v) ? v.map((i) => String(i || "").trim()).filter(Boolean) : String(v || "").split(",").map((i) => i.trim()).filter(Boolean);
 		if (op === "set") return left !== null && left !== undefined && String(left).trim() !== "";
 		if (op === "not set") return !left || String(left).trim() === "";
+		if (op === "is") {
+			const isSet = String(value || "").trim().toLowerCase() === "set";
+			return isSet
+				? (left !== null && left !== undefined && String(left).trim() !== "")
+				: (!left || String(left).trim() === "");
+		}
 		if (op === "in") return normArr(value).map((i) => i.toLowerCase()).includes(lt);
 		if (op === "not in") return !normArr(value).map((i) => i.toLowerCase()).includes(lt);
+		if (op === "between") {
+			const parts = Array.isArray(value) ? value : String(value || "").split(",");
+			const leftDate = String(left || "").slice(0, 10);
+			const fromDate = String(parts[0] || "").trim().slice(0, 10);
+			const toDate = String(parts[1] || "").trim().slice(0, 10);
+			if (!leftDate) return false;
+			if (fromDate && leftDate < fromDate) return false;
+			if (toDate && leftDate > toDate) return false;
+			return true;
+		}
+		if (op === "timespan") {
+			const range = this.getTimespanRange(String(value || "").trim().toLowerCase());
+			if (!range) return true;
+			const leftDate = String(left || "").slice(0, 10);
+			if (!leftDate) return false;
+			if (range.from && leftDate < range.from) return false;
+			if (range.to && leftDate > range.to) return false;
+			return true;
+		}
 		if (isAmt && [">", ">=", "<", "<=", "=", "!="].includes(op)) {
 			const lhs = Number(left || 0), rhs = Number(value);
 			if (!Number.isFinite(rhs)) return true;
@@ -809,7 +1370,12 @@ class QuoteListPage {
 				const values = this.$content.find(`.ql-multi-checkbox[data-filter-check='${key}']:checked`).map((_, el) => String(el.value || "").trim()).get().filter(Boolean);
 				if (key === "customer") this.selectedCustomers = values;
 				if (key === "owner") this.selectedOwners = values;
-				this.pageSize = 20; this.renderListView();
+				this.pageSize = 20;
+				this.updateUrlWithFilters();
+				this.renderListView();
+				// Keep current multi-select menu open so selection is seamless
+				const $menu = this.$content.find(`[data-filter-menu='${key}']`);
+				if ($menu.length) $menu.addClass("open");
 			});
 
 		this.$content
@@ -834,15 +1400,44 @@ class QuoteListPage {
 
 		this.$content
 			.off("change.ql", "#qlStatusFilter")
-			.on("change.ql", "#qlStatusFilter", (e) => { this.statusFilter = String($(e.currentTarget).val() || "").trim(); this.renderListView(); });
+			.on("change.ql", "#qlStatusFilter", (e) => {
+				this.statusFilter = String($(e.currentTarget).val() || "").trim();
+				this.updateUrlWithFilters();
+				this.renderListView();
+			});
+
+		this.$content
+			.off("change.ql", "#qlPtApprovalFilter")
+			.on("change.ql", "#qlPtApprovalFilter", (e) => {
+				this.ptApprovalFilter = String($(e.currentTarget).val() || "").trim();
+				this.updateUrlWithFilters();
+				this.renderListView();
+			});
 
 		this.$content
 			.off("click.ql", "#qlClearFilters")
-			.on("click.ql", "#qlClearFilters", () => { this.selectedCustomers = []; this.selectedOwners = []; this.statusFilter = ""; this.saved_filters = []; this.pageSize = 20; this.renderListView(); });
+			.on("click.ql", "#qlClearFilters", () => {
+				this.selectedCustomers = [];
+				this.selectedOwners = [];
+				this.statusFilter = "";
+				this.ptApprovalFilter = "";
+				this.saved_filters = [];
+				this.amountSortDir = "";
+				this._writeOppToUrl("");
+				this.updateUrlWithFilters();
+				try { localStorage.removeItem("quote_list_last_filters"); } catch (e) { }
+				this.pageSize = 20;
+				this._refetchAndRender();
+			});
 
 		this.$content
 			.off("click.ql", "#qlSortAmount")
-			.on("click.ql", "#qlSortAmount", (e) => { e.preventDefault(); this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : ""; this.renderListView(); });
+			.on("click.ql", "#qlSortAmount", (e) => {
+				e.preventDefault();
+				this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : "";
+				this.updateUrlWithFilters();
+				this.renderListView();
+			});
 
 		this.$content
 			.off("click.ql", ".ps-btn")
@@ -854,7 +1449,10 @@ class QuoteListPage {
 
 		this.$content
 			.off("click.ql", "#qlNewDoc")
-			.on("click.ql", "#qlNewDoc", () => frappe.set_route("quote-list", "new"));
+			.on("click.ql", "#qlNewDoc", () => {
+				this.saveCurrentFiltersToStorage();
+				frappe.set_route("quote-list", "new");
+			});
 
 		this.$content
 			.off("click.ql", ".ql-list-row")
@@ -863,6 +1461,7 @@ class QuoteListPage {
 				const selected = this.records.find((r) => r.id === name);
 				if (!selected) return;
 				this.selectedRecord = selected;
+				this.saveCurrentFiltersToStorage();
 				frappe.set_route("quote-list", name);
 			});
 
@@ -884,6 +1483,7 @@ class QuoteListPage {
 			.then(() => Promise.all([
 				this.fetchDetailActivities(this.selectedRecord.id),
 				this.fetchDetailAttachments(this.selectedRecord.id),
+				this.fetchDetailAuditLog(this.selectedRecord.id),
 			]))
 			.then(() => {
 				this.$content.empty().html(frappe.quote_list_page_template.detail);
@@ -896,6 +1496,7 @@ class QuoteListPage {
 				this.injectDetailFinancials();
 				this.injectDetailActivities();
 				this.injectDetailAttachments();
+				this.injectDetailAuditLog();
 				this.setPageTitle();
 				this.bindActivityFilters();
 				this.bindDetailActions();
@@ -933,7 +1534,7 @@ class QuoteListPage {
 		this.$content.find("#qlBreadcrumbId").text(record.name || this.selectedRecord.id);
 		this.$content.find("#qlSubjectLabel").text(record.name || this.selectedRecord.id).attr("title", record.name || "");
 		this.$content.find(".customer-avatar").text(this.getCustomerAvatarText(customerName)).attr("title", customerName);
-		this.$content.find(".customer-name").text(customerName);
+		this._bindDetailCustomerField(record.party_name || customerName, record.customer_name || customerName);
 		this.$content.find(".customer-sub").text(`Owner · ${record.owner || this.selectedRecord.owner}`);
 		this.$content.find("#statusBadge").html(`<i class="ti ti-circle-dot"></i> ${status}`);
 
@@ -941,14 +1542,17 @@ class QuoteListPage {
 		const cstatus = record.custom_status || "Draft";
 		const isConfirmed = (cstatus === "Confirmed") || (Number(record.docstatus || 0) === 1);
 
-		// PDF visible on Quote Sent + Confirmed (hidden on Draft)
-		this.$content.find("#qlBtnPdf").toggle(cstatus === "Quote Sent" || isConfirmed);
+		// PDF always visible — Draft shows a watermarked preview
+		this.$content.find("#qlBtnPdf").toggle(true);
 
 		// Submit visible only while not yet confirmed
 		this.$content.find("#qlBtnSubmit").toggle(!isConfirmed);
 
 		// status badge reflects custom_status
-		this.$content.find("#statusBadge").html(`<i class="ti ti-circle-dot"></i> ${this.escapeAttr(cstatus)}`);
+		const scDetail = this.getCustomStatusColors(cstatus);
+		this.$content.find("#statusBadge")
+			.css({ background: scDetail.bg, color: scDetail.color, border: `1px solid ${scDetail.border}` })
+			.html(`<i class="ti ti-circle-dot"></i> ${this.escapeAttr(cstatus)}`);
 
 		// status dropdown (Draft ↔ Quote Sent) while not confirmed; read-only once confirmed
 		this.renderStatusDropdown(cstatus, isConfirmed);
@@ -1009,6 +1613,7 @@ class QuoteListPage {
 				: "")
 			|| "";
 		this.$content.find("#qlMetaSalesperson").text(sp || "—");
+		this.$content.find("#callSalesTeam").val(sp || "");
 
 		// Row 2: Transaction Date | Valid Till
 		this.$content.find("#qlMetaTxnDate").text(this.formatDate(record.transaction_date));
@@ -1027,6 +1632,12 @@ class QuoteListPage {
 		} else {
 			$companyOpen.css("display", "none");
 		}
+
+		// Delivery Timelines
+		this._bindDetailDeliveryTimelines();
+
+		// Customer Note
+		this._bindDetailCustomerNote();
 	}
 
 
@@ -1105,9 +1716,360 @@ class QuoteListPage {
 						if (r2.message) {
 							me.detailRecord = r2.message;
 							frappe.show_alert({ message: "Company updated.", indicator: "green" });
+							me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
 						}
 					},
 					error: () => frappe.show_alert({ message: "Failed to update company.", indicator: "red" }),
+				});
+			},
+		});
+	}
+
+	_bindDetailDeliveryTimelines() {
+		const me = this;
+		const $span = me.$content.find("#qlMetaDeliveryTimelines");
+		const $wrap = me.$content.find("#qlMetaDeliveryEditWrap");
+		const $input = me.$content.find("#qlMetaDeliveryInput");
+		const $saveBtn = me.$content.find("#qlMetaDeliverySaveBtn");
+		const $cancelBtn = me.$content.find("#qlMetaDeliveryCancelBtn");
+
+		const currentVal = (me.detailRecord?.delivery_timelines || "").trim();
+		$span.text(currentVal || "—");
+		$input.val(currentVal);
+		$wrap.hide();
+		$span.show();
+
+		const startEdit = () => {
+			const cur = (me.detailRecord?.delivery_timelines || "").trim();
+			$input.val(cur);
+			$span.hide();
+			$wrap.css("display", "flex");
+			$input.trigger("focus").trigger("select");
+		};
+
+		const stopEdit = () => {
+			$wrap.hide();
+			$span.show();
+		};
+
+		$span.off("click.qlDelivery").on("click.qlDelivery", (e) => {
+			e.preventDefault();
+			startEdit();
+		});
+
+		$cancelBtn.off("click.qlDelivery").on("click.qlDelivery", (e) => {
+			e.preventDefault();
+			stopEdit();
+		});
+
+		const saveVal = () => {
+			const val = ($input.val() || "").trim();
+			if (val === (me.detailRecord?.delivery_timelines || "").trim()) {
+				stopEdit();
+				return;
+			}
+			stopEdit();
+			me._saveDetailDeliveryTimelines(val);
+		};
+
+		$saveBtn.off("click.qlDelivery").on("click.qlDelivery", (e) => {
+			e.preventDefault();
+			saveVal();
+		});
+
+		$input.off("keydown.qlDelivery").on("keydown.qlDelivery", (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				saveVal();
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				stopEdit();
+			}
+		});
+
+		$(document).off("click.qlDeliveryDoc").on("click.qlDeliveryDoc", (ev) => {
+			if (!$(ev.target).closest("#qlMetaDeliveryEditWrap, #qlMetaDeliveryTimelines").length) {
+				if ($wrap.is(":visible")) {
+					stopEdit();
+				}
+			}
+		});
+	}
+
+	_saveDetailDeliveryTimelines(val) {
+		const me = this;
+		const record = me.detailRecord || {};
+		if (!record.name) return;
+		frappe.call({
+			method: "frappe.client.set_value",
+			args: { doctype: "Quotation", name: record.name, fieldname: "delivery_timelines", value: val },
+			callback: (r) => {
+				if (!me.detailRecord) me.detailRecord = {};
+				me.detailRecord.delivery_timelines = val;
+				me.$content.find("#qlMetaDeliveryTimelines").text(val || "—");
+				me.$content.find("#qlMetaDeliveryInput").val(val || "");
+				frappe.show_alert({ message: "Delivery timelines updated.", indicator: "green" });
+				me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
+			},
+			error: () => {
+				frappe.call({
+					method: "frappe.client.get",
+					args: { doctype: "Quotation", name: record.name },
+					callback: (r2) => {
+						const doc = r2.message;
+						if (!doc) return;
+						doc.delivery_timelines = val;
+						frappe.call({
+							method: "frappe.client.save",
+							args: { doc },
+							callback: (r3) => {
+								if (r3.message) {
+									me.detailRecord = r3.message;
+									me.$content.find("#qlMetaDeliveryTimelines").text(val || "—");
+									me.$content.find("#qlMetaDeliveryInput").val(val || "");
+									frappe.show_alert({ message: "Delivery timelines updated.", indicator: "green" });
+									me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
+								}
+							},
+							error: () => frappe.show_alert({ message: "Failed to update delivery timelines.", indicator: "red" }),
+						});
+					},
+				});
+			},
+		});
+	}
+
+	_renderCustomerNoteView() {
+		const me = this;
+		const record = me.detailRecord || {};
+		const note = (record.customer_note || "").trim();
+		const $card = me.$content.find("#qlDetailCustomerNoteCard");
+		const $text = me.$content.find("#qlDetailCustomerNoteText");
+		const $editWrap = me.$content.find("#qlDetailCustomerNoteEditWrap");
+		const $input = me.$content.find("#qlDetailCustomerNoteInput");
+
+		$card.show();
+		$editWrap.hide();
+		$text.show();
+
+		if (note) {
+			$text.text(note).css({ "font-style": "normal", "color": "#374151" });
+		} else {
+			$text.html('<span style="color:#9ca3af;font-style:italic;">No customer note yet. Click here to add.</span>');
+		}
+		$input.val(note);
+	}
+
+	_bindDetailCustomerNote() {
+		const me = this;
+		me._renderCustomerNoteView();
+
+		const $text = me.$content.find("#qlDetailCustomerNoteText");
+		const $editWrap = me.$content.find("#qlDetailCustomerNoteEditWrap");
+		const $input = me.$content.find("#qlDetailCustomerNoteInput");
+
+		const startEditing = () => {
+			const note = (me.detailRecord?.customer_note || "");
+			$input.val(note);
+			$text.hide();
+			$editWrap.show();
+			$input.trigger("focus");
+		};
+
+		const cancelEditing = () => {
+			$editWrap.hide();
+			$text.show();
+		};
+
+		$text.off("click.qlCustNote").on("click.qlCustNote", (e) => {
+			e.preventDefault();
+			startEditing();
+		});
+
+		me.$content.find("#qlCancelCustomerNoteBtn").off("click.qlCustNote").on("click.qlCustNote", (e) => {
+			e.preventDefault();
+			cancelEditing();
+		});
+
+		me.$content.find("#qlSaveCustomerNoteBtn").off("click.qlCustNote").on("click.qlCustNote", (e) => {
+			e.preventDefault();
+			const val = ($input.val() || "").trim();
+			me._saveDetailCustomerNote(val);
+		});
+	}
+
+	_saveDetailCustomerNote(val) {
+		const me = this;
+		const record = me.detailRecord || {};
+		if (!record.name) return;
+		frappe.call({
+			method: "frappe.client.set_value",
+			args: { doctype: "Quotation", name: record.name, fieldname: "customer_note", value: val },
+			callback: (r) => {
+				if (!me.detailRecord) me.detailRecord = {};
+				me.detailRecord.customer_note = val;
+				me._renderCustomerNoteView();
+				frappe.show_alert({ message: "Customer note updated.", indicator: "green" });
+				me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
+			},
+			error: () => {
+				frappe.call({
+					method: "frappe.client.get",
+					args: { doctype: "Quotation", name: record.name },
+					callback: (r2) => {
+						const doc = r2.message;
+						if (!doc) return;
+						doc.customer_note = val;
+						frappe.call({
+							method: "frappe.client.save",
+							args: { doc },
+							callback: (r3) => {
+								if (r3.message) {
+									me.detailRecord = r3.message;
+									me._renderCustomerNoteView();
+									frappe.show_alert({ message: "Customer note updated.", indicator: "green" });
+									me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
+								}
+							},
+							error: () => frappe.show_alert({ message: "Failed to update customer note.", indicator: "red" }),
+						});
+					},
+				});
+			},
+		});
+	}
+
+
+	_bindDetailCustomerField(custDocname, custDisplay) {
+		const me = this;
+		const $view = this.$content.find(".customer-name");
+		if (!$view.length) return;
+
+		const disp = String(custDisplay || custDocname || "").trim();
+		const dn = String(custDocname || "").trim();
+		const linkHref = dn ? `/app/customer-list/${encodeURIComponent(dn)}` : "javascript:void(0)";
+		const pencil = `<i id="qlCustEdit" class="ti ti-pencil" style="font-size:13px;color:#9ca3af;cursor:pointer;flex-shrink:0;margin-left:6px;" title="Change customer"></i>`;
+
+		$view.css({ display: "flex", alignItems: "center", gap: "6px", position: "relative" }).html(
+			`<a id="qlCustLink" href="${linkHref}" title="${me.escapeAttr(disp || "—")}" style="color:inherit;text-decoration:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${me.escapeAttr(disp || "—")}</a>`
+			+ pencil
+			+ `<div id="qlCustEditWrap" style="display:none;position:absolute;top:0;left:0;right:0;z-index:50;">
+				<input id="qlCustInput" type="text" placeholder="Search customer…" autocomplete="off"
+					style="width:100%;font-size:14px;padding:4px 8px;border:1px solid rgba(59,126,248,0.4);border-radius:6px;outline:none;background:#fff;">
+				<div id="qlCustDD" style="display:none;position:fixed;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);max-height:240px;overflow-y:auto;z-index:9999;"></div>
+			</div>`
+		);
+
+		const $input = $view.find("#qlCustInput");
+		const $dd = $view.find("#qlCustDD");
+		const $editWrap = $view.find("#qlCustEditWrap");
+		const $link = $view.find("#qlCustLink");
+		let timer = null;
+
+		const positionDD = () => {
+			const rect = $input[0].getBoundingClientRect();
+			$dd.css({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 220) });
+		};
+
+		// click name → open customer record
+		$view.off("click.qlCustLink", "#qlCustLink").on("click.qlCustLink", "#qlCustLink", (e) => {
+			const href = $link.attr("href");
+			if (href && href !== "javascript:void(0)") { e.preventDefault(); window.location.href = href; }
+		});
+
+		// pencil → edit mode
+		$view.off("click.qlCustEdit", "#qlCustEdit").on("click.qlCustEdit", "#qlCustEdit", () => {
+			$link.hide(); $view.find("#qlCustEdit").hide();
+			$editWrap.show();
+			$input.val("").focus();
+		});
+
+		// live search
+		$input.off("input.qlCust focus.qlCust").on("input.qlCust focus.qlCust", function () {
+			const q = ($input.val() || "").trim();
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				frappe.call({
+					method: "frappe.client.get_list",
+					args: {
+						doctype: "Customer",
+						fields: ["name", "customer_name"],
+						filters: q ? [["Customer", "customer_name", "like", `%${q}%`]] : [],
+						limit_page_length: 10,
+						order_by: "customer_name asc",
+					},
+					callback: (r) => {
+						const rows = r.message || [];
+						if (!rows.length) { $dd.hide(); return; }
+						$dd.html(rows.map(row => `
+						<div class="ql-cust-opt" data-docname="${me.escapeAttr(row.name)}" data-label="${me.escapeAttr(row.customer_name || row.name)}"
+							style="padding:9px 12px;cursor:pointer;font-size:13px;color:#111827;border-bottom:1px solid rgba(0,0,0,0.05);display:flex;align-items:center;gap:8px;">
+							<i class="ti ti-building-store" style="font-size:12px;color:#9ca3af;flex-shrink:0;"></i>
+							<span>${me.escapeAttr(row.customer_name || row.name)}</span>
+						</div>`).join(""));
+						positionDD();
+						$dd.css("display", "block");
+					}
+				});
+			}, 220);
+		});
+
+		$dd.off("mouseenter mouseleave", ".ql-cust-opt")
+			.on("mouseenter", ".ql-cust-opt", function () { $(this).css("background", "rgba(59,126,248,0.06)"); })
+			.on("mouseleave", ".ql-cust-opt", function () { $(this).css("background", ""); });
+
+		// pick → save
+		$dd.off("mousedown.qlCust", ".ql-cust-opt").on("mousedown.qlCust", ".ql-cust-opt", function (e) {
+			e.preventDefault();
+			const newCust = $(this).data("docname");
+			const newLabel = $(this).data("label");
+			$dd.hide();
+			me._saveDetailCustomerLink(newCust, newLabel);
+		});
+
+		// click outside → cancel back to view
+		$(document).off("click.qlCustDD").on("click.qlCustDD", (e) => {
+			if (!$(e.target).closest(".customer-name").length) {
+				$dd.hide(); $editWrap.hide();
+				$link.show(); $view.find("#qlCustEdit").show();
+			}
+		});
+	}
+
+	_saveDetailCustomerLink(newCust, newLabel) {
+		const me = this;
+		const record = me.detailRecord || me.selectedRecord;
+		if (!record?.name || !newCust) return;
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: { doctype: "Quotation", name: record.name },
+			callback: (r) => {
+				const doc = r.message;
+				if (!doc) return;
+				doc.party_name = newCust;
+				doc.customer_name = newLabel || newCust;
+				// clear contacts — user re-selects manually for the new customer
+				doc.contact_person = "";
+				doc.contact_email = "";
+				doc.contact_mobile = "";
+				doc.contact_display = "";
+				if (Array.isArray(doc.contact_list)) doc.contact_list = [];
+				frappe.call({
+					method: "frappe.client.save",
+					args: { doc },
+					callback: (r2) => {
+						if (r2.message) {
+							me.detailRecord = r2.message;
+							me._detailContacts = [];
+							me._detailPrimaryIdx = 0;
+							me._bindDetailCustomerField(r2.message.party_name, r2.message.customer_name);
+							if (typeof me.injectDetailContacts === "function") me.injectDetailContacts(r2.message);
+							frappe.show_alert({ message: "Customer updated. Add contacts manually.", indicator: "green" });
+							me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
+						}
+					},
+					error: () => frappe.show_alert({ message: "Failed to update customer.", indicator: "red" }),
 				});
 			},
 		});
@@ -1166,10 +2128,12 @@ class QuoteListPage {
 				poc: Number(c.poc) || 0,
 			}));
 
-		if (me._detailPrimaryIdx === undefined) {
-			me._detailPrimaryIdx = me._detailContacts.findIndex(c => c.poc === 1);
-			if (me._detailPrimaryIdx < 0) me._detailPrimaryIdx = 0;
+		me._detailPrimaryIdx = me._detailContacts.findIndex(c => c.poc === 1);
+		if (me._detailPrimaryIdx < 0) {
+			const primaryRef = String(record.contact_person || "").trim();
+			me._detailPrimaryIdx = me._detailContacts.findIndex(c => primaryRef && String(c.docname).trim() === primaryRef);
 		}
+		if (me._detailPrimaryIdx < 0) me._detailPrimaryIdx = 0;
 
 		const renderContacts = () => {
 			$count.text(me._detailContacts.length);
@@ -1178,81 +2142,77 @@ class QuoteListPage {
 				return;
 			}
 			$list.html(me._detailContacts.map((c, i) => {
-				const av = (c.name !== "—" ? c.name : c.user_name || "?").substring(0, 2).toUpperCase();
+				const av = (c.name !== "—" ? c.name : c.docname || "?").substring(0, 2).toUpperCase();
 				const color = colors[i % colors.length];
 				const isPrimary = (i === me._detailPrimaryIdx);
+				const dispName = c.name || c.docname || "—";
+				const nameHtml = c.docname
+					? `<a href="/app/contact-list/${encodeURIComponent(c.docname)}" style="font-size:13px;font-weight:600;color:#3b7ef8;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;" title="Open ${me.escapeAttr(dispName)}">${me.escapeAttr(dispName)}</a>`
+					: `<div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(dispName)}</div>`;
 				return `
-				<div style="background:${isPrimary ? "rgba(59,126,248,0.05)" : "#f8fafc"};
-					border:${isPrimary ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.08)"};
-					border-radius:10px;padding:12px 14px;position:relative;display:flex;flex-direction:column;gap:8px;">
+				<div style="background:${isPrimary ? "rgba(59,126,248,0.05)" : "#f8fafc"};border:${isPrimary ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.08)"};border-radius:10px;padding:12px 14px;position:relative;display:flex;flex-direction:column;gap:8px;">
 					<div style="display:flex;align-items:flex-start;gap:10px;">
-						<div style="position:relative;width:34px;height:34px;border-radius:50%;
-							background:${color}18;color:${color};
-							display:flex;align-items:center;justify-content:center;
-							font-family:Syne,sans-serif;font-size:13px;font-weight:700;flex-shrink:0;">
+						<div style="position:relative;width:34px;height:34px;border-radius:50%;background:${color}18;color:${color};display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;flex-shrink:0;">
 							${me.escapeAttr(av)}
-							${isPrimary ? `<span style="position:absolute;bottom:-1px;right:-1px;width:11px;height:11px;
-								border-radius:50%;background:#3b7ef8;border:2px solid #fff;"></span>` : ""}
+							${isPrimary ? `<span style="position:absolute;bottom:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:#3b7ef8;border:2px solid #fff;"></span>` : ""}
 						</div>
 						<div style="flex:1;min-width:0;padding-right:${isPrimary ? "72px" : "26px"};">
-							<div style="font-size:13px;font-weight:600;color:#111827;
-								white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-								${me.escapeAttr(c.name || c.user_name || "—")}
-							</div>
+							${nameHtml}
 							${c.role ? `<div style="font-size:10px;color:#9ca3af;margin-top:1px;">${me.escapeAttr(c.role)}</div>` : ""}
-							${c.email ? `<div style="font-size:11px;color:#3b7ef8;margin-top:4px;
-								display:flex;align-items:center;gap:3px;
-								white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+							${c.email ? `<div style="font-size:11px;color:#3b7ef8;margin-top:4px;display:flex;align-items:center;gap:4px;">
 								<i class="ti ti-mail" style="font-size:10px;color:#9ca3af;flex-shrink:0;"></i>
-								${me.escapeAttr(c.email)}</div>` : ""}
-							${c.phone ? `<div style="font-size:11px;color:#374151;margin-top:2px;
-								display:flex;align-items:center;gap:3px;">
+								<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${me.escapeAttr(c.email)}</span>
+								<button class="ql-copy-btn" data-copy="${me.escapeAttr(c.email)}" title="Copy email" style="border:none;background:transparent;cursor:pointer;color:#9ca3af;padding:0 2px;display:inline-flex;flex-shrink:0;"><i class="ti ti-copy" style="font-size:12px;"></i></button>
+								</div>` : ""}
+							${c.phone ? `<div style="font-size:11px;color:#374151;margin-top:2px;display:flex;align-items:center;gap:4px;">
 								<i class="ti ti-device-mobile" style="font-size:10px;color:#9ca3af;flex-shrink:0;"></i>
-								${me.escapeAttr(c.phone)}</div>` : ""}
+								<span>${me.escapeAttr(c.phone)}</span>
+								<button class="ql-copy-btn" data-copy="${me.escapeAttr(c.phone)}" title="Copy mobile" style="border:none;background:transparent;cursor:pointer;color:#9ca3af;padding:0 2px;display:inline-flex;flex-shrink:0;"><i class="ti ti-copy" style="font-size:12px;"></i></button>
+								</div>` : ""}
 						</div>
 					</div>
-					${isPrimary ? `<span style="position:absolute;top:12px;right:12px;display:inline-flex;align-items:center;gap:4px;
-						background:#3b7ef8;color:#fff;font-size:9px;font-weight:700;padding:2px 8px;border-radius:10px;
-						text-transform:uppercase;letter-spacing:.04em;">
+					${isPrimary ? `<span style="position:absolute;top:12px;right:12px;display:inline-flex;align-items:center;gap:4px;background:#3b7ef8;color:#fff;font-size:9px;font-weight:700;padding:2px 8px;border-radius:10px;text-transform:uppercase;letter-spacing:.04em;">
 						<span style="width:6px;height:6px;border-radius:50%;background:#fff;display:inline-block;"></span>Primary
 					</span>` : ""}
-					<button class="ql-contact-remove" data-ci="${i}"
-						style="position:absolute;top:12px;right:12px;width:22px;height:22px;border-radius:50%;
-							border:1px solid rgba(220,38,38,0.2);background:rgba(220,38,38,0.06);
-							color:#dc2626;cursor:pointer;display:${isPrimary ? "none" : "flex"};
-							align-items:center;justify-content:center;font-size:11px;" title="Remove">
-						<i class="ti ti-x"></i>
-					</button>
+					<button class="ql-contact-remove" data-ci="${i}" style="position:absolute;top:12px;right:12px;width:22px;height:22px;border-radius:50%;border:1px solid rgba(220,38,38,0.2);background:rgba(220,38,38,0.06);color:#dc2626;cursor:pointer;display:${isPrimary ? "none" : "flex"};align-items:center;justify-content:center;font-size:11px;" title="Remove"><i class="ti ti-x"></i></button>
 					${!isPrimary && c.docname ? `
-					<button class="ql-set-primary" data-ci="${i}"
-						style="width:100%;padding:5px;border-radius:6px;border:1px solid rgba(59,126,248,0.3);
-							background:rgba(59,126,248,0.04);color:#3b7ef8;font-size:11px;font-weight:600;cursor:pointer;
-							display:flex;align-items:center;justify-content:center;gap:4px;">
+					<button class="ql-set-primary" data-ci="${i}" style="width:100%;padding:5px;border-radius:6px;border:1px solid rgba(59,126,248,0.3);background:rgba(59,126,248,0.04);color:#3b7ef8;font-size:11px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;">
 						<i class="ti ti-star" style="font-size:12px;"></i> Set as Primary
 					</button>` : ""}
 				</div>`;
 			}).join(""));
-
-			$list.find(".ql-contact-remove").off("click").on("click", function () {
-				const i = parseInt($(this).data("ci"));
-				me._showDeleteConfirm(
-					me._detailContacts[i]?.name || "this contact",
-					() => { me._detailContacts.splice(i, 1); renderContacts(); me._saveDetailContacts(record); }
-				);
-			});
-
-			$list.find(".ql-set-primary").off("click").on("click", function (e) {
-				e.stopPropagation();
-				const i = parseInt($(this).data("ci"));
-				if (!Number.isFinite(i) || !me._detailContacts[i]) return;
-				me._detailPrimaryIdx = i;
-				me._detailContacts.forEach((c, j) => { c.poc = (j === i) ? 1 : 0; });
-				renderContacts();
-				me._saveDetailContacts(record);
-			});
 		};
 
 		renderContacts();
+
+		$list.off("click.qlPrimary", ".ql-set-primary").on("click.qlPrimary", ".ql-set-primary", function (e) {
+			e.preventDefault(); e.stopPropagation();
+			const i = parseInt($(this).data("ci"));
+			if (!Number.isFinite(i) || !me._detailContacts[i]) return;
+			me._detailPrimaryIdx = i;
+			me._detailContacts.forEach((c, j) => { c.poc = (j === i) ? 1 : 0; });
+			renderContacts();
+			me._saveDetailContacts(record);
+		});
+
+		$list.off("click.qlRemove", ".ql-contact-remove").on("click.qlRemove", ".ql-contact-remove", function (e) {
+			e.preventDefault(); e.stopPropagation();
+			const i = parseInt($(this).data("ci"));
+			me._showDeleteConfirm(me._detailContacts[i]?.name || "this contact", () => {
+				me._detailContacts.splice(i, 1);
+				if (me._detailPrimaryIdx >= me._detailContacts.length) me._detailPrimaryIdx = 0;
+				renderContacts();
+				me._saveDetailContacts(record);
+			});
+		});
+
+		$list.off("click.qlCopy", ".ql-copy-btn").on("click.qlCopy", ".ql-copy-btn", function (e) {
+			e.preventDefault(); e.stopPropagation();
+			const val = String($(this).data("copy") || "");
+			navigator.clipboard.writeText(val)
+				.then(() => frappe.show_alert({ message: "Copied to clipboard", indicator: "green" }))
+				.catch(() => frappe.show_alert({ message: "Copy failed", indicator: "red" }));
+		});
 
 		this.$content.off("click.qlDCon", "#qlAddContactDetailBtn")
 			.on("click.qlDCon", "#qlAddContactDetailBtn", () => {
@@ -1290,6 +2250,7 @@ class QuoteListPage {
 						if (r2.message) {
 							me.detailRecord = r2.message;
 							frappe.show_alert({ message: "Contacts updated.", indicator: "green" });
+							me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
 						}
 					},
 					error: () => frappe.show_alert({ message: "Failed to save contacts.", indicator: "red" }),
@@ -1298,10 +2259,9 @@ class QuoteListPage {
 		});
 	}
 
-	_openDetailContactPicker(partyName, record, onChange) {
+	_openDetailContactPicker(partyName, record, onAdded) {
 		const me = this;
 		$("#qlDConPickerOverlay").remove();
-		const existing = new Set((me._detailContacts || []).map(c => String(c.docname || "").trim()));
 
 		frappe.call({
 			method: "frappe.client.get_list",
@@ -1312,56 +2272,135 @@ class QuoteListPage {
 				limit_page_length: 50,
 			},
 			callback: (r) => {
-				const available = (r.message || []).map(c => ({
+				const all = (r.message || []).map(c => ({
 					docname: c.name,
 					name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.name,
 					email: c.email_id || "", phone: c.mobile_no || "", role: c.designation || "",
-				})).filter(c => !existing.has(String(c.docname).trim()));
-
-				const body = available.length
-					? available.map((c, ci) => `
-						<div class="ql-dcon-pick" data-ci="${ci}" style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
-							<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name || "?")[0].toUpperCase()}</div>
-							<div style="flex:1;min-width:0;">
-								<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(c.name)}</div>
-								${c.role ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
-								${c.email ? `<div style="font-size:11px;color:#3b7ef8;">${me.escapeAttr(c.email)}</div>` : ""}
-								${c.phone ? `<div style="font-size:11px;color:#374151;">${me.escapeAttr(c.phone)}</div>` : ""}
-							</div>
-							<i class="ti ti-plus" style="font-size:16px;color:#3b7ef8;flex-shrink:0;"></i>
-						</div>`).join("")
-					: `<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:24px;display:block;margin-bottom:8px;"></i>No more contacts available for this customer.</div>`;
+				}));
+				const addedDocnames = new Set((me._detailContacts || []).map(c => c.docname));
+				const available = all.filter(c => !addedDocnames.has(c.docname));
 
 				const $overlay = $(`
 				<div id="qlDConPickerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
-					<div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
-						<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
-							<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-user-plus" style="color:#3b7ef8;"></i> Add Contact</div>
-							<button id="qlDConClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
+					<div style="background:#fff;border-radius:14px;width:100%;max-width:480px;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
+						<div style="padding:16px 20px 12px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
+							<div>
+								<div style="font-size:15px;font-weight:700;color:#111827;">Add Contact</div>
+								<div style="font-size:11px;color:#9ca3af;margin-top:2px;">${me.escapeAttr(partyName || "Customer")}</div>
+							</div>
+							<button id="qlDConClose" style="width:28px;height:28px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 						</div>
-						<div style="flex:1;overflow-y:auto;padding:16px 22px;">${body}</div>
-						<div style="padding:12px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;justify-content:flex-end;background:#f8fafc;">
-							<button id="qlDConCancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
+						<div style="display:flex;gap:4px;padding:10px 20px;border-bottom:1px solid rgba(0,0,0,0.08);background:#f8fafc;">
+							<button class="ql-dcon-tab active" data-tab="existing" style="padding:6px 14px;border-radius:6px;border:1.5px solid rgba(59,126,248,0.3);background:#fff;font-size:12px;font-weight:600;cursor:pointer;color:#3b7ef8;">Existing Contacts</button>
+							<button class="ql-dcon-tab" data-tab="new" style="padding:6px 14px;border-radius:6px;border:1px solid transparent;background:transparent;font-size:12px;font-weight:500;cursor:pointer;color:#6b7280;">+ Create New</button>
+						</div>
+						<div id="qlDConExisting" style="flex:1;overflow-y:auto;padding:14px 20px;display:flex;flex-direction:column;gap:8px;">
+							${available.length ? available.map((c, i) => `
+							<div class="ql-dcon-pick" data-ci="${i}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:all .12s;">
+								<div style="width:32px;height:32px;border-radius:50%;background:rgba(59,126,248,0.1);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0;">${me.escapeAttr((c.name || "?").substring(0, 2).toUpperCase())}</div>
+								<div style="flex:1;min-width:0;">
+									<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(c.name)}</div>
+									${c.role ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(c.role)}</div>` : ""}
+									${c.email ? `<div style="font-size:11px;color:#3b7ef8;">${me.escapeAttr(c.email)}</div>` : ""}
+									${c.phone ? `<div style="font-size:11px;color:#374151;">${me.escapeAttr(c.phone)}</div>` : ""}
+								</div>
+								<i class="ti ti-plus" style="font-size:15px;color:#3b7ef8;flex-shrink:0;"></i>
+							</div>`).join("") : `
+							<div style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;">
+								<i class="ti ti-user-off" style="font-size:24px;display:block;margin-bottom:8px;color:#d1d5db;"></i>
+								All contacts already added, or none found.<br>Use <strong>+ Create New</strong> to add one.
+							</div>`}
+						</div>
+						<div id="qlDConNew" style="display:none;flex:1;overflow-y:auto;padding:16px 20px;">
+							<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+								<div><label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">First Name <span style="color:#dc2626;">*</span></label><input id="qlDConFirstName" type="text" class="act-input" placeholder="First name" style="height:34px;"></div>
+								<div><label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Last Name</label><input id="qlDConLastName" type="text" class="act-input" placeholder="Last name" style="height:34px;"></div>
+								<div style="grid-column:1/-1;"><label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Designation / Role</label><input id="qlDConRole" type="text" class="act-input" placeholder="e.g. IT Manager" style="height:34px;"></div>
+								<div style="grid-column:1/-1;"><label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Email</label><input id="qlDConEmail" type="email" class="act-input" placeholder="email@company.com" style="height:34px;"></div>
+								<div style="grid-column:1/-1;"><label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Mobile</label><input id="qlDConPhone" type="tel" class="act-input" placeholder="+91 XXXXX XXXXX" style="height:34px;"></div>
+							</div>
+						</div>
+						<div style="padding:12px 20px;border-top:1px solid rgba(0,0,0,0.08);background:#f8fafc;display:flex;justify-content:flex-end;gap:8px;">
+							<button id="qlDConCancel" style="padding:7px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
+							<button id="qlDConSaveNew" style="display:none;padding:7px 16px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;"><i class="ti ti-check" style="margin-right:4px;"></i> Save & Add</button>
 						</div>
 					</div>
 				</div>`);
 				$("body").append($overlay);
 
-				$overlay.on("click", ".ql-dcon-pick", function () {
-					const c = available[parseInt($(this).data("ci"))];
-					if (c) {
-						me._detailContacts = me._detailContacts || [];
-						me._detailContacts.push({ ...c, poc: 0 });
-						$overlay.remove();
-						onChange();
-						me._saveDetailContacts(record);
+				$overlay.on("click", ".ql-dcon-tab", function () {
+					const tab = $(this).data("tab");
+					$overlay.find(".ql-dcon-tab").css({ border: "1px solid transparent", background: "transparent", color: "#6b7280", fontWeight: "500" });
+					$(this).css({ border: "1.5px solid rgba(59,126,248,0.3)", background: "#fff", color: "#3b7ef8", fontWeight: "600" });
+					if (tab === "existing") {
+						$overlay.find("#qlDConExisting").show();
+						$overlay.find("#qlDConNew").hide();
+						$overlay.find("#qlDConSaveNew").hide();
+					} else {
+						$overlay.find("#qlDConExisting").hide();
+						$overlay.find("#qlDConNew").show();
+						$overlay.find("#qlDConSaveNew").show();
 					}
 				});
-				$overlay.on("mouseenter", ".ql-dcon-pick", function () { $(this).css({ "border-color": "#3b7ef8", "background": "rgba(59,126,248,0.04)" }); })
-					.on("mouseleave", ".ql-dcon-pick", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", "background": "" }); });
+
+				$overlay.on("mouseenter", ".ql-dcon-pick", function () { $(this).css({ "border-color": "#3b7ef8", background: "rgba(59,126,248,0.04)" }); })
+					.on("mouseleave", ".ql-dcon-pick", function () { $(this).css({ "border-color": "rgba(0,0,0,0.08)", background: "" }); });
+
+				$overlay.on("click", ".ql-dcon-pick", function () {
+					const i = parseInt($(this).data("ci"));
+					if (!me._detailContacts) me._detailContacts = [];
+					me._detailContacts.push({ ...available[i], poc: 0 });
+					onAdded();
+					me._saveDetailContacts(record);
+					$overlay.remove();
+				});
+
+				$overlay.on("click", "#qlDConSaveNew", () => {
+					const firstName = $overlay.find("#qlDConFirstName").val().trim();
+					if (!firstName) { frappe.show_alert({ message: "First name is required.", indicator: "orange" }); return; }
+					const lastName = $overlay.find("#qlDConLastName").val().trim();
+					const role = $overlay.find("#qlDConRole").val().trim();
+					const email = $overlay.find("#qlDConEmail").val().trim();
+					const phone = $overlay.find("#qlDConPhone").val().trim();
+					const fullName = [firstName, lastName].filter(Boolean).join(" ");
+					const $btn = $overlay.find("#qlDConSaveNew");
+					$btn.html('<i class="ti ti-loader"></i> Saving…').prop("disabled", true);
+
+					frappe.call({
+						method: "frappe.client.insert",
+						args: {
+							doc: {
+								doctype: "Contact",
+								first_name: firstName, last_name: lastName, designation: role,
+								email_ids: email ? [{ email_id: email, is_primary: 1 }] : [],
+								phone_nos: phone ? [{ phone: phone, is_primary_mobile_no: 1 }] : [],
+								links: partyName ? [{ link_doctype: "Customer", link_name: partyName }] : [],
+							}
+						},
+						callback: (r) => {
+							if (r.message) {
+								if (!me._detailContacts) me._detailContacts = [];
+								me._detailContacts.push({ docname: r.message.name, name: fullName, email, phone, role, poc: 0 });
+								onAdded();
+								me._saveDetailContacts(record);
+								frappe.show_alert({ message: `Contact "${fullName}" created!`, indicator: "green" });
+								$overlay.remove();
+							} else {
+								$btn.html('<i class="ti ti-check"></i> Save & Add').prop("disabled", false);
+								frappe.show_alert({ message: "Failed to create contact.", indicator: "red" });
+							}
+						},
+						error: () => {
+							$btn.html('<i class="ti ti-check"></i> Save & Add').prop("disabled", false);
+							frappe.show_alert({ message: "Error creating contact.", indicator: "red" });
+						}
+					});
+				});
+
 				$overlay.on("click", "#qlDConClose, #qlDConCancel", () => $overlay.remove());
-				$overlay.on("click", (e) => { if ($(e.target).is($overlay)) $overlay.remove(); });
+				$overlay.on("click", e => { if ($(e.target).is($overlay)) $overlay.remove(); });
 			},
+			error: () => frappe.show_alert({ message: "Could not load contacts. Try again.", indicator: "orange" }),
 		});
 	}
 
@@ -1442,7 +2481,7 @@ class QuoteListPage {
 						<i class="ti ${slot.icon}" style="font-size:18px;"></i>
 					</div>
 					<div style="flex:1;min-width:0;">
-						<div style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(a.name || name)}${badges}</div>
+						<div style="font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(a.name || name)}${badges}</div>
 						${a.line1 ? `<div style="font-size:12px;color:#374151;margin-top:4px;">${me.escapeAttr(a.line1)}</div>` : ""}
 						${a.line2 ? `<div style="font-size:12px;color:#374151;margin-top:2px;">${me.escapeAttr(a.line2)}</div>` : ""}
 						${cityLine ? `<div style="font-size:12px;color:#6b7280;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-building-community" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(cityLine)}</div>` : ""}
@@ -1494,7 +2533,7 @@ class QuoteListPage {
 		<div id="qlDAddrPickerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 				<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
-					<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${slot.icon}" style="color:${slot.accent};"></i> Select ${me.escapeAttr(slot.label)}</div>
+					<div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${slot.icon}" style="color:${slot.accent};"></i> Select ${me.escapeAttr(slot.label)}</div>
 					<button id="qlDAddrClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 				</div>
 				<div style="flex:1;overflow-y:auto;padding:16px 22px;">${rows}</div>
@@ -1538,6 +2577,7 @@ class QuoteListPage {
 						if (r2.message) {
 							me.detailRecord = r2.message;
 							frappe.show_alert({ message: "Address updated.", indicator: "green" });
+							me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
 						}
 					},
 					error: () => frappe.show_alert({ message: "Failed to update address.", indicator: "red" }),
@@ -1690,7 +2730,7 @@ class QuoteListPage {
 				<div id="qlMismatchOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9500;display:flex;align-items:center;justify-content:center;padding:20px;">
 					<div style="background:#fff;border-radius:16px;width:100%;max-width:460px;box-shadow:0 24px 64px rgba(0,0,0,0.2);overflow:hidden;">
 						<div style="padding:18px 22px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
-							<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#dc2626;display:flex;align-items:center;gap:8px;"><i class="ti ti-alert-triangle"></i> Item Qty/Rate Mismatch</div>
+							<div style="font-size:15px;font-weight:700;color:#dc2626;display:flex;align-items:center;gap:8px;"><i class="ti ti-alert-triangle"></i> Item Qty/Rate Mismatch</div>
 							<button id="qlMismatchClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 						</div>
 						<div style="padding:16px 22px;max-height:50vh;overflow-y:auto;">
@@ -1720,6 +2760,7 @@ class QuoteListPage {
 					// (removed doc.ignore_pricing_rule — can't change after submit)
 
 					let netTotal = 0;
+					const originalItems = (doc.items || []).map(x => ({ ...x }));
 					doc.items.forEach((row, i) => {
 						if (editedItems[i]) {
 							row.qty = editedItems[i].qty;
@@ -1755,6 +2796,19 @@ class QuoteListPage {
 					doc.grand_total = doc.base_grand_total = netTotal + totalTax;
 					doc.rounded_total = doc.base_rounded_total = Math.round(netTotal + totalTax);
 
+					const changeLines = [];
+					editedItems.forEach((it, i) => {
+						const orig = originalItems[i];
+						if (!orig || !it) return;
+						const newQty = Number(it.qty || 0);
+						const newRate = Number(it.rate || 0);
+						if (orig.qty !== newQty || orig.rate !== newRate) {
+							changeLines.push(
+								`${orig.item_name || orig.item_code || ('Item ' + (i + 1))}: Qty ${orig.qty} → ${newQty}, Rate ₹${Number(orig.rate || 0).toFixed(2)} → ₹${newRate.toFixed(2)}`
+							);
+						}
+					});
+
 					frappe.call({
 						method: "frappe.client.save",
 						args: { doc },
@@ -1764,6 +2818,7 @@ class QuoteListPage {
 								me.$content.find("#qlItemsSaveBar").hide();
 								me.injectDetailItems();
 								frappe.show_alert({ message: "Updated.", indicator: "green" });
+								me.fetchDetailAuditLog(doc.name).then(() => me.injectDetailAuditLog());
 							}
 						},
 						error: () => frappe.show_alert({ message: "Save failed.", indicator: "red" }),
@@ -1883,6 +2938,7 @@ class QuoteListPage {
 			callback: (r) => {
 				const doc = r.message;
 				if (!doc || !Array.isArray(doc.items) || !doc.items[idx]) return;
+				const removedName = doc.items[idx].item_name || doc.items[idx].item_code || `Item ${idx + 1}`;
 				doc.items.splice(idx, 1);
 				frappe.call({
 					method: "frappe.client.save",
@@ -1892,6 +2948,7 @@ class QuoteListPage {
 							me.detailRecord = r2.message;
 							me.injectDetailItems();
 							frappe.show_alert({ message: "Item removed.", indicator: "green" });
+							me.fetchDetailAuditLog(doc.name).then(() => me.injectDetailAuditLog());
 						}
 					},
 					error: () => frappe.show_alert({ message: "Failed to remove item.", indicator: "red" }),
@@ -1902,6 +2959,13 @@ class QuoteListPage {
 
 	injectPaymentSchedule() {
 		const me = this;
+		const repaintOnly = !!me._payRepaintOnly;
+		me._payRepaintOnly = false;
+		if (!repaintOnly) {
+			me._detailApprovalRow = undefined;
+			me._detailApprovalHistory = undefined;
+			me._isPayDirty = false;
+		}
 		const record = this.detailRecord || {};
 		const $body = this.$content.find("#qlPaymentScheduleBody");
 		const $name = this.$content.find("#qlPayTermsName");
@@ -1921,33 +2985,62 @@ class QuoteListPage {
 		// working state — seed from saved schedule if present
 		if (me._detailPayCombo === undefined) me._detailPayCombo = "";
 		if (me._detailPayDays === undefined) me._detailPayDays = 0;
-		me._paySched = (Array.isArray(record.payment_schedule) ? record.payment_schedule : []).map(p => ({
-			description: p.description || p.payment_term || "",
-			credit_days: Number(p.credit_days || 0),
-			invoice_portion: Number(p.invoice_portion || 0),
-			payment_amount: Number(p.payment_amount || 0),
-		}));
+		if (!repaintOnly) {
+			me._paySched = (Array.isArray(record.payment_schedule) ? record.payment_schedule : []).map(p => ({
+				description: p.description || p.payment_term || "",
+				credit_days: Number(p.credit_days || 0),
+				invoice_portion: Number(p.invoice_portion || 0),
+				payment_amount: Number(p.payment_amount || 0),
+			}));
+		}
+
+		// Prefer stored Custom Payment Terms grid if present
+		const cpt = Array.isArray(me.detailRecord?.custom_payment_terms) ? me.detailRecord.custom_payment_terms : [];
+		if (!repaintOnly && cpt.length) {
+			const pctRow = cpt.find(r => String(r.type).toLowerCase() === "percentage") || {};
+			const dayRow = cpt.find(r => String(r.type).toLowerCase() === "days") || {};
+			const n = (x) => { const v = Number(x); return Number.isFinite(v) ? v : 0; };
+			me._detailCustAdv = n(pctRow.advance);
+			me._detailCustDel = n(pctRow.on_delivery);
+			me._detailCustAfter = n(pctRow.after_delivery);
+			me._detailDelDays = n(dayRow.on_delivery);
+			me._detailPayDays = n(dayRow.after_delivery);
+			// detect whether these percentages map to a known combo, else custom
+			const combos = me._payComboConfig();
+			const hit = Object.keys(combos).find(k => {
+				const c = combos[k];
+				if (c.custom) return false;
+				return Number(c.adv) === me._detailCustAdv && Number(c.del) === me._detailCustDel && Number(c.after) === me._detailCustAfter;
+			});
+			me._detailPayCombo = hit || "custom";
+			me._cptSeeded = true;
+		} else if (!repaintOnly) {
+			me._cptSeeded = false;
+		}
 
 		// detect which combo the saved schedule matches, and pre-select it
 		const matchCombo = () => {
 			if (!me._paySched.length) return "";
-			// build a signature {adv, del, after} from saved rows by description
-			let adv = 0, del = 0, after = 0, afterDays = 0;
+			let adv = 0, del = 0, after = 0, delDays = 0, afterDays = 0;
 			me._paySched.forEach(p => {
 				const d = String(p.description || "").toLowerCase();
 				if (d.includes("advance")) adv = p.invoice_portion;
-				else if (d.includes("on delivery")) del = p.invoice_portion;
+				else if (d.includes("on delivery")) { del = p.invoice_portion; delDays = p.credit_days || 0; }
 				else if (d.includes("after")) { after = p.invoice_portion; afterDays = p.credit_days || 0; }
 			});
 			const combos = me._payComboConfig();
 			const hit = Object.keys(combos).find(k => {
 				const c = combos[k];
+				if (c.custom) return false;
 				return Number(c.adv) === Number(adv) && Number(c.del) === Number(del) && Number(c.after) === Number(after);
 			});
-			if (hit) { me._detailPayDays = afterDays; }
-			return hit || "";
+			// stash resolved days/percentages for paint()
+			me._detailDelDays = delDays;
+			me._detailPayDays = afterDays;
+			me._detailCustAdv = adv; me._detailCustDel = del; me._detailCustAfter = after;
+			return hit || (me._paySched.length ? "custom" : "");
 		};
-		if (me._detailPayCombo === undefined || me._detailPayCombo === "") {
+		if (!repaintOnly && !me._cptSeeded && (me._detailPayCombo === undefined || me._detailPayCombo === "")) {
 			me._detailPayCombo = matchCombo();
 		}
 
@@ -1976,35 +3069,51 @@ class QuoteListPage {
 				</tr>`).join("");
 		};
 
+		const renderSummary = () => {
+			const fmt = n => me.formatCurrency(n);
+			if (!me._paySched.length) {
+				return `<div style="background:#f8fafc;border-radius:10px;padding:16px;text-align:center;color:#9ca3af;font-size:12px;">Select a payment combo to generate the schedule.</div>`;
+			}
+			const total = me._paySched.reduce((s, p) => s + Number(p.payment_amount || 0), 0);
+			const count = me._paySched.length;
+			const lines = me._paySched.map(p =>
+				`${me.escapeAttr(p.description)} · ${p.invoice_portion}%`
+			).join("  ·  ");
+			return `
+				<div style="background:#f8fafc;border-radius:10px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+					<div style="min-width:0;">
+						<div style="font-size:11px;font-weight:600;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">Payment Schedule</div>
+						<div style="font-size:12px;color:#6b7280;white-space:normal;word-break:break-word;">${count} milestone${count !== 1 ? "s" : ""} · ${lines}</div>
+					</div>
+					<div style="text-align:right;flex-shrink:0;">
+						<div style="font-size:22px;font-weight:700;color:#3b7ef8;">${fmt(total)}</div>
+						<div style="font-size:11px;color:#9ca3af;">grand total, incl. tax</div>
+					</div>
+				</div>`;
+		};
+
+		const isLockedForPaint = me._detailApprovalRow && me._detailApprovalRow.status === "Pending";
 		const paint = () => {
 			const showDays = combos[me._detailPayCombo] && combos[me._detailPayCombo].after > 0;
 			$body.html(`
 				<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
-					<select id="qlPayComboDetail" class="ql-field-input" style="max-width:340px;height:38px;">
+					<select id="qlPayComboDetail" class="ql-field-input" style="max-width:340px;height:38px;" ${isLockedForPaint ? "disabled" : ""}>
 						<option value="">Choose payment combo…</option>
-						${Object.keys(combos).map(k => `<option value="${k}" ${me._detailPayCombo === k ? "selected" : ""}>${me.escapeAttr(describe(combos[k]))}${combos[k].permission ? " (Approval)" : ""}</option>`).join("")}
+						${Object.keys(combos).map(k => {
+				const label = combos[k].custom ? "Custom (enter manually)" : describe(combos[k]) + (combos[k].permission ? " (Approval)" : "");
+				return `<option value="${k}" ${me._detailPayCombo === k ? "selected" : ""}>${me.escapeAttr(label)}</option>`;
+			}).join("")}
 					</select>
-					<div id="qlPayDaysWrap" style="display:${showDays ? "flex" : "none"};align-items:center;gap:6px;">
-						<label style="font-size:11px;color:#6b7280;font-weight:600;">After Delivery:</label>
-						<select id="qlPayDaysDetail" class="ql-field-input" style="height:38px;width:110px;">
-							${[0, 15, 30, 45, 60].map(d => `<option value="${d}" ${Number(me._detailPayDays) === d ? "selected" : ""}>${d} days</option>`).join("")}
-						</select>
+					${isLockedForPaint ? `<span style="font-size:11px;color:#d97706;font-weight:600;display:inline-flex;align-items:center;gap:4px;"><i class="ti ti-lock"></i> Locked — pending head approval</span>` : ""}
+				</div>
+				<div id="qlPayTermsTableDetail" style="display:none;margin-bottom:14px;"></div>
+				<div id="qlPaySchedSummary">${renderSummary()}</div>
+				<div id="qlPaySaveBar" style="display:none;align-items:center;justify-content:space-between;padding:10px 0 0;margin-top:14px;border-top:1px solid rgba(0,0,0,0.06);">
+					<span style="font-size:12px;color:#15803d;display:flex;align-items:center;gap:6px;"><i class="ti ti-pencil" style="font-size:13px;"></i> Payment terms have unsaved changes</span>
+					<div style="display:flex;gap:8px;">
+						<button id="qlPayDiscard" class="btn" type="button" style="height:30px;padding:0 12px;font-size:12px;">Discard</button>
+						<button id="qlPaySave" class="btn btn-primary" type="button" style="height:30px;padding:0 14px;font-size:12px;background:#16a34a;border-color:#16a34a;display:flex;align-items:center;gap:5px;"><i class="ti ti-device-floppy" style="font-size:13px;"></i> Save Payment Terms</button>
 					</div>
-				</div>
-				<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;overflow:hidden;">
-					<table style="width:100%;border-collapse:collapse;">
-						<thead><tr style="background:#f8fafc;">
-							<th style="padding:10px;width:42px;font-size:11px;font-weight:600;color:#6b7280;text-align:center;">No.</th>
-							<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Payment Term</th>
-							<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Due Days</th>
-							<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Portion</th>
-							<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Amount</th>
-						</tr></thead>
-						<tbody>${renderRows()}</tbody>
-					</table>
-				</div>
-				<div style="display:flex;justify-content:flex-end;margin-top:12px;">
-					<button id="qlPaySave" class="btn btn-primary" type="button"><i class="ti ti-device-floppy"></i> Save Payment Terms</button>
 				</div>
 			`);
 		};
@@ -2013,22 +3122,29 @@ class QuoteListPage {
 
 		$body.off("change.qlPS", "#qlPayComboDetail").on("change.qlPS", "#qlPayComboDetail", (e) => {
 			me._detailPayCombo = String($(e.currentTarget).val());
+			me._detailCustAdv = 0; me._detailCustDel = 0; me._detailCustAfter = 0;
+			me._detailDelDays = 0; me._detailPayDays = 0;
+			me._markPayDirty();
 			buildFromCombo();
 			paint();
+			me.renderDetailPayTermsTable();
 		});
 
-		$body.off("change.qlPS", "#qlPayDaysDetail").on("change.qlPS", "#qlPayDaysDetail", (e) => {
-			me._detailPayDays = parseInt($(e.currentTarget).val()) || 0;
-			buildFromCombo();
-			paint();
-		});
+
+		me.renderDetailPayTermsTable();
+
+
 
 		$body.off("click.qlPS", "#qlPaySave").on("click.qlPS", "#qlPaySave", () => me._saveDetailPaymentSchedule());
+		$body.off("click.qlPSd", "#qlPayDiscard").on("click.qlPSd", "#qlPayDiscard", () => {
+			me._isPayDirty = false;
+			me.injectPaymentSchedule();
+		});
 	}
 
 
 
-	_saveDetailPaymentSchedule() {
+	_saveDetailPaymentSchedule(skipLog = false) {
 		const me = this;
 		const record = me.detailRecord || {};
 		if (!record.name) return;
@@ -2045,25 +3161,180 @@ class QuoteListPage {
 			callback: (r) => {
 				const doc = r.message;
 				if (!doc) return;
+				if (skipLog) {
+					doc.flags = doc.flags || {};
+					doc.flags.ignore_activity_log = 1;
+				}
 				doc.payment_schedule = me._paySched.map(p => ({
-					description: p.description || "",
+					description: p.description,
+					invoice_portion: p.invoice_portion,
+					credit_days: p.credit_days,
+					payment_amount: p.payment_amount,
 					due_date_based_on: "Day(s) after invoice date",
-					credit_days: Number(p.credit_days || 0),
-					invoice_portion: Number(p.invoice_portion || 0),
-					payment_amount: Number(p.payment_amount || 0),
+					due_date: frappe.datetime.add_days(frappe.datetime.now_date(), Number(p.credit_days || 0)),
 				}));
+				// Custom Payment Terms grid (percentage + days rows)
+				const dv = me._detailPayTermValues();
+				doc.custom_payment_terms = [
+					{ type: "Percentage", advance: String(dv.adv), on_delivery: String(dv.del), after_delivery: String(dv.after) },
+					{ type: "Days", advance: String(dv.advDays || 0), on_delivery: String(dv.delDays || 0), after_delivery: String(dv.afterDays || 0) },
+				];
+
+				// Guard: payment-schedule due dates must be unique
+				const seenDates = {};
+				for (const row of doc.payment_schedule) {
+					const d = String(row.due_date || "");
+					if (seenDates[d]) {
+						frappe.msgprint(`Two payment milestones fall on the same due date (${d}). Enter different days in the Payment Terms table so each milestone has its own date.`);
+						return;
+					}
+					seenDates[d] = true;
+				}
+
 				frappe.call({
 					method: "frappe.client.save",
 					args: { doc },
 					callback: (r2) => {
 						if (r2.message) {
 							me.detailRecord = r2.message;
+							me._isPayDirty = false;
 							me.injectPaymentSchedule();
 							frappe.show_alert({ message: "Payment terms updated.", indicator: "green" });
+							me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
 						}
 					},
 					error: (err) => frappe.show_alert({ message: "Save failed (field may be locked on submitted quote).", indicator: "red" }),
 				});
+			},
+		});
+	}
+
+
+	_hasApprovalDocType(doctype = "Payment Terms Approval") {
+		const dt = String(doctype || "Payment Terms Approval").trim();
+		try {
+			if (frappe?.model?.can_read) {
+				return !!frappe.model.can_read(dt);
+			}
+			const readable = frappe?.boot?.user?.can_read;
+			if (Array.isArray(readable)) {
+				return readable.includes(dt);
+			}
+		} catch (e) {
+			// ignore
+		}
+		return false;
+	}
+
+	_checkPaymentApprovalGate(record) {
+		const me = this;
+		const cpt = Array.isArray(record.custom_payment_terms) ? record.custom_payment_terms : [];
+		const pctRow = cpt.find(r => r.type === "Percentage");
+		if (!pctRow) return Promise.resolve(true);
+
+		const dayRow = cpt.find(r => r.type === "Days") || {};
+		const adv = Number(pctRow.advance || 0);
+		const del = Number(pctRow.on_delivery || 0);
+		const after = Number(pctRow.after_delivery || 0);
+		const delDays = Number(dayRow.on_delivery || 0);
+		const afterDays = Number(dayRow.after_delivery || 0);
+
+		if (adv === 50 && del === 50 && after === 0) {
+			if (delDays <= 15) return Promise.resolve(true);
+		} else if ((adv === 100 && del === 0 && after === 0) || (adv === 0 && del === 100 && after === 0)) {
+			return Promise.resolve(true);
+		}
+
+		if (!this._hasApprovalDocType()) {
+			return Promise.resolve(true);
+		}
+
+		return new Promise((resolve) => {
+			frappe.call({
+				method: "frappe.client.get_list",
+				args: {
+					doctype: "Payment Terms Approval",
+					filters: { quotation: record.name, status: "Approved" },
+					fields: [
+						"approved_advance_pct", "approved_on_delivery_pct", "approved_after_delivery_pct",
+						"approved_on_delivery_days", "approved_after_delivery_days"
+					],
+					order_by: "creation desc",
+					limit_page_length: 1,
+				},
+				callback: (r) => {
+					const approval = (r.message || [])[0];
+					const matches = approval
+						&& Number(approval.approved_advance_pct) === adv
+						&& Number(approval.approved_on_delivery_pct) === del
+						&& Number(approval.approved_after_delivery_pct) === after
+						&& (approval.approved_on_delivery_days === null || approval.approved_on_delivery_days === undefined || Number(approval.approved_on_delivery_days) === delDays)
+						&& (approval.approved_after_delivery_days === null || approval.approved_after_delivery_days === undefined || Number(approval.approved_after_delivery_days) === afterDays);
+					if (!matches) {
+						frappe.msgprint({
+							title: "Approval Required",
+							indicator: "orange",
+							message: "These payment terms (percentage or credit days) are not yet approved by the head. Please request or wait for approval before changing status, submitting, or downloading the PDF.",
+						});
+					}
+					resolve(!!matches);
+				},
+				error: () => resolve(false),
+			});
+		});
+	}
+
+	_doStatusChange(newStatus, record) {
+		const me = this;
+		frappe.call({
+			method: "frappe.client.get",
+			args: { doctype: "Quotation", name: record.name },
+			callback: (r) => {
+				const doc = r.message;
+				if (!doc) return;
+				doc.custom_status = newStatus;
+				frappe.call({
+					method: "frappe.client.save",
+					args: { doc },
+					callback: (r2) => {
+						if (r2.message) {
+							me.detailRecord = r2.message;
+							frappe.show_alert({ message: `Status: ${newStatus}`, indicator: "green" });
+							me.injectDetailHeader();
+							me.fetchDetailAuditLog(doc.name).then(() => me.injectDetailAuditLog());
+						}
+					},
+					error: () => frappe.show_alert({ message: "Failed to update status.", indicator: "red" }),
+				});
+			},
+		});
+	}
+
+	_rejectSiblingQuotes(record) {
+		const me = this;
+		if (!record?.opportunity || !record?.name) return;
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Quotation",
+				fields: ["name"],
+				filters: [
+					["Quotation", "opportunity", "=", record.opportunity],
+					["Quotation", "name", "!=", record.name],
+					["Quotation", "docstatus", "=", 0],   // only Draft / Quote Sent (not-yet-submitted) siblings
+				],
+				limit_page_length: 100,
+			},
+			callback: (r) => {
+				const siblings = (r.message || []).map(d => d.name);
+				if (!siblings.length) return;
+				siblings.forEach(name => {
+					frappe.call({
+						method: "frappe.client.set_value",
+						args: { doctype: "Quotation", name, fieldname: "custom_status", value: "Closed" },
+					});
+				});
+				frappe.show_alert({ message: `${siblings.length} other quote(s) for this opportunity marked Closed.`, indicator: "orange" });
 			},
 		});
 	}
@@ -2080,12 +3351,13 @@ class QuoteListPage {
 			return;
 		}
 
-		const iconMap = { Note: "ti-notes", Call: "ti-phone", Task: "ti-checklist", Comment: "ti-message-circle" };
-		const colorMap = { Note: "#3b7ef8", Call: "#16a34a", Task: "#dc2626", Comment: "#7c3aed" };
+		const iconMap = { Note: "ti-notes", Call: "ti-phone", Appointment: "ti-calendar-event", Task: "ti-checklist", Comment: "ti-message-circle" };
+		const colorMap = { Note: "#3b7ef8", Call: "#16a34a", Appointment: "#d97706", Task: "#dc2626", Comment: "#7c3aed" };
 
 		this.detailActivities.forEach((a) => {
 			const icon = iconMap[a.type] || "ti-notes";
 			const color = colorMap[a.type] || "#9ca3af";
+			const hasEdit = ["Note", "Call", "Appointment", "Task"].includes(a.type);
 			$list.append(`
 			<div class="act-item" data-tab="${a.tab}" data-status="${a.status}"
 				style="display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(0,0,0,0.05);">
@@ -2093,14 +3365,25 @@ class QuoteListPage {
 					<i class="ti ${icon}"></i>
 				</div>
 				<div style="flex:1;min-width:0;">
-					<div style="font-size:13px;color:#111827;line-height:1.5;word-break:break-word;">${me.escapeAttr(a.title)}</div>
+					<div style="font-size:13px;color:#111827;line-height:1.5;word-break:break-word;text-align:left;white-space:pre-wrap;display:flex;align-items:flex-start;">
+						<span>${me.escapeAttr(a.title)}</span>
+						${hasEdit ? `<span style="display:inline-flex;align-items:center;gap:4px;margin-left:6px;vertical-align:middle;"><button class="ql-act-edit" data-act-type="${a.type}" data-act-id="${me.escapeAttr(a.id)}" title="Edit" style="border:none;background:transparent;color:#2f4de0;cursor:pointer;padding:2px;display:inline-flex;"><i class="ti ti-pencil" style="font-size:13px;"></i></button></span>` : ""}
+					</div>
 					<div style="font-size:11px;color:#9ca3af;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
 						<span>${me.escapeAttr(a.owner)}</span><span>·</span><span>${a.created}</span>
 						${a.meta ? `<span>·</span><span style="color:#374151;">${me.escapeAttr(a.meta)}</span>` : ""}
 					</div>
 				</div>
-				<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;background:${color}15;color:${color};white-space:nowrap;flex-shrink:0;margin-top:2px;">${me.escapeAttr(a.type)}</span>
+				<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0;margin-top:2px;">
+					<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;background:${color}15;color:${color};white-space:nowrap;">${me.escapeAttr(a.type)}</span>
+				</div>
 			</div>`);
+		});
+
+		$list.off("click.qlActEdit", ".ql-act-edit").on("click.qlActEdit", ".ql-act-edit", function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			me._openActivityEditModal($(this).data("actType"), $(this).data("actId"));
 		});
 
 		this.applyFilter();
@@ -2165,6 +3448,141 @@ class QuoteListPage {
 		});
 	}
 
+	injectDetailAuditLog() {
+		const me = this;
+		const $list = this.$content.find("#qlAuditLogList");
+		if (!$list.length) return;
+
+		if (!this.detailAuditLogs.length) {
+			$list.html('<div style="padding:16px;text-align:center;color:#9ca3af;font-size:12px;">No audit history yet</div>');
+			return;
+		}
+
+		$list.html(this.detailAuditLogs.map(a => {
+			let cleanContent = (a.content || "")
+				// Strip headers like "Items updated by Administrator:", "Updated by Administrator:", "Customer note updated by ...:"
+				.replace(/^.*?\b(?:updated|modified|created|changed)\s+by\s+[^:\n]+:\s*\n?/i, "")
+				.replace(/^.*?\b(?:updated|modified|created|changed):\s*\n?/i, "")
+				// Strip inline suffixes like " by Administrator" or " by geetha.p@64network.com"
+				.replace(/\s+by\s+[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi, "")
+				.replace(/\s+by\s+Administrator\b/gi, "")
+				.trim();
+
+			const rawLines = cleanContent.split("\n").map(l => l.trim()).filter(Boolean);
+			const lines = [];
+			rawLines.forEach(line => {
+				let norm = line
+					.replace(/^Quotation\s+/i, "")
+					.replace(/^(.*?)\s+changed\s+from\s+['"]?(.*?)['"]?\s+to\s+['"]?(.*?)['"]?$/i, "• $1: '$2' → '$3'")
+					.replace(/^(.*?)\s+updated\s+from\s+['"]?(.*?)['"]?\s+to\s+['"]?(.*?)['"]?$/i, "• $1: '$2' → '$3'");
+
+				// Skip line if it literally just repeats the subject title
+				const plainNorm = norm.replace(/^[•\-*]\s*/, "").trim().toLowerCase();
+				const plainSubj = (a.subject || "").trim().toLowerCase();
+				if (plainNorm === plainSubj || plainNorm === plainSubj.replace(/\s+updated$/, "")) {
+					return;
+				}
+				lines.push(norm);
+			});
+
+			const formattedHtml = lines.map(line => {
+				if (line.includes("→")) {
+					const parts = line.split("→");
+					const left = parts[0].trim().replace(/^[•\-*]\s*/, "");
+					const right = parts.slice(1).join("→").trim().replace(/^['"]|['"]$/g, "");
+
+					let label = "";
+					let oldVal = left;
+					const colonIdx = left.lastIndexOf(":");
+					if (colonIdx !== -1) {
+						label = left.substring(0, colonIdx + 1).trim();
+						oldVal = left.substring(colonIdx + 1).trim();
+					}
+					const cleanOld = oldVal.replace(/^['"]|['"]$/g, "");
+					const lineTooltip = (label ? label + " " : "") + (cleanOld ? `Before: ${cleanOld}\nAfter: ${right}` : right);
+
+					// Handle legacy truncated identical diffs gracefully
+					const isIdenticalTrunc = (cleanOld === right && cleanOld.includes("..."));
+
+					return `<div class="ql-audit-diff-line" style="display:flex;align-items:flex-start;gap:6px;margin-top:5px;font-size:12px;line-height:1.5;color:#374151;cursor:default;" title="${me.escapeAttr(lineTooltip)}">
+						<span style="color:#0891b2;font-weight:700;line-height:1.5;flex-shrink:0;">•</span>
+						<span style="flex:1;min-width:0;word-break:break-word;">
+							${label ? `<span style="font-weight:600;color:#1e293b;margin-right:4px;">${me.escapeAttr(label)}</span>` : ""}
+							${cleanOld && cleanOld !== "—" ? `
+								<span style="color:#64748b;background:#f1f5f9;padding:1px 6px;border-radius:4px;font-size:11.5px;text-decoration:${isIdenticalTrunc ? 'none' : 'line-through'};text-decoration-color:#94a3b8;margin-right:2px;">${me.escapeAttr(cleanOld)}</span>
+							` : (cleanOld === "—" ? `<span style="color:#94a3b8;background:#f1f5f9;padding:1px 6px;border-radius:4px;font-size:11.5px;margin-right:2px;">—</span>` : "")}
+							<span style="display:inline-flex;align-items:center;margin:0 4px;color:#0891b2;font-weight:700;font-size:12px;">→</span>
+							<span style="color:#0f766e;font-weight:600;background:rgba(15,118,110,0.1);padding:1px 7px;border-radius:4px;font-size:11.5px;display:inline-block;">${me.escapeAttr(isIdenticalTrunc ? "Text updated" : right)}</span>
+						</span>
+					</div>`;
+				}
+				const cleanText = line.replace(/^[•\-*]\s*/, "");
+				return `<div style="display:flex;align-items:flex-start;gap:6px;margin-top:5px;font-size:12px;line-height:1.5;color:#4b5563;word-break:break-word;cursor:default;" title="${me.escapeAttr(cleanText)}">
+					<span style="color:#0891b2;font-weight:700;line-height:1.5;flex-shrink:0;">•</span>
+					<span style="flex:1;min-width:0;">${me.escapeAttr(cleanText)}</span>
+				</div>`;
+			}).join("");
+
+			const tooltipLines = [a.subject];
+			if (lines.length) {
+				tooltipLines.push(lines.map(l => l.replace(/^[•\-*]\s*/, "")).join("\n"));
+			}
+			tooltipLines.push(`${a.owner} · ${a.created}`);
+			const cardTooltip = tooltipLines.filter(Boolean).join("\n");
+
+			let iconClass = "ti ti-history";
+			let iconBg = "rgba(8,145,178,0.12)";
+			let iconColor = "#0891b2";
+
+			const subLower = (a.subject || "").toLowerCase();
+			if (subLower.includes("created")) {
+				iconClass = "ti ti-circle-plus";
+				iconBg = "rgba(22,163,74,0.12)";
+				iconColor = "#16a34a";
+			} else if (subLower.includes("submitted")) {
+				iconClass = "ti ti-circle-check";
+				iconBg = "rgba(37,99,235,0.12)";
+				iconColor = "#2563eb";
+			} else if (subLower.includes("cancelled")) {
+				iconClass = "ti ti-circle-x";
+				iconBg = "rgba(220,38,38,0.12)";
+				iconColor = "#dc2626";
+			} else if (subLower.includes("shared")) {
+				iconClass = "ti ti-share";
+				iconBg = "rgba(147,51,234,0.12)";
+				iconColor = "#9333ea";
+			} else if (subLower.includes("comment")) {
+				iconClass = "ti ti-message-circle";
+				iconBg = "rgba(234,88,12,0.12)";
+				iconColor = "#ea580c";
+			} else if (subLower.includes("assigned")) {
+				iconClass = "ti ti-user-check";
+				iconBg = "rgba(99,102,241,0.12)";
+				iconColor = "#6366f1";
+			} else if (subLower.includes("attachment")) {
+				iconClass = "ti ti-paperclip";
+				iconBg = "rgba(13,148,136,0.12)";
+				iconColor = "#0d9488";
+			}
+
+			return `
+			<div class="ql-audit-entry" style="display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(0,0,0,0.05);transition:background 0.15s ease;cursor:default;" onmouseenter="this.style.background='#f8fafc'" onmouseleave="this.style.background='transparent'" title="${me.escapeAttr(cardTooltip)}">
+				<div style="width:30px;height:30px;border-radius:8px;background:${iconBg};color:${iconColor};display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;margin-top:1px;">
+					<i class="${iconClass}"></i>
+				</div>
+				<div style="flex:1;min-width:0;">
+					<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(a.subject)}</div>
+					${formattedHtml ? `<div style="margin-top:3px;">${formattedHtml}</div>` : ""}
+					<div style="font-size:11px;color:#9ca3af;margin-top:6px;display:flex;align-items:center;gap:6px;">
+						<span style="font-weight:500;color:#6b7280;">${me.escapeAttr(a.owner)}</span>
+						<span>·</span>
+						<span>${a.created}</span>
+					</div>
+				</div>
+			</div>`;
+		}).join(""));
+	}
+
 	setPageTitle() {
 		const record = this.detailRecord || this.selectedRecord;
 		if (!record) { document.title = "Quotations"; this.page.set_title("Quotations"); return; }
@@ -2223,8 +3641,15 @@ class QuoteListPage {
 			me.applyFilter();
 		});
 
+		// sync the active TAB highlight on render
 		$actHeader.find(".act-tab").removeClass("active");
 		$actHeader.find(`.act-tab[data-tab="${me.activeTab}"]`).addClass("active");
+
+		// sync the active FILTER pill highlight on render (Scheduled by default)
+		$filter.find(".act-filter").css({ background: "#f1f5f9", color: "#6b7280", border: "1px solid rgba(0,0,0,0.08)" });
+		$filter.find(`.act-filter[data-filter="${me.activeFilter}"]`)
+			.css({ background: "rgba(59,126,248,0.1)", color: "#3b7ef8", border: "1px solid rgba(59,126,248,0.2)" });
+
 		this.applyFilter();
 	}
 
@@ -2248,19 +3673,23 @@ class QuoteListPage {
 	// 	this.renderBottomBtn();
 	// }
 
+
 	applyFilter() {
+		if (!this.activeFilter) this.activeFilter = "scheduled";
 		const isAttach = this.activeTab === "attachments";
 		const isActivity = this.activeTab === "activity";
+
 		this.$content.find("#activityList").toggle(!isAttach);
 		this.$content.find("#attachmentsPanel").toggleClass("hidden", !isAttach).toggle(isAttach);
-		this.$content.find("#actFilter").toggle(isActivity);
+		this.$content.find("#actFilter").toggle(isActivity || this.activeTab === "calls" || this.activeTab === "appointments" || this.activeTab === "tasks");
 		this.$content.find("#actBottom").toggle(!isAttach);
 
 		if (!isAttach) {
 			this.$content.find("#activityList .act-item").each((_, item) => {
 				const $item = $(item);
 				const tabOk = isActivity || $item.data("tab") === this.activeTab;
-				const filtOk = this.activeFilter === "all" || $item.data("status") === this.activeFilter;
+				const isNoteOrComment = (this.activeTab === "notes" || this.activeTab === "comments");
+				const filtOk = isNoteOrComment || this.activeFilter === "all" || $item.data("status") === this.activeFilter;
 				$item.css("display", tabOk && filtOk ? "flex" : "none");
 			});
 		}
@@ -2268,6 +3697,7 @@ class QuoteListPage {
 		this.closeAllInputs();
 		this.renderBottomBtn();
 	}
+
 
 	renderBottomBtn() {
 		const cfg = this.tabConfig[this.activeTab];
@@ -2278,6 +3708,7 @@ class QuoteListPage {
 
 	closeAllInputs() { this.$content.find(".act-input-area").addClass("hidden").hide(); }
 
+	// ─── DETAIL BINDINGS ──────────────────────────────────
 	// ─── DETAIL BINDINGS ──────────────────────────────────
 	bindDetailActions() {
 		this.$content.off("click.qlD");
@@ -2294,54 +3725,54 @@ class QuoteListPage {
 			const newStatus = $(e.currentTarget).val();
 			const record = me.detailRecord || me.selectedRecord;
 			if (!record?.name) return;
-			frappe.call({
-				method: "frappe.client.get",
-				args: { doctype: "Quotation", name: record.name },
-				callback: (r) => {
-					const doc = r.message;
-					if (!doc) return;
-					doc.custom_status = newStatus;
-					frappe.call({
-						method: "frappe.client.save",
-						args: { doc },
-						callback: (r2) => {
-							if (r2.message) {
-								me.detailRecord = r2.message;
-								frappe.show_alert({ message: `Status: ${newStatus}`, indicator: "green" });
-								me.injectDetailHeader();   // refresh PDF visibility + badge
-							}
-						},
-						error: () => frappe.show_alert({ message: "Failed to update status.", indicator: "red" }),
-					});
-				},
+
+			me._checkPaymentApprovalGate(record).then((ok) => {
+				if (!ok) {
+					$(e.currentTarget).val(record.custom_status || "Draft");
+					return;
+				}
+				me._doStatusChange(newStatus, record);
 			});
 		});
-
 
 		this.$content.on("click.qlD", "#qlBtnSubmit", () => {
 			const me = this;
 			const record = me.detailRecord || me.selectedRecord;
 			if (!record?.name) return;
-			frappe.confirm("Submit this quotation? This will mark it Confirmed and items can't be edited.", () => {
-				frappe.call({
-					method: "frappe.client.submit",
-					args: { doc: { ...me.detailRecord, custom_status: "Confirmed", docstatus: 1 } },
-					callback: (r) => {
-						if (r.message) {
-							me.detailRecord = r.message;
-							frappe.show_alert({ message: "Quotation confirmed!", indicator: "green" });
-							me.renderDetailView();
-						}
-					},
-					error: () => frappe.show_alert({ message: "Submit failed.", indicator: "red" }),
+
+			me._checkPaymentApprovalGate(record).then((ok) => {
+				if (!ok) return;
+				frappe.confirm("Submit this quotation? This will mark it Confirmed and items can't be edited.", () => {
+					frappe.call({
+						method: "frappe.client.submit",
+						args: { doc: { ...me.detailRecord, custom_status: "Confirmed", docstatus: 1 } },
+						callback: (r) => {
+							if (r.message) {
+								me.detailRecord = r.message;
+								me._rejectSiblingQuotes(me.detailRecord);
+								frappe.show_alert({ message: "Quotation confirmed!", indicator: "green" });
+								me.renderDetailView();
+							}
+						},
+						error: () => frappe.show_alert({ message: "Submit failed.", indicator: "red" }),
+					});
 				});
 			});
 		});
+
 		this.$content.on("click.qlD", "#qlSaveItemsBtn", () => this.saveDetailItems());
 
 
 
-		this.$content.on("click.qlD", "#qlBtnPdf", () => this.openPdfPreview());
+		this.$content.on("click.qlD", "#qlBtnPdf", () => {
+			const me = this;
+			const record = me.detailRecord || me.selectedRecord;
+			if (!record?.name) return;
+			me._checkPaymentApprovalGate(record).then((ok) => {
+				if (!ok) return;
+				me.openPdfPreview();
+			});
+		});
 
 		// Create → Customer Order Form (routes to custom cof-list new form, pre-filled)
 		this.$content.on("click.qlD", "#qlBtnCreate", (e) => {
@@ -2359,22 +3790,33 @@ class QuoteListPage {
 					company: record.company,
 					transaction_date: record.transaction_date,
 					customer_address: record.customer_address,
+					address_display: record.address_display,
 					shipping_address_name: record.shipping_address_name,
+					shipping_address: record.shipping_address,
 					company_address: record.company_address,
+					company_address_display: record.company_address_display,
 					contact_person: record.contact_person,
+					contact_display: record.contact_display || "",
 					contact_email: record.contact_email,
 					contact_list: record.contact_list || [],
+					total_quantity: record.total_qty,
+					total: record.total,
 					tax_category: record.tax_category,
 					taxes_and_charges: record.taxes_and_charges,
 					taxes: record.taxes || [],
+					rounded_total: record.rounded_total,
 					tc_name: record.tc_name,
 					terms: record.terms,
 					payment_terms_template: record.payment_terms_template,
+					payment_schedule: record.payment_schedule || [],
 					sales_team: record.sales_team || [],
 					items: (record.items || []).map(it => ({
 						item_code: it.item_code, item_name: it.item_name, description: it.description,
 						qty: it.qty, rate: it.rate, uom: it.uom, amount: it.amount,
-						renewal_status: it.renewal_status, renewal_id: it.renewal_id,
+						renewal_status: it.renewal_status,
+						opportunity_type: it.renewal_status || it.opportunity_type || it.custom_opportunity_type || "New",
+						custom_opportunity_type: it.custom_opportunity_type,
+						renewal_id: it.renewal_id,
 					})),
 				};
 				frappe.set_route("cof-list", "new");
@@ -2387,6 +3829,17 @@ class QuoteListPage {
 		this.$content.on("click.qlD", "#qlBtnConnections", (e) => {
 			e.stopPropagation();
 			const me = this;
+			if ($("#qlConnectionsDropdown").length) {
+				$("#qlConnectionsDropdown").remove();
+				$(document).off("click.qlConnDD");
+				if (me._closeQlConnOnScroll) {
+					window.removeEventListener("scroll", me._closeQlConnOnScroll, true);
+					me._closeQlConnOnScroll = null;
+				}
+				$(window).off("scroll.qlConnDD");
+				$("#support-page-content").off("scroll.qlConnDD");
+				return;
+			}
 			const record = me.detailRecord;
 			if (!record?.name) return;
 
@@ -2418,19 +3871,110 @@ class QuoteListPage {
 					const record = this.detailRecord || this.selectedRecord;
 					const today = new Date().toISOString().split("T")[0];
 					const now = new Date().toTimeString().slice(0, 5);
+					this.$content.find("#callDescription").val("");
+					this.$content.find("#callStatus").val("Scheduled");
+
 					if (!this.$content.find("#callStartDate").val()) this.$content.find("#callStartDate").val(today);
 					if (!this.$content.find("#callStartTime").val()) this.$content.find("#callStartTime").val(now);
 					if (!this.$content.find("#callEndDate").val()) this.$content.find("#callEndDate").val(today);
 					const custName = record?.party_name || record?.customer_name || this.selectedRecord?.party || "";
 					this.$content.find("#callRelatedTo").val(custName);
+
+					// Salesperson / Sales Team — auto-fetch from metadata / record
+					const metaSp = (this.$content.find("#qlMetaSalesperson").text() || "").trim();
+					const validMetaSp = (metaSp && metaSp !== "—") ? metaSp : "";
+					const stRow = (Array.isArray(record?.sales_team) && record.sales_team.length) ? record.sales_team[0] : null;
+					const stSp = stRow ? (stRow.sales_person_name || stRow.sales_person) : "";
+					let spName = validMetaSp || record?.sales_person_name || record?.sales_person || stSp || "";
+
+					this.$content.find("#callSalesTeam").val(spName);
+					this._resolveCallSP(spName, stRow);
+
+					// If still empty, attempt to fetch from linked Opportunity or Customer
+					if (!spName && record?.opportunity) {
+						frappe.call({
+							method: "frappe.client.get",
+							args: { doctype: "Opportunity", name: record.opportunity },
+							callback: (rOpp) => {
+								const opp = rOpp.message;
+								if (!opp) return;
+								const oppSt = (Array.isArray(opp.sales_team) && opp.sales_team.length) ? opp.sales_team[0] : null;
+								const oppSp = oppSt ? (oppSt.sales_person_name || oppSt.sales_person) : (opp.sales_person_name || opp.sales_person || "");
+								if (oppSp && !this.$content.find("#callSalesTeam").val()) {
+									this.$content.find("#callSalesTeam").val(oppSp);
+									this._resolveCallSP(oppSp, oppSt);
+								}
+							}
+						});
+					} else if (!spName && record?.party_name) {
+						frappe.call({
+							method: "frappe.client.get",
+							args: { doctype: "Customer", name: record.party_name },
+							callback: (rCust) => {
+								const cust = rCust.message;
+								if (!cust) return;
+								const custSt = (Array.isArray(cust.sales_team) && cust.sales_team.length) ? cust.sales_team[0] : null;
+								const custSp = custSt ? (custSt.sales_person_name || custSt.sales_person) : "";
+								if (custSp && !this.$content.find("#callSalesTeam").val()) {
+									this.$content.find("#callSalesTeam").val(custSp);
+									this._resolveCallSP(custSp, custSt);
+								}
+							}
+						});
+					}
 				}
-				if (tab === "tasks" && !this.$content.find("#taskDescHost").data("built")) {
-					this._taskDescCtrl = frappe.ui.form.make_control({
-						parent: this.$content.find("#taskDescHost").get(0),
-						df: { fieldname: "ql_task_desc", fieldtype: "Text Editor", label: "" },
-						render_input: true,
+				if (tab === "tasks") {
+					const me = this;
+					if (!this.$content.find("#taskDescHost").data("built")) {
+						this._taskDescCtrl = frappe.ui.form.make_control({
+							parent: this.$content.find("#taskDescHost").get(0),
+							df: { fieldname: "ql_task_desc", fieldtype: "Text Editor", label: "" },
+							render_input: true,
+						});
+						this.$content.find("#taskDescHost").data("built", true);
+					}
+
+					const currentSel = this.$content.find("#taskAssignMenu").data("selected") ? [...this.$content.find("#taskAssignMenu").data("selected")] : [];
+					me._buildParticipantsPicker({
+						triggerSel: "#taskAssignTrigger",
+						menuSel: "#taskAssignMenu",
+						labelSel: "#taskAssignLabel",
+						chipsSel: "#taskAssignChips",
+						preselected: currentSel,
+						ns: "qlTaskAssign",
+						entityLabel: "user",
 					});
-					this.$content.find("#taskDescHost").data("built", true);
+				}
+
+				if (tab === "appointments") {
+					const me = this;
+					const record = this.detailRecord || this.selectedRecord;
+					const custName = record?.party_name || record?.customer_name || this.selectedRecord?.party || "";
+					this.$content.find("#apptCustomerName").val(custName);
+
+					const now = new Date();
+					now.setHours(now.getHours() + 1, 0, 0, 0);
+					const pad = n => String(n).padStart(2, "0");
+					const dt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`;
+					if (!this.$content.find("#apptScheduledTime").val())
+						this.$content.find("#apptScheduledTime").val(dt);
+
+					const contact = (me._detailContacts || [])[0];
+					if (contact) {
+						if (!this.$content.find("#apptCustomerEmail").val())
+							this.$content.find("#apptCustomerEmail").val(contact.email || "");
+						if (!this.$content.find("#apptCustomerPhone").val())
+							this.$content.find("#apptCustomerPhone").val(contact.phone || "");
+					}
+
+					me._buildParticipantsPicker({
+						triggerSel: "#apptPartTrigger",
+						menuSel: "#apptPartMenu",
+						labelSel: "#apptPartLabel",
+						chipsSel: "#apptPartChips",
+						preselected: [],
+						ns: "qlApptPart",
+					});
 				}
 			}
 		});
@@ -2442,18 +3986,30 @@ class QuoteListPage {
 		});
 
 		// ── Save Note ────────────────────────────────────
+		// ── Save Note → CRM Note (on Quotation.notes) ─────
 		this.$content.on("click.qlD", "[data-action='save-note']", () => {
 			const me = this;
 			const record = me.detailRecord || me.selectedRecord;
 			const $note = me.$content.find("#noteText");
 			const txt = ($note.val() || "").trim();
+			const txtHtml = txt.replace(/\n/g, "<br>");
 			if (!txt) return;
 			frappe.call({
 				method: "frappe.client.insert",
-				args: { doc: { doctype: "Comment", comment_type: "Info", reference_doctype: "Quotation", reference_name: record?.name || "", content: txt } },
+				args: {
+					doc: {
+						doctype: "CRM Note",
+						note: txtHtml,
+						added_by: frappe.session.user,
+						added_on: frappe.datetime.now_datetime(),
+						parenttype: "Quotation",
+						parentfield: "notes",
+						parent: record?.name || "",
+					}
+				},
 				callback: (r) => {
 					if (r.message) {
-						me.detailActivities.unshift({ id: r.message.name, title: txt, type: "Note", tab: "notes", owner: frappe.session.user, created: "Just now", status: "completed", meta: "" });
+						me.detailActivities.unshift({ id: r.message.name, title: txt, rawNote: txtHtml, type: "Note", tab: "notes", owner: frappe.session.user, created: "Just now", status: "completed", meta: "" });
 						me.injectDetailActivities();
 						frappe.show_alert({ message: "Note saved!", indicator: "green" });
 					}
@@ -2469,57 +4025,141 @@ class QuoteListPage {
 		this.$content.on("click.qlD", "[data-action='save-call']", () => {
 			const me = this;
 			const record = me.detailRecord || me.selectedRecord;
+
+			// double-submit guard
+			const $btn = me.$content.find("[data-action='save-call']");
+			if ($btn.prop("disabled")) return;
+
 			const subject = me.$content.find("#callSubject").val().trim();
 			const startDate = me.$content.find("#callStartDate").val().trim();
 			const startTime = me.$content.find("#callStartTime").val().trim();
 			const endDate = me.$content.find("#callEndDate").val().trim();
 			const endTime = me.$content.find("#callEndTime").val().trim();
 			const relatedTo = me.$content.find("#callRelatedTo").val().trim();
+			const spName = me.$content.find("#callSalesTeam").val().trim();
+			const status = me.$content.find("#callStatus").val() || "Scheduled";
+			const description = me.$content.find("#callDescription").val().trim();
+
 			if (!subject) { frappe.show_alert({ message: "Subject is required.", indicator: "orange" }); return; }
+
+			$btn.prop("disabled", true);
+
+			// build sales_team child row (with SP email/mobile fetched at prefill)
+			const sp = me._callSP || {};
+			const salesTeamRow = spName ? [{
+				doctype: "sales_team",
+				sales_person: spName,
+				team_name: spName,
+				allocated_percentage: 100,
+				mobile_no: sp.mobile || "",
+				email: sp.email || "",
+			}] : [];
+
 			frappe.call({
 				method: "frappe.client.insert",
-				args: { doc: { doctype: "Call List", custom_date: new Date().toISOString().split("T")[0], subject, start_date: startDate, start_timing: startTime, end_date: endDate, end_timing: endTime, related_to: "Customer", name1: relatedTo, reference: "Quotation", reference_to: record?.name || "" } },
+				args: {
+					doc: {
+						doctype: "Call List",
+						custom_date: new Date().toISOString().split("T")[0],
+						subject: subject,
+						start_date: startDate,
+						start_timing: startTime,
+						end_date: endDate,
+						end_timing: endTime,
+						related_to: "Customer",
+						name1: relatedTo,
+						status: status,
+						description: description,
+						sales_team: salesTeamRow,
+						reference: "Quotation",
+						reference_to: record?.name || "",
+					}
+				},
 				callback: (r) => {
 					if (r.message) {
-						me.detailActivities.unshift({ id: r.message.name, title: subject, type: "Call", tab: "calls", owner: frappe.session.user, created: "Just now", status: "completed", meta: startDate ? `${startDate}${startTime ? " " + startTime : ""}` : "" });
+						me.detailActivities.unshift({
+							id: r.message.name, title: subject, type: "Call", tab: "calls",
+							owner: frappe.session.user, created: "Just now",
+							status: (status === "Scheduled" ? "scheduled" : "completed"),
+							meta: startDate ? `${startDate}${startTime ? " " + startTime : ""}` : ""
+						});
 						me.injectDetailActivities();
 						frappe.show_alert({ message: "Call logged!", indicator: "green" });
 					}
-					me.$content.find("#callSubject,#callStartDate,#callStartTime,#callEndDate,#callEndTime").val("");
+					me.$content.find("#callSubject,#callStartDate,#callStartTime,#callEndDate,#callEndTime,#callDescription").val("");
+					me.$content.find("#callStatus").val("Scheduled");
+					me._callSP = null;
 					me.$content.find("#inputCalls").addClass("hidden").hide();
+					$btn.prop("disabled", false);
 					me.applyFilter();
 				},
-				error: () => frappe.show_alert({ message: "Failed to log call.", indicator: "red" }),
+				error: () => {
+					$btn.prop("disabled", false);
+					frappe.show_alert({ message: "Failed to log call.", indicator: "red" });
+				},
 			});
 		});
 
 
 
-		// Task: assign-user dropdown
-		this.$content.on("click.qlD", "#taskAssignTrigger", (e) => {
-			e.stopPropagation();
-			const $menu = this.$content.find("#taskAssignMenu");
-			const open = $menu.is(":visible");
-			$menu.toggle(!open);
-			if (!open && !$menu.data("loaded")) {
-				frappe.call({
-					method: "frappe.client.get_list",
-					args: { doctype: "User", fields: ["name", "full_name"], filters: { enabled: 1 }, limit_page_length: 500, order_by: "full_name asc" },
-					callback: (r) => {
-						const rows = r.message || [];
-						$menu.html(rows.map(u => `
-							<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
-								<input type="checkbox" class="ql-task-user" value="${this.escapeAttr(u.name)}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-								<span>${this.escapeAttr(u.full_name ? u.full_name + " (" + u.name + ")" : u.name)}</span>
-							</label>`).join("")).data("loaded", true);
-					},
-				});
-			}
+		// ── Save Appointment ──────────────────────────────
+		this.$content.on("click.qlD", "[data-action='save-appointment']", () => {
+			const me = this;
+			const record = me.detailRecord || me.selectedRecord;
+			const subject = me.$content.find("#apptSubject").val().trim();
+			const scheduledTime = me.$content.find("#apptScheduledTime").val().trim();
+			const custName = me.$content.find("#apptCustomerName").val().trim();
+			const custPhone = me.$content.find("#apptCustomerPhone").val().trim();
+			const custEmail = me.$content.find("#apptCustomerEmail").val().trim();
+			const partSet = me.$content.find("#apptPartMenu").data("selected") || new Set();
+			const participants = [...partSet].map(id => ({ user: id }));
+			const details = me.$content.find("#apptDetails").val().trim();
+
+			if (!subject) { frappe.show_alert({ message: "Subject is required.", indicator: "orange" }); return; }
+			if (!scheduledTime) { frappe.show_alert({ message: "Scheduled time is required.", indicator: "orange" }); return; }
+
+			frappe.call({
+				method: "frappe.client.insert",
+				args: {
+					doc: {
+						doctype: "Appointment",
+						appointment_with: "Customer",
+						party: custName,
+						subject: subject,
+						customer_name: custName,
+						customer_phone_number: custPhone,
+						customer_email: custEmail,
+						custom_participants: participants,
+						customer_details: details,
+						scheduled_time: scheduledTime.replace("T", " "),
+						reference: "Quotation",
+						reference_to: record?.name || "",
+					}
+				},
+				callback: (r) => {
+					if (r.message) {
+						const displayTime = scheduledTime
+							? new Date(scheduledTime).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+							: "";
+						me.detailActivities.unshift({
+							id: r.message.name, title: subject, type: "Appointment", tab: "appointments",
+							owner: frappe.session.user, created: "Just now", status: "scheduled", meta: displayTime,
+						});
+						me.injectDetailActivities();
+						frappe.show_alert({ message: "Appointment scheduled!", indicator: "green" });
+					}
+					me.$content.find("#apptSubject, #apptScheduledTime, #apptCustomerPhone, #apptCustomerEmail, #apptDetails").val("");
+					me.$content.find("#apptPartMenu").data("selected", new Set());
+					me.$content.find("#apptPartChips").html("");
+					me.$content.find("#apptPartLabel").text("Search & select participants…").css("color", "#9ca3af");
+					me.$content.find("#inputAppointments").addClass("hidden").hide();
+					me.applyFilter();
+				},
+				error: () => frappe.show_alert({ message: "Failed to schedule appointment.", indicator: "red" }),
+			});
 		});
-		this.$content.on("change.qlD", ".ql-task-user", () => {
-			const n = this.$content.find(".ql-task-user:checked").length;
-			this.$content.find("#taskAssignLabel").text(n ? `${n} user(s) selected` : "Select users…").css("color", n ? "#111827" : "#9ca3af");
-		});
+
+
 
 		// Task: save
 		this.$content.on("click.qlD", "[data-action='save-task']", () => {
@@ -2531,7 +4171,8 @@ class QuoteListPage {
 			const endRaw = me.$content.find("#taskEndDate").val();
 			const endVal = endRaw ? endRaw.replace("T", " ") + ":00" : "";
 			const desc = me._taskDescCtrl ? (me._taskDescCtrl.get_value() || "") : "";
-			const users = me.$content.find(".ql-task-user:checked").map((_, el) => ({ user: el.value })).get();
+			const assignSet = me.$content.find("#taskAssignMenu").data("selected") || new Set();
+			const users = [...assignSet].map(id => ({ user: id }));
 
 			frappe.call({
 				method: "frappe.client.insert",
@@ -2557,8 +4198,9 @@ class QuoteListPage {
 						frappe.show_alert({ message: "Task created!", indicator: "green" });
 					}
 					me.$content.find("#taskSubject,#taskEndDate").val("");
-					me.$content.find(".ql-task-user").prop("checked", false);
-					me.$content.find("#taskAssignLabel").text("Select users…").css("color", "#9ca3af");
+					me.$content.find("#taskAssignMenu").data("selected", new Set());
+					me.$content.find("#taskAssignChips").html("");
+					me.$content.find("#taskAssignLabel").text("Search & select users…").css("color", "#9ca3af");
 					if (me._taskDescCtrl) me._taskDescCtrl.set_value("");
 					me.$content.find("#inputTasks").addClass("hidden").hide();
 					me.applyFilter();
@@ -2574,9 +4216,23 @@ class QuoteListPage {
 			const $comment = me.$content.find("#commentText");
 			const txt = ($comment.val() || "").trim();
 			if (!txt) return;
+			const mentionMap = me._mentionMap || {};
+			let html = frappe.utils.escape_html ? frappe.utils.escape_html(txt) : txt;
+			Object.keys(mentionMap).forEach(nameKey => {
+				const email = mentionMap[nameKey];
+				const span = `<span class="mention" data-id="${email}" data-value="${frappe.utils.escape_html(nameKey)}" data-denotation-char="@">@${frappe.utils.escape_html(nameKey)}</span>`;
+				html = html.split("@" + nameKey).join(span);
+			});
+
 			frappe.call({
-				method: "frappe.client.insert",
-				args: { doc: { doctype: "Comment", comment_type: "Comment", reference_doctype: "Quotation", reference_name: record?.name || "", content: txt } },
+				method: "frappe.desk.form.utils.add_comment",
+				args: {
+					reference_doctype: "Quotation",
+					reference_name: record?.name || "",
+					content: html,
+					comment_email: frappe.session.user,
+					comment_by: frappe.session.user_fullname || frappe.session.user,
+				},
 				callback: (r) => {
 					if (r.message) {
 						me.detailActivities.unshift({ id: r.message.name, title: txt, type: "Comment", tab: "comments", owner: frappe.session.user, created: "Just now", status: "completed", meta: "" });
@@ -2584,11 +4240,74 @@ class QuoteListPage {
 						frappe.show_alert({ message: "Comment posted!", indicator: "green" });
 					}
 					$comment.val("");
+					me._mentionMap = {};
+					me.$content.find("#mentionDropdown").addClass("hidden").hide();
 					me.$content.find("#inputComments").addClass("hidden").hide();
 					me.applyFilter();
 				},
 				error: () => frappe.show_alert({ message: "Failed to post comment.", indicator: "red" }),
 			});
+		});
+
+
+		// ── @-mention autocomplete (comments) ──────────────
+		this.$content.on("input.qlD keyup.qlD", "#commentText", (e) => {
+			const me = this;
+			if (!me._mentionMap) me._mentionMap = {};
+			const $dd = me.$content.find("#mentionDropdown");
+			const ta = e.currentTarget;
+			const before = (ta.value || "").slice(0, ta.selectionStart);
+			const m = before.match(/@([^\s@]*)$/);
+			if (!m) { $dd.addClass("hidden").hide(); return; }
+			const q = (m[1] || "").toLowerCase();
+
+			const paint = (list) => {
+				if (!list.length) { $dd.addClass("hidden").hide(); return; }
+				$dd.html(list.slice(0, 8).map(u => {
+					const initials = (u.label || "?").split(" ").map(w => w[0]).join("").substring(0, 2).toUpperCase();
+					return `<div class="mention-item" data-email="${me.escapeAttr(u.email)}" data-name="${me.escapeAttr(u.label)}">
+						<div class="mention-avatar">${me.escapeAttr(initials)}</div>
+						<div><div class="mention-name">${me.escapeAttr(u.label)}</div><div class="mention-role">${me.escapeAttr(u.email)}</div></div>
+					</div>`;
+				}).join("")).removeClass("hidden").show();
+			};
+			const filterAndPaint = () => {
+				const users = me._mentionUsers || [];
+				const filtered = q ? users.filter(u => u.label.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) : users;
+				paint(filtered);
+			};
+
+			if (me._mentionUsers) { filterAndPaint(); }
+			else {
+				frappe.call({
+					method: "frappe.client.get_list",
+					args: { doctype: "User", filters: { enabled: 1, user_type: "System User" }, fields: ["name", "full_name"], limit_page_length: 0, order_by: "full_name asc" },
+					callback: (r) => {
+						me._mentionUsers = (r.message || []).filter(u => u.name && !["Administrator", "Guest"].includes(u.name)).map(u => ({ email: u.name, label: u.full_name || u.name }));
+						filterAndPaint();
+					},
+				});
+			}
+		});
+
+		// pick a mention → insert "@Full Name " and record email
+		this.$content.on("click.qlD", ".mention-item", (e) => {
+			const me = this;
+			const $item = $(e.currentTarget);
+			const email = $item.data("email");
+			const name = $item.data("name");
+			const $dd = me.$content.find("#mentionDropdown");
+			if (!email || !name) { $dd.addClass("hidden").hide(); return; }
+			const ta = me.$content.find("#commentText")[0];
+			const caret = ta.selectionStart;
+			const before = ta.value.slice(0, caret).replace(/@([^\s@]*)$/, "@" + name + " ");
+			const after = ta.value.slice(caret);
+			ta.value = before + after;
+			if (!me._mentionMap) me._mentionMap = {};
+			me._mentionMap[name] = email;
+			$dd.addClass("hidden").hide();
+			ta.focus();
+			ta.setSelectionRange(before.length, before.length);
 		});
 
 		$(document).off("click.qlD").on("click.qlD", (e) => {
@@ -2601,36 +4320,1392 @@ class QuoteListPage {
 	}
 
 
+
+
+
+
+	_resolveCallSP(spName, stRow = null) {
+		const me = this;
+		me._callSP = {
+			name: spName,
+			email: stRow?.email || "",
+			mobile: stRow?.mobile_no || stRow?.contact_no || "",
+		};
+		if (!spName) return;
+
+		// If both email and mobile are already filled, no further lookup needed
+		if (me._callSP.email && me._callSP.mobile) return;
+
+		const fetchEmp = (empId) => {
+			if (!empId) return;
+			frappe.call({
+				method: "frappe.client.get",
+				args: { doctype: "Employee", name: empId },
+				callback: (r2) => {
+					const emp = r2.message || {};
+					if (!me._callSP.email) me._callSP.email = emp.company_email || emp.personal_email || "";
+					if (!me._callSP.mobile) me._callSP.mobile = emp.cell_number || emp.mobile_no || "";
+				}
+			});
+		};
+
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Sales Person",
+				fields: ["name", "sales_person_name", "employee"],
+				filters: [["Sales Person", "sales_person_name", "=", spName]],
+				limit_page_length: 1,
+			},
+			callback: (r) => {
+				const sp = (r.message || [])[0];
+				if (sp?.employee) {
+					fetchEmp(sp.employee);
+				} else {
+					frappe.call({
+						method: "frappe.client.get_list",
+						args: {
+							doctype: "Sales Person",
+							fields: ["name", "employee"],
+							filters: [["Sales Person", "name", "=", spName]],
+							limit_page_length: 1,
+						},
+						callback: (r2) => {
+							const sp2 = (r2.message || [])[0];
+							if (sp2?.employee) fetchEmp(sp2.employee);
+						}
+					});
+				}
+			}
+		});
+	}
+
+	_openActivityEditModal(type, docname) {
+		const me = this;
+		if (!type || !docname) return;
+		const dtMap = { Note: "CRM Note", Call: "Call List", Appointment: "Appointment", Task: "Task" };
+		const doctype = dtMap[type];
+		if (!doctype) return;
+
+		if (type === "Note") {
+			// Check if note already exists in Quotation's notes child table or detailActivities
+			let noteDoc = (me.detailRecord?.notes || []).find((n) => String(n.name) === String(docname));
+			if (!noteDoc) {
+				const act = (me.detailActivities || []).find((a) => a.type === "Note" && String(a.id) === String(docname));
+				if (act) {
+					noteDoc = {
+						name: docname,
+						note: act.rawNote || act.title || "",
+						doctype: "CRM Note",
+					};
+				}
+			}
+			if (noteDoc) {
+				me._renderActivityEditModal(type, doctype, noteDoc);
+				return;
+			}
+			// Fallback: fetch with parent: "Quotation" to satisfy check_parent_permission
+			frappe.call({
+				method: "frappe.client.get",
+				args: { doctype, name: docname, parent: "Quotation" },
+				callback: (r) => {
+					const doc = r.message;
+					if (!doc) { frappe.show_alert({ message: "Could not load record.", indicator: "red" }); return; }
+					me._renderActivityEditModal(type, doctype, doc);
+				},
+				error: () => frappe.show_alert({ message: "Could not load record.", indicator: "red" }),
+			});
+			return;
+		}
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: { doctype, name: docname },
+			callback: (r) => {
+				const doc = r.message;
+				if (!doc) { frappe.show_alert({ message: "Could not load record.", indicator: "red" }); return; }
+				me._renderActivityEditModal(type, doctype, doc);
+			},
+			error: () => frappe.show_alert({ message: "Could not load record.", indicator: "red" }),
+		});
+	}
+
+	_renderActivityEditModal(type, doctype, doc) {
+		const me = this;
+		$("#qlActEditOverlay").remove();
+		const esc = (v) => me.escapeAttr(v == null ? "" : String(v));
+		let body = "";
+
+		if (type === "Note") {
+			body = `
+				<div class="ql-field">
+					<label class="ql-field-label">Note</label>
+					<textarea class="ql-field-input act-input" id="aeNote" rows="5" style="resize:vertical;">${esc(me._htmlToText(doc.note))}</textarea>
+				</div>`;
+		} else if (type === "Call") {
+			const opts = ["Scheduled", "Held", "Cancelled", "Not Responding"];
+			body = `
+				<div class="ql-field"><label class="ql-field-label">Subject</label>
+					<input class="ql-field-input act-input" id="aeSubject" value="${esc(doc.subject)}"></div>
+				<div class="ql-field" style="margin-top:10px;"><label class="ql-field-label">Status</label>
+					<select class="ql-field-input act-input" id="aeStatus">
+						${opts.map(o => `<option value="${o}" ${doc.status === o ? "selected" : ""}>${o}</option>`).join("")}
+					</select></div>
+				<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+					<div class="ql-field"><label class="ql-field-label">Start Date</label>
+						<input type="date" class="ql-field-input act-input" id="aeStartDate" value="${esc(doc.start_date)}"></div>
+					<div class="ql-field"><label class="ql-field-label">Start Time</label>
+						<input type="time" class="ql-field-input act-input" id="aeStartTime" value="${esc(doc.start_timing)}"></div>
+					<div class="ql-field"><label class="ql-field-label">End Date</label>
+						<input type="date" class="ql-field-input act-input" id="aeEndDate" value="${esc(doc.end_date)}"></div>
+					<div class="ql-field"><label class="ql-field-label">End Time</label>
+						<input type="time" class="ql-field-input act-input" id="aeEndTime" value="${esc(doc.end_timing)}"></div>
+				</div>
+				<div class="ql-field" style="margin-top:10px;"><label class="ql-field-label">Description</label>
+					<textarea class="ql-field-input act-input" id="aeDesc" rows="3" style="resize:vertical;">${esc(doc.description)}</textarea></div>`;
+		} else if (type === "Appointment") {
+			const dt = (doc.scheduled_time || "").replace(" ", "T").slice(0, 16);
+			body = `
+				<div class="ql-field"><label class="ql-field-label">Subject</label>
+					<input class="ql-field-input act-input" id="aeSubject" value="${esc(doc.subject)}"></div>
+				<div class="ql-field" style="margin-top:10px;"><label class="ql-field-label">Scheduled Time</label>
+					<input type="datetime-local" class="ql-field-input act-input" id="aeSched" value="${esc(dt)}"></div>
+				<div class="ql-field" style="margin-top:10px;"><label class="ql-field-label">Details</label>
+					<textarea class="ql-field-input act-input" id="aeDetails" rows="3" style="resize:vertical;">${esc(doc.customer_details)}</textarea></div>
+				<div class="ql-field" style="margin-top:10px;">
+					<label class="ql-field-label">Participants</label>
+					<div style="position:relative;">
+						<div id="aePartChips" style="margin-bottom:8px;display:flex;flex-wrap:wrap;"></div>
+						<div id="aePartTrigger" style="border:1px solid rgba(0,0,0,0.12);border-radius:8px;padding:8px 12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;background:#fff;">
+							<span id="aePartLabel" style="font-size:12px;color:#9ca3af;">Search & select participants…</span>
+							<i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+						</div>
+						<div id="aePartMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:9300;padding:6px;"></div>
+					</div>
+				</div>`;
+		} else if (type === "Task") {
+			const prio = ["Low", "Medium", "High"];
+			const end = (doc.exp_end_date || "").replace(" ", "T").slice(0, 16);
+			body = `
+				<div class="ql-field"><label class="ql-field-label">Subject</label>
+					<input class="ql-field-input act-input" id="aeSubject" value="${esc(doc.subject)}"></div>
+				<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+					<div class="ql-field"><label class="ql-field-label">Priority</label>
+						<select class="ql-field-input act-input" id="aePriority">
+							${prio.map(p => `<option value="${p}" ${doc.priority === p ? "selected" : ""}>${p}</option>`).join("")}
+						</select></div>
+					<div class="ql-field"><label class="ql-field-label">Expected End</label>
+						<input type="datetime-local" class="ql-field-input act-input" id="aeEnd" value="${esc(end)}"></div>
+				</div>
+				<div class="ql-field" style="margin-top:10px;"><label class="ql-field-label">Description</label>
+					<textarea class="ql-field-input act-input" id="aeDesc" rows="3" style="resize:vertical;">${esc(me._stripHtml(doc.description))}</textarea></div>
+				<div class="ql-field" style="margin-top:10px;">
+					<label class="ql-field-label">Assign To</label>
+					<div style="position:relative;">
+						<div id="aeTaskAssignChips" style="margin-bottom:8px;display:flex;flex-wrap:wrap;"></div>
+						<div id="aeTaskAssignTrigger" style="border:1px solid rgba(0,0,0,0.12);border-radius:8px;padding:8px 12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;background:#fff;">
+							<span id="aeTaskAssignLabel" style="font-size:12px;color:#9ca3af;">Search & select users…</span>
+							<i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+						</div>
+						<div id="aeTaskAssignMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:9300;padding:6px;"></div>
+					</div>
+				</div>`;
+		}
+
+		const $ov = $(`
+		<div id="qlActEditOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9200;display:flex;align-items:center;justify-content:center;padding:20px;">
+			<div style="background:#fff;border-radius:16px;width:100%;max-width:${type === 'Note' ? '640px' : '520px'};max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
+				<div style="padding:16px 22px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
+					<div style="font-size:15px;font-weight:700;color:#111827;">Edit ${esc(type)}</div>
+					<button id="aeClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
+				</div>
+				<div class="ql-ae-body" style="flex:1;overflow-y:auto;overflow-x:visible;padding:18px 22px;">${body}</div>
+				<div style="padding:12px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;justify-content:flex-end;gap:8px;background:#f8fafc;">
+					<button id="aeCancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;cursor:pointer;color:#374151;">Cancel</button>
+					<button id="aeSave" class="btn btn-primary" style="padding:8px 20px;"><i class="ti ti-device-floppy" style="margin-right:4px;"></i>Save</button>
+				</div>
+			</div>
+		</div>`);
+		me.$content.append($ov);
+
+		if (type === "Appointment") {
+			const pre = (Array.isArray(doc.custom_participants) ? doc.custom_participants : []).map(r => r.user).filter(Boolean);
+			me._buildParticipantsPicker({ triggerSel: "#aePartTrigger", menuSel: "#aePartMenu", labelSel: "#aePartLabel", chipsSel: "#aePartChips", preselected: pre, ns: "aeApptPart" });
+			me._floatModalMenu("#aePartTrigger", "#aePartMenu");
+		}
+		if (type === "Task") {
+			const pre = (Array.isArray(doc.custom_users) ? doc.custom_users : []).map(r => r.user).filter(Boolean);
+			me._buildParticipantsPicker({ triggerSel: "#aeTaskAssignTrigger", menuSel: "#aeTaskAssignMenu", labelSel: "#aeTaskAssignLabel", chipsSel: "#aeTaskAssignChips", preselected: pre, ns: "aeTaskAssign" });
+			me._floatModalMenu("#aeTaskAssignTrigger", "#aeTaskAssignMenu");
+		}
+
+		const close = () => $ov.remove();
+		$ov.on("click", "#aeClose, #aeCancel", close);
+		$ov.on("click", (e) => { if ($(e.target).is($ov)) close(); });
+
+		$ov.on("click", "#aeSave", () => {
+			const updates = {};
+			if (type === "Note") {
+				updates.note = $ov.find("#aeNote").val().trim().replace(/\n/g, "<br>");
+			} else if (type === "Call") {
+				updates.subject = $ov.find("#aeSubject").val().trim();
+				updates.status = $ov.find("#aeStatus").val();
+				updates.start_date = $ov.find("#aeStartDate").val();
+				updates.start_timing = $ov.find("#aeStartTime").val();
+				updates.end_date = $ov.find("#aeEndDate").val();
+				updates.end_timing = $ov.find("#aeEndTime").val();
+				updates.description = $ov.find("#aeDesc").val().trim();
+			} else if (type === "Appointment") {
+				updates.subject = $ov.find("#aeSubject").val().trim();
+				updates.scheduled_time = ($ov.find("#aeSched").val() || "").replace("T", " ");
+				updates.customer_details = $ov.find("#aeDetails").val().trim();
+			} else if (type === "Task") {
+				updates.subject = $ov.find("#aeSubject").val().trim();
+				updates.priority = $ov.find("#aePriority").val();
+				const end = $ov.find("#aeEnd").val();
+				updates.exp_end_date = end ? end.replace("T", " ") + ":00" : "";
+				updates.description = $ov.find("#aeDesc").val().trim();
+			}
+
+			const afterSave = () => {
+				frappe.show_alert({ message: `${type} updated.`, indicator: "green" });
+				close();
+				const quoteName = me.detailRecord?.name || me.selectedRecord?.id;
+				const reload = () => me.fetchDetailActivities(quoteName).then(() => me.injectDetailActivities());
+				if (type === "Note") {
+					frappe.call({
+						method: "frappe.client.get",
+						args: { doctype: "Quotation", name: quoteName },
+						callback: (r2) => { if (r2.message) me.detailRecord = r2.message; reload(); },
+						error: reload,
+					});
+				} else {
+					reload();
+				}
+			};
+
+			if (type === "Note") {
+				frappe.call({
+					method: "renewal_module.custom_module.page.quote_list.quote_list.update_crm_note",
+					args: { name: doc.name, note: updates.note },
+					callback: (r) => {
+						if (r.message) {
+							if (me.detailRecord?.notes) {
+								const nRow = me.detailRecord.notes.find((n) => String(n.name) === String(doc.name));
+								if (nRow) nRow.note = updates.note;
+							}
+							const act = (me.detailActivities || []).find((a) => a.type === "Note" && String(a.id) === String(doc.name));
+							if (act) {
+								act.rawNote = updates.note;
+								act.title = me._htmlToText(updates.note);
+							}
+							afterSave();
+						} else {
+							frappe.show_alert({ message: "Failed to update Note.", indicator: "red" });
+						}
+					},
+					error: () => frappe.show_alert({ message: "Failed to update Note.", indicator: "red" }),
+				});
+			} else if (type === "Appointment") {
+				const partSet = me.$content.find("#aePartMenu").data("selected") || new Set();
+				frappe.call({
+					method: "frappe.client.get",
+					args: { doctype: "Appointment", name: doc.name },
+					callback: (r) => {
+						const ap = r.message;
+						if (!ap) { frappe.show_alert({ message: "Could not load appointment.", indicator: "red" }); return; }
+						ap.subject = updates.subject;
+						ap.scheduled_time = updates.scheduled_time;
+						ap.customer_details = updates.customer_details;
+						ap.custom_participants = [...partSet].map(id => ({ user: id }));
+						frappe.call({
+							method: "frappe.client.save",
+							args: { doc: ap },
+							callback: (r2) => { if (r2.message) afterSave(); },
+							error: () => frappe.show_alert({ message: "Failed to update Appointment.", indicator: "red" }),
+						});
+					},
+					error: () => frappe.show_alert({ message: "Could not load appointment.", indicator: "red" }),
+				});
+			} else if (type === "Task") {
+				const assignSet = me.$content.find("#aeTaskAssignMenu").data("selected") || new Set();
+				frappe.call({
+					method: "frappe.client.get",
+					args: { doctype: "Task", name: doc.name },
+					callback: (r) => {
+						const tk = r.message;
+						if (!tk) { frappe.show_alert({ message: "Could not load task.", indicator: "red" }); return; }
+						tk.subject = updates.subject;
+						tk.priority = updates.priority;
+						tk.exp_end_date = updates.exp_end_date;
+						tk.description = updates.description;
+						tk.custom_users = [...assignSet].map(id => ({ user: id }));
+						frappe.call({
+							method: "frappe.client.save",
+							args: { doc: tk },
+							callback: (r2) => { if (r2.message) afterSave(); },
+							error: () => frappe.show_alert({ message: "Failed to update Task.", indicator: "red" }),
+						});
+					},
+					error: () => frappe.show_alert({ message: "Could not load task.", indicator: "red" }),
+				});
+			} else {
+				frappe.call({
+					method: "frappe.client.set_value",
+					args: { doctype, name: doc.name, fieldname: updates },
+					callback: (r) => { if (r.message) afterSave(); },
+					error: () => frappe.show_alert({ message: `Failed to update ${type}.`, indicator: "red" }),
+				});
+			}
+		});
+	}
+
+
+
+	_floatModalMenu(triggerSel, menuSel) {
+		const me = this;
+		const $trigger = me.$content.find(triggerSel);
+		const $menu = me.$content.find(menuSel);
+		if (!$trigger.length || !$menu.length) return;
+
+		const reposition = () => {
+			const t = $trigger[0].getBoundingClientRect();
+			$menu.css({
+				position: "fixed",
+				top: (t.bottom + 4) + "px",
+				left: t.left + "px",
+				width: t.width + "px",
+				right: "auto",
+				zIndex: 9400,
+			});
+		};
+
+		// reposition whenever the trigger is clicked (menu toggles open)
+		$trigger.on("click.floatMenu", () => setTimeout(reposition, 0));
+	}
+
+	_buildParticipantsPicker(opts) {
+		const me = this;
+		const ns = opts.ns || "qlPart";
+		const $menu = me.$content.find(opts.menuSel);
+		const $trigger = me.$content.find(opts.triggerSel);
+		const $label = me.$content.find(opts.labelSel);
+		const $chips = me.$content.find(opts.chipsSel);
+		if (!$menu.length) return;
+
+		const selected = new Set(opts.preselected || []);
+		$menu.data("selected", selected);
+
+		const loadUsers = () => {
+			if (me._mentionUsers) return Promise.resolve(me._mentionUsers);
+			return new Promise(res => frappe.call({
+				method: "frappe.client.get_list",
+				args: { doctype: "User", fields: ["name", "full_name"], filters: { enabled: 1, user_type: "System User" }, limit_page_length: 0, order_by: "full_name asc" },
+				callback: r => {
+					me._mentionUsers = (r.message || []).filter(u => !["Administrator", "Guest"].includes(u.name)).map(u => ({ email: u.name, label: u.full_name || u.name }));
+					res(me._mentionUsers);
+				},
+				error: () => { me._mentionUsers = []; res([]); },
+			}));
+		};
+		const nameFor = (id) => { const u = (me._mentionUsers || []).find(x => x.email === id); return u ? u.label : id; };
+
+		const entity = opts.entityLabel || "participant";
+		const defaultLabel = opts.defaultLabel || `Search & select ${entity}s…`;
+
+		const renderChips = () => {
+			if (!$chips.length) return;
+			if (!selected.size) { $chips.html(`<span style="font-size:11px;color:#9ca3af;">No ${entity}s selected</span>`); return; }
+			$chips.html([...selected].map(id => `
+				<span style="display:inline-flex;align-items:center;gap:5px;background:rgba(59,126,248,0.1);color:#3b7ef8;font-size:11px;font-weight:600;padding:3px 8px;border-radius:14px;margin:2px 4px 2px 0;">
+					${me.escapeAttr(nameFor(id))}
+					<i class="ti ti-x ${ns}-chip-x" data-id="${me.escapeAttr(id)}" style="cursor:pointer;font-size:12px;"></i>
+				</span>`).join(""));
+		};
+		const updateLabel = () => {
+			const n = selected.size;
+			$label.text(n ? `${n} ${entity}(s) selected` : defaultLabel).css("color", n ? "#111827" : "#9ca3af");
+		};
+		const renderMenu = (filter) => {
+			const q = (filter || "").toLowerCase();
+			const users = (me._mentionUsers || []).filter(u => !q || u.label.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+			const list = users.map(u => `
+				<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
+					<input type="checkbox" class="${ns}-cb" value="${me.escapeAttr(u.email)}" ${selected.has(u.email) ? "checked" : ""} style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
+					<span>${me.escapeAttr(u.label)} <span style="color:#9ca3af;">(${me.escapeAttr(u.email)})</span></span>
+				</label>`).join("");
+			$menu.html(`
+				<div style="position:sticky;top:0;background:#fff;padding:4px 4px 8px;z-index:2;">
+					<input type="text" class="${ns}-search ql-field-input" placeholder="Search users…" style="height:32px;font-size:12px;">
+				</div>
+				<div class="${ns}-list">${list || `<div style="padding:10px;color:#9ca3af;font-size:12px;">No users found</div>`}</div>`);
+		};
+
+		$trigger.off("click." + ns).on("click." + ns, (ev) => {
+			ev.stopPropagation();
+			const open = $menu.is(":visible");
+			$menu.toggle(!open);
+			if (!open) {
+				loadUsers().then(() => {
+					renderMenu("");
+					setTimeout(() => $menu.find("." + ns + "-search").focus(), 50);
+				});
+			}
+		});
+		$menu.off("input." + ns, "." + ns + "-search").on("input." + ns, "." + ns + "-search", function () {
+			const q = (this.value || "").toLowerCase();
+			const users = (me._mentionUsers || []).filter(u => !q || u.label.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+			$menu.find("." + ns + "-list").html(users.length
+				? users.map(u => `
+					<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
+						<input type="checkbox" class="${ns}-cb" value="${me.escapeAttr(u.email)}" ${selected.has(u.email) ? "checked" : ""} style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
+						<span>${me.escapeAttr(u.label)} <span style="color:#9ca3af;">(${me.escapeAttr(u.email)})</span></span>
+					</label>`).join("")
+				: `<div style="padding:10px;color:#9ca3af;font-size:12px;">No users found</div>`);
+		});
+		$menu.off("change." + ns, "." + ns + "-cb").on("change." + ns, "." + ns + "-cb", function () {
+			if (this.checked) selected.add(this.value); else selected.delete(this.value);
+			updateLabel(); renderChips();
+		});
+		me.$content.off("click." + ns + "chip", "." + ns + "-chip-x").on("click." + ns + "chip", "." + ns + "-chip-x", function (ev) {
+			ev.stopPropagation();
+			selected.delete($(this).data("id"));
+			updateLabel(); renderChips();
+			$menu.find("." + ns + "-cb[value='" + $.escapeSelector($(this).data("id")) + "']").prop("checked", false);
+		});
+		me.$content.off("click." + ns + "hide").on("click." + ns + "hide", (ev) => {
+			if (!$(ev.target).closest(opts.menuSel + "," + opts.triggerSel).length) $menu.hide();
+		});
+
+		loadUsers().then(() => { updateLabel(); renderChips(); });
+	}
+
+
+	// runQuoteToCofGate(record, onPass) {
+	// 	const oppId = record && record.opportunity;
+	// 	if (!oppId) { onPass(); return; }   // no linked opportunity → just proceed
+
+	// 	const quoteItemCodes = (record.items || [])
+	// 		.map((it) => it.item_code)
+	// 		.filter(Boolean);
+
+	// 	frappe.call({
+	// 		method: "frappe.client.get",
+	// 		args: { doctype: "Opportunity", name: oppId },
+	// 		callback: (r) => {
+	// 			const oppDoc = r && r.message;
+	// 			const oppItems = (oppDoc && oppDoc.items) || [];
+
+	// 			// Match opportunity items against the items being carried into this COF
+	// 			const relevantOppItems = quoteItemCodes.length
+	// 				? oppItems.filter((oi) => quoteItemCodes.includes(oi.item_code))
+	// 				: oppItems;
+
+	// 			const notClosedWon = relevantOppItems.filter((oi) => oi.sales_stage !== "Closed Won");
+
+	// 			// hard gate: every item going into this COF must be Closed Won
+	// 			if (notClosedWon.length) {
+	// 				const names = notClosedWon
+	// 					.map((oi) => oi.item_name || oi.item_code || "Item")
+	// 					.join(", ");
+	// 				frappe.throw(`Please change the sales stage to “Closed Won” for: ${names}`);
+	// 				return;
+	// 			}
+
+	// 			// ORC confirm chain
+	// 			frappe.confirm(
+	// 				"Does any item have ORC?",
+	// 				() => {   // Yes
+	// 					frappe.confirm(
+	// 						"Have you created the ORC?",
+	// 						() => onPass(),                                       // Yes → open COF wizard
+	// 						() => frappe.set_route("Form", "Opp-list", oppId)  // No  → go create ORC
+	// 					);
+	// 				},
+	// 				() => onPass()   // No ORC → open COF wizard
+	// 			);
+	// 		},
+	// 	});
+	// }
+
 	runQuoteToCofGate(record, onPass) {
+		const me = this;
 		const oppId = record && record.opportunity;
 		if (!oppId) { onPass(); return; }   // no linked opportunity → just proceed
 
-		frappe.call({
-			method: "frappe.client.get_value",
-			args: { doctype: "Opportunity", filters: { name: oppId }, fieldname: "sales_stage" },
-			callback: (sr) => {
-				const stage = sr && sr.message && sr.message.sales_stage;
+		const quoteItemCodes = (record.items || [])
+			.map((it) => it.item_code)
+			.filter(Boolean);
 
-				// hard gate: stage must be Closed Won
-				if (stage !== "Closed Won") {
-					frappe.throw("Please change the Opportunity sales stage to “Closed Won” first.");
+		frappe.call({
+			method: "frappe.client.get",
+			args: { doctype: "Opportunity", name: oppId },
+			callback: (r) => {
+				const oppDoc = r && r.message;
+				const oppItems = (oppDoc && oppDoc.items) || [];
+
+				// Match opportunity items against the items being carried into this COF
+				const relevantOppItems = quoteItemCodes.length
+					? oppItems.filter((oi) => quoteItemCodes.includes(oi.item_code))
+					: oppItems;
+
+				const notClosedWon = relevantOppItems.filter((oi) => oi.sales_stage !== "Closed Won");
+
+				const proceedToOrcChain = () => {
+					const d = new frappe.ui.Dialog({
+						title: "ORC Check",
+						fields: [{
+							fieldtype: "HTML",
+							fieldname: "orc_check_html",
+							options: `
+								<div style="padding:4px 0 12px;">
+									<div style="display:flex;align-items:flex-start;gap:10px;background:rgba(59,126,248,0.06);border:1px solid rgba(59,126,248,0.2);border-radius:10px;padding:12px 14px;margin-bottom:16px;">
+										<i class="ti ti-info-circle" style="color:#3b7ef8;font-size:16px;margin-top:1px;"></i>
+										<div style="font-size:12px;color:#1e40af;line-height:1.5;">
+											Some items may require an <strong>ORC (Order Received Confirmation)</strong> before the Customer Order Form can be created. Please confirm below.
+										</div>
+									</div>
+
+									<div style="margin-bottom:6px;font-size:12px;font-weight:600;color:#374151;">Does any item have ORC?</div>
+									<div style="display:flex;gap:8px;margin-bottom:16px;">
+										<button type="button" class="ql-orc-choice" data-choice="has-orc-yes" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;font-weight:600;color:#374151;cursor:pointer;">Yes</button>
+										<button type="button" class="ql-orc-choice" data-choice="has-orc-no" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-size:13px;font-weight:600;color:#374151;cursor:pointer;">No</button>
+									</div>
+
+									<div id="qlOrcCreatedWrap" style="display:none;">
+										<div style="margin-bottom:6px;font-size:12px;font-weight:600;color:#374151;">Have you created the ORC?</div>
+										<div style="display:flex;gap:8px;">
+											<button type="button" class="ql-orc-choice" data-choice="created-yes" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(22,163,74,0.3);background:rgba(22,163,74,0.06);font-size:13px;font-weight:600;color:#16a34a;cursor:pointer;">
+												<i class="ti ti-check" style="margin-right:5px;"></i>Yes, created
+											</button>
+											<button type="button" class="ql-orc-choice" data-choice="created-no" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(217,119,6,0.3);background:rgba(217,119,6,0.06);font-size:13px;font-weight:600;color:#d97706;cursor:pointer;">
+												<i class="ti ti-x" style="margin-right:5px;"></i>Not yet
+											</button>
+										</div>
+									</div>
+								</div>`,
+						}],
+					});
+
+					d.$wrapper.find(".modal-footer").hide();
+
+					d.$wrapper.on("click", ".ql-orc-choice", function () {
+						const choice = $(this).data("choice");
+
+						if (choice === "has-orc-no") {
+							d.hide();
+							onPass();   // No ORC → open COF wizard
+							return;
+						}
+
+						if (choice === "has-orc-yes") {
+							d.$wrapper.find("#qlOrcCreatedWrap").slideDown(150);
+							d.$wrapper.find(".ql-orc-choice[data-choice^='has-orc']").css({ opacity: 0.5, "pointer-events": "none" });
+							$(this).css({ opacity: 1, "border-color": "#3b7ef8", background: "rgba(59,126,248,0.06)" });
+							return;
+						}
+
+						if (choice === "created-yes") {
+							d.hide();
+							onPass();   // ORC created → open COF wizard
+							return;
+						}
+
+						if (choice === "created-no") {
+							d.hide();
+							me._checkOrcItemsAndOpen(oppDoc, oppId, record, onPass);
+							return;
+
+						}
+					});
+
+					d.show();
+				};
+
+
+
+				// soft gate: offer to mark items Closed Won inline, instead of blocking
+				if (!notClosedWon.length) {
+					proceedToOrcChain();
 					return;
 				}
 
-				// ORC confirm chain
-				frappe.confirm(
-					"Does any item have ORC?",
-					() => {   // Yes
-						frappe.confirm(
-							"Have you created the ORC?",
-							() => onPass(),                                       // Yes → open COF wizard
-							() => frappe.set_route("Form", "Opp-list", oppId)  // No  → go create ORC
-						);
+				// soft gate: styled dialog offering to mark items Closed Won inline
+				const itemRows = notClosedWon.map(oi => `
+					<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(0,0,0,0.06);border-radius:8px;margin-bottom:8px;background:#fff;">
+						<div style="width:30px;height:30px;border-radius:8px;background:rgba(217,119,6,0.1);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+							<i class="ti ti-package" style="font-size:14px;color:#d97706;"></i>
+						</div>
+						<div style="flex:1;min-width:0;">
+							<div style="font-size:13px;font-weight:600;color:#111827;">${frappe.utils.escape_html(oi.item_name || oi.item_code || "Item")}</div>
+							${oi.item_code ? `<div style="font-size:11px;color:#9ca3af;">${frappe.utils.escape_html(oi.item_code)}</div>` : ""}
+						</div>
+						<span style="font-size:10px;font-weight:700;color:#d97706;background:rgba(217,119,6,0.1);padding:3px 10px;border-radius:20px;white-space:nowrap;">${frappe.utils.escape_html(oi.sales_stage || "Not Set")}</span>
+					</div>`).join("");
+
+				const d = new frappe.ui.Dialog({
+					title: "Sales Stage Update Needed",
+					fields: [{
+						fieldtype: "HTML",
+						fieldname: "closed_won_html",
+						options: `
+							<div style="padding:4px 0 12px;">
+								<div style="display:flex;align-items:flex-start;gap:10px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.2);border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+									<i class="ti ti-alert-triangle" style="color:#d97706;font-size:16px;margin-top:1px;"></i>
+									<div style="font-size:12px;color:#92400e;line-height:1.5;">
+										The following item(s) are not yet marked <strong>Closed Won</strong> on the linked Opportunity. Mark them now to continue creating the Customer Order Form.
+									</div>
+								</div>
+								${itemRows}
+							</div>`,
+					}],
+					primary_action_label: "Mark as Closed Won & Continue",
+					primary_action: () => {
+						const notClosedWonKeys = new Set(notClosedWon.map(oi => oi.name || oi.item_code));
+						(oppDoc.items || []).forEach((row) => {
+							if (notClosedWonKeys.has(row.name) || notClosedWonKeys.has(row.item_code)) {
+								row.sales_stage = "Closed Won";
+							}
+						});
+						frappe.call({
+							method: "frappe.client.save",
+							args: { doc: oppDoc },
+							callback: (r2) => {
+								if (r2.message) {
+									frappe.show_alert({ message: "Sales stage updated to Closed Won.", indicator: "green" });
+									d.hide();
+									proceedToOrcChain();
+								}
+							},
+							error: () => frappe.show_alert({ message: "Failed to update sales stage. Please update it manually before proceeding.", indicator: "red" }),
+						});
 					},
-					() => onPass()   // No ORC → open COF wizard
-				);
+					secondary_action_label: "Cancel",
+					secondary_action: () => {
+						frappe.show_alert({ message: "Customer Order Form requires all items to be Closed Won.", indicator: "orange" });
+					},
+				});
+
+				d.get_primary_btn().css({ background: "#16a34a", "border-color": "#16a34a" });
+				d.show();
 			},
 		});
+	}
+
+
+	_checkOrcItemsAndOpen(oppDoc, oppId, record, onPass) {
+		const me = this;
+		const orcItems = (oppDoc.items || []).filter(it => !!it.orc);
+
+		if (!orcItems.length) {
+			frappe.msgprint({
+				title: "No ORC Items",
+				indicator: "orange",
+				message: "No items in this Opportunity are marked for ORC. There is nothing to create.",
+			});
+			return;
+		}
+
+		let existingPartners = null;   // null = not yet fetched
+		const custForPartner = record.party_name || record.customer_name || "";
+
+		const fetchExistingPartners = (cb) => {
+			if (existingPartners !== null) { cb(existingPartners); return; }
+			if (!custForPartner) { existingPartners = []; cb(existingPartners); return; }
+			frappe.call({
+				method: "frappe.client.get_list",
+				args: { doctype: "Sales Partner", filters: { customer_name: custForPartner }, fields: ["name", "partner_name", "partner_type"], limit_page_length: 20, order_by: "modified desc" },
+				callback: (r) => { existingPartners = r.message || []; cb(existingPartners); },
+				error: () => { existingPartners = []; cb(existingPartners); },
+			});
+		};
+
+		me._openInlineOrcCreation(record, oppDoc, oppId, orcItems, onPass);
+	}
+
+
+
+
+	_openInlineOrcCreation(record, oppDoc, oppId, orcItems, onPass) {
+		const me = this;
+		const state = {
+			step: 1,
+			sales_partner: "",
+			sales_partner_label: "",
+			sales_partner_type: "",
+			contact_person: "",
+			contact_person_label: "",
+			account_holder: "",
+			pan_number: "",
+			bankDetailsCache: [],
+			items: orcItems.map(it => {
+				const qty = Number(it.qty || 0);
+				const rate = Number(it.rate || 0);
+				const commissionType = it.commission_type || "Unit Rate";
+				const rateValue = Number(it.rate_value || 0);
+				return {
+					item_code: it.item_code,
+					item_name: it.item_name,
+					image: it.image,
+					qty, rate,
+					uom: it.uom || "Nos",
+					opportunity_item: it.name,
+					commission_type: commissionType,
+					rate_value: rateValue,
+				};
+			}),
+		};
+
+		// ── ADD THESE THREE LINES RIGHT HERE, BEFORE ANY *Html FUNCTIONS ──
+		let existingPartners = null;
+		const custForPartner = record.party_name || record.customer_name || "";
+		const fetchExistingPartners = (cb) => {
+			if (existingPartners !== null) { cb(existingPartners); return; }
+			if (!custForPartner) { existingPartners = []; cb(existingPartners); return; }
+			frappe.call({
+				method: "frappe.client.get_list",
+				args: { doctype: "Sales Partner", filters: { customer_name: custForPartner }, fields: ["name", "partner_name", "partner_type"], limit_page_length: 20, order_by: "modified desc" },
+				callback: (r) => { existingPartners = r.message || []; cb(existingPartners); },
+				error: () => { existingPartners = []; cb(existingPartners); },
+			});
+		};
+		// ── END ADDITION ──
+
+
+
+
+
+		const commissionAmt = (it) => it.commission_type === "Unit Rate" ? it.rate_value * it.qty : it.rate_value;
+		const totalCommission = () => state.items.reduce((s, it) => s + commissionAmt(it), 0);
+		const totalQty = () => state.items.reduce((s, it) => s + Number(it.qty || 0), 0);
+		const tdsAmount = () => {
+			const sub = totalCommission();
+			return sub > 15000 ? sub * 0.05 : 0;
+		};
+		const grandTotal = () => totalCommission() - tdsAmount();
+		const fmt = n => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+
+		const steps = [
+			{ n: 1, label: "Sales Partner", sub: "Choose partner" },
+			{ n: 2, label: "Contact & Bank", sub: "Payee details" },
+			{ n: 3, label: "Items", sub: "Commission" },
+			{ n: 4, label: "Review & Submit", sub: "Confirm & raise" },
+		];
+
+		const stepperHtml = () => `
+			<div style="display:flex;border-bottom:1px solid rgba(0,0,0,0.08);margin:-4px -4px 18px;padding:0 4px;">
+				${steps.map(s => `
+					<div style="flex:1;padding:10px 6px 12px;border-bottom:2px solid ${state.step === s.n ? "#3b7ef8" : (state.step > s.n ? "#16a34a" : "transparent")};text-align:center;">
+						<div style="font-size:12px;font-weight:700;color:${state.step === s.n ? "#3b7ef8" : (state.step > s.n ? "#16a34a" : "#9ca3af")};display:flex;align-items:center;justify-content:center;gap:5px;">
+							${state.step > s.n ? `<i class="ti ti-circle-check-filled" style="font-size:14px;"></i>` : `<span style="width:16px;height:16px;border-radius:50%;background:${state.step === s.n ? "#3b7ef8" : "#e5e7eb"};color:#fff;font-size:10px;display:inline-flex;align-items:center;justify-content:center;">${s.n}</span>`}
+							${s.label}
+						</div>
+						<div style="font-size:10px;color:#9ca3af;margin-top:2px;">${s.sub}</div>
+					</div>`).join("")}
+			</div>`;
+
+		const sidebarHtml = () => `
+	<div style="background:#f8fafc;border-radius:10px;padding:14px;font-size:12px;">
+		<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#9ca3af;margin-bottom:10px;">This ORC</div>
+		<div style="margin-bottom:8px;"><span style="color:#9ca3af;">Opportunity</span><br><strong>${me.escapeAttr(oppId)}</strong></div>
+		<div style="margin-bottom:8px;"><span style="color:#9ca3af;">Customer</span><br><strong>${me.escapeAttr(record.party_name || record.customer_name || "—")}</strong></div>
+		${state.sales_partner_label ? `<div style="margin-bottom:8px;"><span style="color:#9ca3af;">Sales Partner</span><br><strong>${me.escapeAttr(state.sales_partner_label)}</strong></div>` : ""}
+		${state.contact_person_label ? `<div style="margin-bottom:8px;"><span style="color:#9ca3af;">Contact</span><br><strong>${me.escapeAttr(state.contact_person_label)}</strong></div>` : ""}
+		<div style="border-top:1px solid rgba(0,0,0,0.06);margin-top:10px;padding-top:10px;">
+			<span style="color:#9ca3af;">ORC Items</span><br><strong>${state.items.length}</strong>
+		</div>
+		<div style="margin-top:8px;">
+			<span style="color:#9ca3af;">Total Qty</span><br><strong>${totalQty()}</strong>
+		</div>
+		<div style="margin-top:8px;">
+			<span style="color:#9ca3af;">Sub Total</span><br><strong>${fmt(totalCommission())}</strong>
+		</div>
+		<div style="margin-top:8px;">
+			<span style="color:#9ca3af;">(-) TDS @ 5%</span><br><strong style="color:#dc2626;">${fmt(tdsAmount())}</strong>
+		</div>
+		<div style="border-top:1px solid rgba(0,0,0,0.06);margin-top:8px;padding-top:8px;">
+			<span style="color:#9ca3af;">Grand Total</span><br><strong style="color:#16a34a;">${fmt(grandTotal())}</strong>
+		</div>
+	</div>`;
+
+		const spColors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];
+		const renderSpCard = (label, type, customer, owner) => {
+			const initials = (label || "?").split(" ").map(w => w[0]).join("").substring(0, 2).toUpperCase();
+			const clr = spColors[label ? label.length % spColors.length : 0];
+			return `
+	<div style="display:flex;align-items:center;gap:12px;padding:14px;border:1.5px solid #3b7ef8;background:rgba(59,126,248,0.04);border-radius:10px;">
+		<div style="width:38px;height:38px;border-radius:9px;background:${clr}1a;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;font-weight:700;color:${clr};">${me.escapeAttr(initials)}</div>
+		<div style="flex:1;min-width:0;">
+			<div style="font-size:13px;font-weight:700;color:#111827;">${me.escapeAttr(label)}</div>
+			<div style="font-size:11px;color:#9ca3af;margin-top:1px;">${me.escapeAttr(type || "Partner")}</div>
+			${customer ? `<div style="font-size:11px;color:#374151;margin-top:4px;display:flex;align-items:center;gap:4px;"><i class="ti ti-building-store" style="font-size:11px;color:#9ca3af;"></i>${me.escapeAttr(customer)}</div>` : ""}
+			${owner ? `<div style="font-size:11px;color:#374151;margin-top:2px;display:flex;align-items:center;gap:4px;"><i class="ti ti-user" style="font-size:11px;color:#9ca3af;"></i>${me.escapeAttr(owner)}</div>` : ""}
+		</div>
+		<div style="width:18px;height:18px;border-radius:50%;background:#3b7ef8;flex-shrink:0;display:flex;align-items:center;justify-content:center;">
+			<i class="ti ti-check" style="font-size:11px;color:#fff;"></i>
+		</div>
+	</div>`;
+		};
+
+		const step1Html = () => `
+	<div>
+		<div id="qlOrcExistingSpWrap" style="margin-bottom:18px;"></div>
+		<label style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#9ca3af;display:block;margin-bottom:8px;">${existingPartners && existingPartners.length ? "Or search all Sales Partners" : "Select Sales Partner"} <span style="color:#dc2626;">*</span></label>
+		<input type="text" id="qlOrcSpInput" class="ql-field-input" placeholder="Search Sales Partner…" autocomplete="off" value="${me.escapeAttr(state.sales_partner_label)}" style="width:100%;height:38px;max-width:420px;">
+		<div id="qlOrcSpDD" style="position:relative;max-width:420px;"></div>
+		<div id="qlOrcSpCardWrap" style="margin-top:16px;max-width:420px;">
+			${state.sales_partner ? renderSpCard(state.sales_partner_label, state.sales_partner_type, state.sales_partner_customer, state.sales_partner_owner) : ""}
+		</div>
+	</div>`;
+
+		const step2Html = () => `
+	<div style="max-width:480px;">
+		${state.bankDetailsCache.length ? `
+		<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:6px;">Contact Person <span style="color:#dc2626;">*</span></label>
+		<select id="qlOrcContactSelect" class="ql-field-input" style="width:100%;height:38px;margin-bottom:16px;">
+			<option value="">Select contact…</option>
+			${state.bankDetailsCache.map(b => `<option value="${me.escapeAttr(b.person)}" ${state.contact_person === b.person ? "selected" : ""}>${me.escapeAttr(b._label || b.person)}</option>`).join("")}
+		</select>
+		<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+			<div>
+				<label style="font-size:12px;color:#9ca3af;display:block;margin-bottom:4px;">Account Holder</label>
+				<div style="font-size:13px;font-weight:600;padding:9px 12px;background:#f8fafc;border-radius:6px;">${me.escapeAttr(state.account_holder) || "—"}</div>
+			</div>
+			<div>
+				<label style="font-size:12px;color:#9ca3af;display:block;margin-bottom:4px;">PAN Number</label>
+				<div style="font-size:13px;font-weight:600;padding:9px 12px;background:#f8fafc;border-radius:6px;">${me.escapeAttr(state.pan_number) || "—"}</div>
+			</div>
+		</div>
+		<button type="button" id="qlOrcAddBankBtn" style="margin-top:14px;padding:7px 14px;border-radius:6px;border:1px solid rgba(59,126,248,0.3);background:rgba(59,126,248,0.04);color:#3b7ef8;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+			<i class="ti ti-plus" style="font-size:13px;"></i> Add Another Contact
+		</button>
+		` : `
+		<div style="text-align:center;padding:28px 16px;border:2px dashed rgba(0,0,0,0.12);border-radius:10px;background:#f7f8fa;">
+			<i class="ti ti-user-off" style="font-size:26px;color:#d1d5db;display:block;margin-bottom:8px;"></i>
+			<div style="font-size:13px;font-weight:600;color:#374151;margin-bottom:4px;">No bank/contact details on file</div>
+			<div style="font-size:12px;color:#9ca3af;margin-bottom:14px;">This Sales Partner needs a payee contact before an ORC can be raised.</div>
+			<button type="button" id="qlOrcAddBankBtn" class="btn btn-primary" style="height:34px;background:#3b7ef8;border-color:#3b7ef8;">
+				<i class="ti ti-plus"></i> Add Bank &amp; Contact Details
+			</button>
+		</div>
+		`}
+	</div>`;
+
+		const step3Html = () => `
+			<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;overflow:hidden;">
+				<table style="width:100%;border-collapse:collapse;">
+					<thead><tr style="background:#f8fafc;">
+						<th style="padding:8px;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">#</th>
+						<th style="padding:8px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Item</th>
+						<th style="padding:8px;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Qty</th>
+						<th style="padding:8px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Rate/Value</th>
+						<th style="padding:8px;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Commission Type</th>
+						<th style="padding:8px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Commission Amt</th>
+					</tr></thead>
+					<tbody id="qlOrcItemsBody">
+						${state.items.map((it, i) => `
+						<tr data-idx="${i}" style="border-bottom:1px solid rgba(0,0,0,0.06);">
+							<td style="padding:8px;text-align:center;color:#9ca3af;font-size:11px;">${i + 1}</td>
+							<td style="padding:8px;">
+								<div style="display:flex;align-items:center;gap:8px;">
+									${it.image ? `<img src="${me.escapeAttr(it.image)}" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;">` : `<div style="width:32px;height:32px;border-radius:6px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;flex-shrink:0;"><i class="ti ti-package" style="font-size:14px;color:#9ca3af;"></i></div>`}
+									<div style="min-width:0;">
+										<div style="font-size:12px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">${me.escapeAttr(it.item_name || it.item_code)}</div>
+										<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(it.item_code || "")}</div>
+									</div>
+								</div>
+							</td>
+							<td style="padding:8px;text-align:center;font-size:12px;">${it.qty}</td>
+							<td style="padding:8px;text-align:right;font-size:12px;">
+								<input type="number" class="ql-orc-rate-value ql-field-input" data-idx="${i}" value="${it.rate_value}" style="width:90px;height:30px;text-align:right;font-size:12px;">
+							</td>
+							<td style="padding:8px;text-align:center;">
+								<select class="ql-orc-commission-type ql-field-input" data-idx="${i}" style="height:30px;font-size:12px;width:110px;">
+									<option value="Unit Rate" ${it.commission_type === "Unit Rate" ? "selected" : ""}>Unit Rate</option>
+									<option value="Value" ${it.commission_type === "Value" ? "selected" : ""}>Value</option>
+								</select>
+							</td>
+							<td style="padding:8px;text-align:right;font-size:12px;font-weight:700;color:#111827;" class="ql-orc-commission-amt">${fmt(commissionAmt(it))}</td>
+						</tr>`).join("")}
+					</tbody>
+				</table>
+			</div>
+			<div style="display:flex;justify-content:flex-end;margin-top:10px;">
+				<span style="font-size:12px;font-weight:600;color:#374151;">Total Commission: <span id="qlOrcTotalCommission" style="color:#16a34a;">${fmt(totalCommission())}</span></span>
+			</div>`;
+
+		const step4Html = () => `
+			<div style="max-width:560px;">
+				<div style="background:#f8fafc;border-radius:10px;padding:16px;margin-bottom:14px;">
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:13px;">
+						<div><span style="color:#9ca3af;font-size:11px;">Sales Partner</span><br><strong>${me.escapeAttr(state.sales_partner_label)}</strong></div>
+						<div><span style="color:#9ca3af;font-size:11px;">Contact Person</span><br><strong>${me.escapeAttr(state.contact_person_label)}</strong></div>
+						<div><span style="color:#9ca3af;font-size:11px;">Account Holder</span><br><strong>${me.escapeAttr(state.account_holder)}</strong></div>
+						<div><span style="color:#9ca3af;font-size:11px;">PAN Card</span><br>${state.pan_number ? `<a href="${me.escapeAttr(state.pan_number)}" target="_blank" style="font-size:13px;font-weight:700;color:#3b7ef8;text-decoration:none;">View File</a>` : `<strong style="color:#dc2626;">Not uploaded</strong>`}</div>
+					</div>
+				</div>
+				<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9ca3af;margin-bottom:8px;">${state.items.length} ORC Item(s)</div>
+				${state.items.map(it => `
+					<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(0,0,0,0.05);font-size:12px;">
+						<span>${me.escapeAttr(it.item_name || it.item_code)}</span>
+						<strong>${fmt(commissionAmt(it))}</strong>
+					</div>`).join("")}
+				<div style="display:flex;justify-content:space-between;padding-top:10px;margin-top:6px;border-top:1px solid rgba(0,0,0,0.08);font-size:14px;">
+					<strong>Sub Total</strong><strong>${fmt(totalCommission())}</strong>
+				</div>
+				<div style="display:flex;justify-content:space-between;padding-top:6px;font-size:13px;">
+					<span style="color:#dc2626;">(-) TDS @ 5%</span><span style="color:#dc2626;">${fmt(tdsAmount())}</span>
+				</div>
+				<div style="display:flex;justify-content:space-between;padding-top:10px;margin-top:6px;border-top:1px solid rgba(0,0,0,0.08);font-size:15px;">
+					<strong>Grand Total</strong><strong style="color:#16a34a;">${fmt(grandTotal())}</strong>
+				</div>
+			</div>`;
+
+		const bodyHtml = () => {
+			const content = state.step === 1 ? step1Html() : state.step === 2 ? step2Html() : state.step === 3 ? step3Html() : step4Html();
+			return `
+			<div style="display:flex;gap:20px;">
+				<div style="flex:1;min-width:0;">${content}</div>
+				<div id="qlOrcSidebar" style="width:220px;flex-shrink:0;">${sidebarHtml()}</div>
+			</div>
+			<div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;padding-top:16px;border-top:1px solid rgba(0,0,0,0.08);">
+				<span style="font-size:11px;color:#9ca3af;">Step ${state.step} of 4</span>
+				<div style="display:flex;gap:8px;">
+					${state.step > 1 ? `<button id="qlOrcBack" class="btn btn-default" type="button" style="height:34px;">Back</button>` : `<button id="qlOrcCancel" class="btn btn-default" type="button" style="height:34px;">Cancel</button>`}
+					${state.step < 4
+					? `<button id="qlOrcNext" class="btn btn-primary" type="button" style="height:34px;background:#3b7ef8;border-color:#3b7ef8;">Next</button>`
+					: `<button id="qlOrcSubmit" class="btn btn-primary" type="button" style="height:34px;background:#16a34a;border-color:#16a34a;">Create ORC</button>`}
+				</div>
+			</div>`;
+		};
+
+		const d = new frappe.ui.Dialog({
+			title: "Create ORC",
+			size: "extra-large",
+			fields: [{ fieldtype: "HTML", fieldname: "orc_wizard_html", options: `<div id="qlOrcStepper">${stepperHtml()}</div><div id="qlOrcBody">${bodyHtml()}</div>` }],
+		});
+
+		const ensureSalesPartnerUtilsLoaded = () => new Promise((resolve, reject) => {
+			if (window.renewal_module?.sales_partner_utils?.openAddBankDetailDialog) {
+				return resolve();
+			}
+			frappe.require(["/assets/renewal_module/js/issue_themes/shared/sales_partner_utils.js"], () => {
+				if (window.renewal_module?.sales_partner_utils?.openAddBankDetailDialog) {
+					resolve();
+				} else {
+					reject(new Error("sales_partner_utils not available"));
+				}
+			});
+		});
+
+		const repaint = () => {
+			d.$wrapper.find("#qlOrcStepper").html(stepperHtml());
+			d.$wrapper.find("#qlOrcBody").html(bodyHtml());
+			bindStepEvents();
+		};
+
+		const bindStepEvents = () => {
+			d.$wrapper.find("#qlOrcCancel").off("click").on("click", () => d.hide());
+			d.$wrapper.find("#qlOrcBack").off("click").on("click", () => { state.step--; repaint(); });
+			d.$wrapper.find("#qlOrcNext").off("click").on("click", () => {
+				if (state.step === 1 && !state.sales_partner) {
+					frappe.show_alert({ message: "Please select a Sales Partner.", indicator: "orange" });
+					return;
+				}
+				if (state.step === 2 && (!state.contact_person || !state.account_holder || !state.pan_number)) {
+					frappe.show_alert({ message: "Please select a Contact Person with valid bank details.", indicator: "orange" });
+					return;
+				}
+				state.step++;
+				repaint();
+			});
+			d.$wrapper.find("#qlOrcSubmit").off("click").on("click", () => submitOrc());
+
+
+			if (state.step === 1) {
+				fetchExistingPartners((rows) => {
+					const $wrap = d.$wrapper.find("#qlOrcExistingSpWrap");
+					if (!rows.length) { $wrap.html(""); return; }
+					const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];
+					$wrap.html(`
+			<label style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#9ca3af;display:block;margin-bottom:8px;">Existing Partners for ${me.escapeAttr(custForPartner)}</label>
+			<div style="display:flex;flex-direction:column;gap:8px;max-width:420px;">
+				${rows.map((row, i) => {
+						const label = row.partner_name || row.name;
+						const initials = label.split(" ").map(w => w[0]).join("").substring(0, 2).toUpperCase();
+						const clr = colors[i % colors.length];
+						const active = state.sales_partner === row.name;
+						return `
+					<div class="ql-orc-existing-sp" data-name="${me.escapeAttr(row.name)}" data-label="${me.escapeAttr(label)}" data-type="${me.escapeAttr(row.partner_type || "")}"
+						style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid ${active ? "#3b7ef8" : "rgba(0,0,0,0.08)"};background:${active ? "rgba(59,126,248,0.04)" : "#fff"};border-radius:10px;cursor:pointer;transition:.12s;">
+						<div style="width:30px;height:30px;border-radius:8px;background:${clr}1a;color:${clr};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;">${me.escapeAttr(initials)}</div>
+						<div style="flex:1;min-width:0;">
+							<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(label)}</div>
+							${row.partner_type ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(row.partner_type)}</div>` : ""}
+						</div>
+						${active ? `<i class="ti ti-circle-check-filled" style="font-size:16px;color:#3b7ef8;flex-shrink:0;"></i>` : `<i class="ti ti-circle" style="font-size:16px;color:#d1d5db;flex-shrink:0;"></i>`}
+					</div>`;
+					}).join("")}
+			</div>`);
+
+					$wrap.off("click", ".ql-orc-existing-sp").on("click", ".ql-orc-existing-sp", function () {
+						state.sales_partner = $(this).data("name");
+						state.sales_partner_label = $(this).data("label");
+						state.sales_partner_type = $(this).data("type");
+						state.sales_partner_customer = custForPartner;
+						state.sales_partner_owner = "";
+						d.$wrapper.find("#qlOrcSpInput").val("");
+						d.$wrapper.find("#qlOrcSpDD").html("");
+						d.$wrapper.find("#qlOrcSpCardWrap").html(renderSpCard(state.sales_partner_label, state.sales_partner_type, state.sales_partner_customer, state.sales_partner_owner));
+						d.$wrapper.find("#qlOrcSidebar").html(sidebarHtml());
+						$wrap.find(".ql-orc-existing-sp").each(function () {
+							const isThis = $(this).data("name") === state.sales_partner;
+							$(this).css({ "border-color": isThis ? "#3b7ef8" : "rgba(0,0,0,0.08)", background: isThis ? "rgba(59,126,248,0.04)" : "#fff" });
+							$(this).find("i").attr("class", isThis ? "ti ti-circle-check-filled" : "ti ti-circle").css("color", isThis ? "#3b7ef8" : "#d1d5db");
+						});
+
+						// reset step 2 state and re-fetch bank details for this partner
+						state.contact_person = "";
+						state.contact_person_label = "";
+						state.account_holder = "";
+						state.pan_number = "";
+						state.bankDetailsCache = [];
+
+						frappe.call({
+							method: "frappe.client.get",
+							args: { doctype: "Sales Partner", name: state.sales_partner },
+							callback: (r) => {
+								const sp = r.message;
+								const bankRows = (sp && sp.bank_details) || [];
+								if (!bankRows.length) { state.bankDetailsCache = []; return; }
+								const personNames = [...new Set(bankRows.map(b => b.person).filter(Boolean))];
+								frappe.call({
+									method: "frappe.client.get_list",
+									args: { doctype: "Contact", filters: { name: ["in", personNames] }, fields: ["name", "full_name"] },
+									callback: (cr) => {
+										const contactMap = {};
+										(cr.message || []).forEach(c => contactMap[c.name] = c.full_name || c.name);
+										state.bankDetailsCache = bankRows.map(b => ({ ...b, _label: contactMap[b.person] || b.person }));
+									},
+								});
+							},
+						});
+					});
+				});
+
+				// ...existing qlOrcSpInput search handler continues below unchanged
+				d.$wrapper.find("#qlOrcSpInput").off("input").on("input", frappe.utils.debounce(function () {
+					const q = $(this).val();
+					if (!q) { d.$wrapper.find("#qlOrcSpDD").html(""); return; }
+					frappe.call({
+						method: "frappe.client.get_list",
+						args: { doctype: "Sales Partner", filters: [["partner_name", "like", `%${q}%`]], fields: ["name", "partner_name", "partner_type", "customer_name", "owner"], limit_page_length: 15 },
+						callback: (r) => {
+							const rows = r.message || [];
+							if (!rows.length) {
+								d.$wrapper.find("#qlOrcSpDD").html(me._renderSpDropdown(q, [], {}, {}));
+								return;
+							}
+							const custNames = [...new Set(rows.map(row => row.customer_name).filter(Boolean))];
+							const ownerEmails = [...new Set(rows.map(row => row.owner).filter(Boolean))];
+
+							Promise.all([
+								custNames.length ? new Promise(res => frappe.call({
+									method: "frappe.client.get_list",
+									args: { doctype: "Customer", filters: { name: ["in", custNames] }, fields: ["name", "customer_name"], limit_page_length: custNames.length },
+									callback: (rc) => res(rc.message || []),
+									error: () => res([]),
+								})) : Promise.resolve([]),
+								ownerEmails.length ? new Promise(res => frappe.call({
+									method: "frappe.client.get_list",
+									args: { doctype: "User", filters: { name: ["in", ownerEmails] }, fields: ["name", "full_name"], limit_page_length: ownerEmails.length },
+									callback: (ru) => res(ru.message || []),
+									error: () => res([]),
+								})) : Promise.resolve([]),
+							]).then(([custRows, userRows]) => {
+								const custMap = {}; custRows.forEach(c => custMap[c.name] = c.customer_name || c.name);
+								const ownerMap = {}; userRows.forEach(u => ownerMap[u.name] = u.full_name || u.name);
+								d.$wrapper.find("#qlOrcSpDD").html(me._renderSpDropdown(q, rows, custMap, ownerMap));
+								d.$wrapper.find(".ql-orc-sp-opt")
+									.on("mouseenter", function () { $(this).css("background", "rgba(59,126,248,0.05)"); })
+									.on("mouseleave", function () { $(this).css("background", "#fff"); });
+							});
+						},
+					});
+				}, 300));
+
+				d.$wrapper.off("click", ".ql-orc-sp-opt").on("click", ".ql-orc-sp-opt", function () {
+					state.sales_partner = $(this).data("name");
+					state.sales_partner_label = $(this).data("label");
+					state.sales_partner_type = $(this).data("type");
+					state.sales_partner_customer = $(this).data("customer");
+					state.sales_partner_owner = $(this).data("owner");
+					d.$wrapper.find("#qlOrcSpInput").val(state.sales_partner_label);
+					d.$wrapper.find("#qlOrcSpDD").html("");
+					d.$wrapper.find("#qlOrcSpCardWrap").html(renderSpCard(state.sales_partner_label, state.sales_partner_type, state.sales_partner_customer, state.sales_partner_owner));
+					d.$wrapper.find("#qlOrcSidebar").html(sidebarHtml());
+
+					state.contact_person = "";
+					state.contact_person_label = "";
+					state.account_holder = "";
+					state.pan_number = "";
+					state.bankDetailsCache = [];
+
+					frappe.call({
+						method: "frappe.client.get",
+						args: { doctype: "Sales Partner", name: state.sales_partner },
+						callback: (r) => {
+							const sp = r.message;
+							const bankRows = (sp && sp.bank_details) || [];
+							if (!bankRows.length) {
+								frappe.show_alert({ message: "This Sales Partner has no bank/contact details on file.", indicator: "orange" });
+								state.bankDetailsCache = [];
+								return;
+							}
+							const personNames = [...new Set(bankRows.map(b => b.person).filter(Boolean))];
+							frappe.call({
+								method: "frappe.client.get_list",
+								args: { doctype: "Contact", filters: { name: ["in", personNames] }, fields: ["name", "full_name"] },
+								callback: (cr) => {
+									const contactMap = {};
+									(cr.message || []).forEach(c => contactMap[c.name] = c.full_name || c.name);
+									state.bankDetailsCache = bankRows.map(b => ({ ...b, _label: contactMap[b.person] || b.person }));
+								},
+							});
+						},
+					});
+				});
+
+				d.$wrapper.off("click", ".ql-orc-sp-create").on("click", ".ql-orc-sp-create", function () {
+					const prefillName = $(this).data("query") || "";
+					d.$wrapper.find("#qlOrcSpDD").html("");
+					me._openQuickCreateSalesPartner(prefillName, record.party_name || record.customer_name, (newSp) => {
+						state.sales_partner = newSp.name;
+						state.sales_partner_label = newSp.partner_name || newSp.name;
+						state.sales_partner_type = newSp.partner_type || "";
+						d.$wrapper.find("#qlOrcSpInput").val(state.sales_partner_label);
+						d.$wrapper.find("#qlOrcSpCardWrap").html(renderSpCard(state.sales_partner_label, state.sales_partner_type));
+						d.$wrapper.find("#qlOrcSidebar").html(sidebarHtml());
+
+						state.contact_person = "";
+						state.contact_person_label = "";
+						state.account_holder = "";
+						state.pan_number = "";
+						state.bankDetailsCache = [];
+						frappe.show_alert({ message: "This new partner has no bank/contact details yet — add them via the Sales Partner record before proceeding to Step 2.", indicator: "orange" });
+					});
+				});
+
+				d.$wrapper.off("click.qlOrcSpClose").on("click.qlOrcSpClose", (e) => {
+					if (!$(e.target).closest("#qlOrcSpInput, #qlOrcSpDD").length) {
+						d.$wrapper.find("#qlOrcSpDD").html("");
+					}
+				});
+			}
+
+			if (state.step === 2) {
+				d.$wrapper.find("#qlOrcContactSelect").on("change", function () {
+					const person = $(this).val();
+					const row = state.bankDetailsCache.find(b => b.person === person);
+					state.contact_person = person;
+					state.contact_person_label = row ? row._label : "";
+					state.account_holder = row ? row.person || "" : "";
+					state.pan_number = row ? row.pan_number || "" : "";
+					repaint();
+				});
+
+				d.$wrapper.find("#qlOrcAddBankBtn").on("click", () => {
+					ensureSalesPartnerUtilsLoaded()
+						.then(() => {
+							const helper = window.renewal_module?.sales_partner_utils?.openAddBankDetailDialog;
+							if (!helper) {
+								frappe.show_alert({ message: "Sales partner helper not available.", indicator: "red" });
+								return;
+							}
+							helper(state.sales_partner, (newRow) => {
+								state.bankDetailsCache.push(newRow);
+								state.contact_person = newRow.person;
+								state.contact_person_label = newRow._label;
+								state.account_holder = newRow.person || "";
+								state.pan_number = newRow.pan_number || "";
+								repaint();
+							});
+						})
+						.catch(() => {
+							frappe.show_alert({ message: "Unable to load sales partner helper.", indicator: "red" });
+						});
+				});
+			}
+
+			if (state.step === 3) {
+				const recalc = () => {
+					let total = 0;
+					state.items.forEach((it, i) => {
+						const amt = commissionAmt(it);
+						d.$wrapper.find(`tr[data-idx="${i}"] .ql-orc-commission-amt`).text(fmt(amt));
+						total += amt;
+					});
+					d.$wrapper.find("#qlOrcTotalCommission").text(fmt(total));
+				};
+				d.$wrapper.find(".ql-orc-rate-value").on("change", function () {
+					const i = $(this).data("idx");
+					state.items[i].rate_value = Number($(this).val()) || 0;
+					recalc();
+				});
+				d.$wrapper.find(".ql-orc-commission-type").on("change", function () {
+					const i = $(this).data("idx");
+					state.items[i].commission_type = $(this).val();
+					recalc();
+				});
+			}
+		};
+
+		const submitOrc = () => {
+			const orcItemRows = state.items.map(it => ({
+				item_code: it.item_code,
+				item_name: it.item_name,
+				qty: it.qty,
+				uom: it.uom,
+				description: it.description,
+				rate: it.rate,
+				base_rate: it.rate,
+				base_amount: it.rate * it.qty,
+				amount: it.rate * it.qty,
+				opportunity_item: it.opportunity_item,
+				commission_type: it.commission_type,
+				rate_value: it.rate_value,
+				commission_amount: commissionAmt(it),
+			}));
+
+			frappe.call({
+				method: "frappe.client.insert",
+				args: {
+					doc: {
+						doctype: "ORC List",
+						sales_partner: state.sales_partner,
+						opportunity_id: oppId,
+						customer_name: record.party_name || record.customer_name || oppDoc.customer_name,
+						account_holder: state.contact_person,
+						contact_person: state.contact_person,
+						pan_number: state.pan_number,
+						items: orcItemRows,
+						total_qty: totalQty(),
+						sub_total: totalCommission(),
+						tds_tax: tdsAmount(),
+						grand_total: grandTotal(),
+						balance_amount: grandTotal(),
+					},
+				},
+				callback: (r) => {
+					if (r.message) {
+						frappe.show_alert({ message: `ORC ${r.message.name} created.`, indicator: "green" });
+						d.hide();
+						onPass();
+					}
+				},
+				error: () => frappe.show_alert({ message: "Failed to create ORC. Please check required fields.", indicator: "red" }),
+			});
+		};
+
+		d.show();
+
+		bindStepEvents();
+
+		// force a scrollable body + pinned footer inside this specific dialog only
+		d.$wrapper.find(".modal-dialog").addClass("ql-orc-dialog-fix");
+		if (!$("#qlOrcDialogFixStyle").length) {
+			$("<style>", {
+				id: "qlOrcDialogFixStyle",
+				text: `
+			.ql-orc-dialog-fix { max-height: 92vh !important; margin: 4vh auto !important; }
+			.ql-orc-dialog-fix .modal-content { max-height: 92vh !important; display: flex !important; flex-direction: column !important; }
+			.ql-orc-dialog-fix .modal-body { overflow-y: auto !important; flex: 1 1 auto !important; }
+			.ql-orc-dialog-fix .modal-footer { flex-shrink: 0 !important; background: #fff !important; border-top: 1px solid rgba(0,0,0,0.08) !important; position: relative !important; z-index: 5 !important; }
+		`
+			}).appendTo("head");
+		}
+	}
+
+	_openQuickCreateSalesPartner(prefillName, customer, onCreated) {
+		const cd = new frappe.ui.Dialog({
+			title: "New Sales Partner",
+			fields: [
+				{ fieldtype: "Data", fieldname: "partner_name", label: "Partner Name", reqd: 1, default: prefillName },
+				{ fieldtype: "Select", fieldname: "partner_type", label: "Partner Type", options: "\nAgent\nDistributor\nRetailer\nDealer", default: "Agent" },
+				{ fieldtype: "Link", fieldname: "customer", label: "Customer", options: "Customer", reqd: 1, default: customer || "" },
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Link", fieldname: "territory", label: "Territory", options: "Territory" },
+			],
+			primary_action_label: "Create",
+			primary_action: (values) => {
+				if (!values.partner_name) {
+					frappe.show_alert({ message: "Partner Name is required.", indicator: "orange" });
+					return;
+				}
+				if (!values.customer_name) {
+					frappe.show_alert({ message: "Customer is required.", indicator: "orange" });
+					return;
+				}
+				frappe.call({
+					method: "frappe.client.insert",
+					args: {
+						doc: {
+							doctype: "Sales Partner",
+							partner_name: values.partner_name,
+							partner_type: values.partner_type || "Agent",
+							customer_name: values.customer_name,
+							territory: values.territory || undefined,
+						},
+					},
+					callback: (r) => {
+						if (r.message) {
+							frappe.show_alert({ message: `Sales Partner "${r.message.name}" created.`, indicator: "green" });
+							cd.hide();
+							onCreated(r.message);
+						}
+					},
+					error: () => frappe.show_alert({ message: "Failed to create Sales Partner.", indicator: "red" }),
+				});
+			},
+		});
+		cd.get_primary_btn().css({ background: "#16a34a", "border-color": "#16a34a" });
+		cd.show();
+	}
+
+	_renderSpDropdown(q, rows, custMap, ownerMap) {
+		const me = this;
+		const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];
+		const rowsHtml = rows.map((row, i) => {
+			const label = row.partner_name || row.name;
+			const initials = label.split(" ").map(w => w[0]).join("").substring(0, 2).toUpperCase();
+			const clr = colors[i % colors.length];
+			const custLabel = row.customer_name ? (custMap[row.customer_name] || row.customer_name) : "";
+			const ownerLabel = row.owner ? (ownerMap[row.owner] || row.owner) : "";
+			return `
+	<div class="ql-orc-sp-opt" data-name="${me.escapeAttr(row.name)}" data-label="${me.escapeAttr(label)}" data-type="${me.escapeAttr(row.partner_type || "")}" data-customer="${me.escapeAttr(custLabel)}" data-owner="${me.escapeAttr(ownerLabel)}"
+		style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.05);background:#fff;transition:background .12s;">
+		<div style="width:32px;height:32px;border-radius:50%;background:${clr}1a;color:${clr};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0;margin-top:1px;">${me.escapeAttr(initials)}</div>
+		<div style="flex:1;min-width:0;">
+			<div style="display:flex;align-items:center;gap:8px;">
+				<div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(label)}</div>
+				${row.partner_type ? `<span style="font-size:9px;font-weight:700;color:#6b7280;background:#f1f5f9;padding:2px 8px;border-radius:20px;white-space:nowrap;flex-shrink:0;">${me.escapeAttr(row.partner_type)}</span>` : ""}
+			</div>
+			<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:3px;">
+				${custLabel ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#6b7280;"><i class="ti ti-building-store" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(custLabel)}</span>` : ""}
+				${ownerLabel ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#6b7280;"><i class="ti ti-user" style="font-size:10px;color:#9ca3af;"></i>${me.escapeAttr(ownerLabel)}</span>` : ""}
+			</div>
+		</div>
+	</div>`;
+		}).join("");
+
+		return `
+		<div style="position:absolute;z-index:50;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.12);width:100%;max-height:300px;overflow-y:auto;margin-top:2px;">
+			${rowsHtml}
+			${!rows.length ? `<div style="padding:14px 12px;text-align:center;font-size:12px;color:#9ca3af;"><i class="ti ti-search-off" style="font-size:20px;display:block;margin-bottom:4px;"></i>No results for "${me.escapeAttr(q)}"</div>` : ""}
+			<div class="ql-orc-sp-create" data-query="${me.escapeAttr(q)}" style="padding:10px 12px;font-size:13px;font-weight:600;color:#3b7ef8;cursor:pointer;display:flex;align-items:center;gap:6px;background:rgba(59,126,248,0.04);">
+				<i class="ti ti-plus" style="font-size:14px;"></i> Create New Sales Partner${q ? ` "${me.escapeAttr(q)}"` : ""}
+			</div>
+		</div>`;
 	}
 
 	_checkItemsMatchOpportunity() {
@@ -2661,29 +5736,32 @@ class QuoteListPage {
 		const me = this;
 		const record = me.detailRecord || me.selectedRecord;
 		if (!record?.name) return;
-		me._showPdfPreviewModal(record.name);
+		const isDraft = (record.custom_status || "Draft") === "Draft" && Number(record.docstatus || 0) !== 1;
+		me._showPdfPreviewModal(record.name, isDraft);
 	}
 
-	_showPdfPreviewModal(docname) {
+	_showPdfPreviewModal(docname, isDraft) {
 		const me = this;
 		$("#qlPdfPreviewOverlay").remove();
 
-		// standard print view URL (default format, no auto-trigger print)
 		const printUrl = `/printview?doctype=Quotation&name=${encodeURIComponent(docname)}&trigger_print=0`;
-		// direct PDF download URL (default format → omit &format=)
 		const downloadUrl = `/api/method/frappe.utils.print_format.download_pdf?doctype=Quotation&name=${encodeURIComponent(docname)}`;
 
 		const $overlay = $(`
 		<div id="qlPdfPreviewOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
 			<div style="background:#fff;border-radius:14px;width:100%;max-width:880px;height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.28);overflow:hidden;">
 				<div style="padding:14px 20px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
-					<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;">
+					<div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;">
 						<i class="ti ti-file-type-pdf" style="color:#dc2626;"></i> ${me.escapeAttr(docname)}
+						${isDraft ? `<span style="font-size:10px;font-weight:700;color:#d97706;background:rgba(217,119,6,0.1);padding:3px 10px;border-radius:20px;text-transform:uppercase;letter-spacing:.04em;">Draft Preview</span>` : ""}
 					</div>
 					<div style="display:flex;gap:8px;align-items:center;">
-						<button id="qlPdfPrint" style="padding:8px 18px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-							<i class="ti ti-printer"></i> Print
-						</button>
+						${isDraft
+				? `<span style="font-size:11px;color:#9ca3af;font-style:italic;">Preview only — printing/download unlocks once this quotation is out of Draft</span>`
+				: `<button id="qlPdfPrint" style="padding:8px 18px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+									<i class="ti ti-printer"></i> Print
+								</button>`
+			}
 						<button id="qlPdfClose" style="width:32px;height:32px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;color:#6b7280;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 					</div>
 				</div>
@@ -2691,7 +5769,24 @@ class QuoteListPage {
 					<div id="qlPdfLoading" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font-size:13px;">
 						<i class="ti ti-loader-2" style="font-size:22px;margin-right:8px;animation:qlspin 1s linear infinite;"></i> Loading preview…
 					</div>
-					<iframe id="qlPdfFrame" src="${printUrl}" style="width:100%;height:100%;border:none;position:relative;z-index:1;" onload="(function(f){var l=document.getElementById('qlPdfLoading'); if(l) l.style.display='none'; try { var doc = f.contentDocument || f.contentWindow.document; var style = doc.createElement('style'); style.innerHTML = '.action-banner { display: none !important; }'; doc.head.appendChild(style); } catch(e) { console.error(e); } })(this)"></iframe>
+					<iframe id="qlPdfFrame" data-is-draft="${isDraft ? "1" : "0"}" src="${printUrl}" style="width:100%;height:100%;border:none;position:relative;z-index:1;" onload="(function(f){
+						var l=document.getElementById('qlPdfLoading'); if(l) l.style.display='none';
+						try {
+							var doc = f.contentDocument || f.contentWindow.document;
+							var style = doc.createElement('style');
+							style.innerHTML = '.action-banner { display: none !important; }';
+							doc.head.appendChild(style);
+							if (f.getAttribute('data-is-draft') === '1') {
+								var wmStyle = doc.createElement('style');
+								wmStyle.innerHTML = '.ql-draft-watermark { position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%) rotate(-35deg); font-size: 90px; font-weight: 900; font-family: sans-serif; color: rgba(220,38,38,0.18); z-index: 9999; pointer-events: none; user-select: none; white-space: nowrap; }';
+								doc.head.appendChild(wmStyle);
+								var wm = doc.createElement('div');
+								wm.className = 'ql-draft-watermark';
+								wm.innerText = 'DRAFT';
+								doc.body.appendChild(wm);
+							}
+						} catch(e) { console.error(e); }
+					})(this)"></iframe>
 				</div>
 			</div>
 		</div>
@@ -2715,7 +5810,18 @@ class QuoteListPage {
 
 	_openConnectionsDropdown(btnEl, results) {
 		const me = this;
-		$("#qlConnectionsDropdown").remove();
+		const closeDD = () => {
+			$("#qlConnectionsDropdown").remove();
+			$(document).off("click.qlConnDD");
+			$(window).off("scroll.qlConnDD");
+			$("#support-page-content").off("scroll.qlConnDD");
+			if (me._closeQlConnOnScroll) {
+				window.removeEventListener("scroll", me._closeQlConnOnScroll, true);
+				me._closeQlConnOnScroll = null;
+			}
+		};
+
+		closeDD();
 
 		const items = [];
 		(results.so || []).forEach(name => items.push({ route: "sales-order", name, icon: "ti-clipboard-check", color: "#16a34a", label: "Sales Order" }));
@@ -2753,7 +5859,7 @@ class QuoteListPage {
 		$dd.on("click", ".ql-conn-item", function () {
 			const route = $(this).data("route");
 			const name = $(this).data("name");
-			$dd.remove();
+			closeDD();
 			if (route === "sales-order") {
 				frappe.set_route("Form", "Sales Order", name);
 			} else {
@@ -2765,11 +5871,22 @@ class QuoteListPage {
 		setTimeout(() => {
 			$(document).on("click.qlConnDD", (ev) => {
 				if (!$(ev.target).closest("#qlConnectionsDropdown, #qlBtnConnections").length) {
-					$dd.remove();
-					$(document).off("click.qlConnDD");
+					closeDD();
 				}
 			});
 		}, 0);
+
+		// close on scroll so it never stays floating detached when page scrolls
+		const onScroll = (e) => {
+			if (e && e.target && $(e.target).closest("#qlConnectionsDropdown").length) {
+				return;
+			}
+			closeDD();
+		};
+		me._closeQlConnOnScroll = onScroll;
+		window.addEventListener("scroll", onScroll, true);
+		$(window).off("scroll.qlConnDD").on("scroll.qlConnDD", onScroll);
+		$("#support-page-content").off("scroll.qlConnDD").on("scroll.qlConnDD", onScroll);
 	}
 
 
@@ -2829,7 +5946,15 @@ class QuoteListPage {
 		me.selectedCustomerDoc = null;
 		me._payCombo = "";
 		me._payAfterDays = 0;
+		me._payDelDays = 0;
+		me._payCustomAdv = 0;
+		me._payCustomDel = 0;
+		me._payCustomAfter = 0;
 		me._payApproved = false;
+		me._wizardTaxAmount = 0;
+		me._wizardCustomerGstCategory = "";
+		me._wizardBillGstCategory = "";
+		me._wizardShipGstCategory = "";
 		me.itemLookupReqSeq = 0;
 		me.defaultCompanyName = "64 Network Security Pvt Ltd - TG";
 
@@ -3058,7 +6183,23 @@ class QuoteListPage {
 		});
 
 		// Attachment upload
-		me.$content.on("change.qlNew", "#qlFileInput", (e) => me.handleFiles(e.target.files));
+		me.$content.on("change.qlNew", "#qlFileInput", (e) => {
+			me.handleFiles(e.target.files);
+			$(e.target).val("");
+		});
+		me.$content.on("dragover.qlNew", "#qlUploadZone", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			$(e.currentTarget).css({ borderColor: "#3b7ef8", background: "rgba(59,126,248,0.04)" });
+		});
+		me.$content.on("dragleave.qlNew drop.qlNew", "#qlUploadZone", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			$(e.currentTarget).css({ borderColor: "rgba(0,0,0,0.14)", background: "#f7f8fa" });
+			if (e.type === "drop" && e.originalEvent?.dataTransfer?.files) {
+				me.handleFiles(e.originalEvent.dataTransfer.files);
+			}
+		});
 
 		// Submit
 		me.$content.on("click.qlNew", "#qlSubmitForm", () => me.submitWizard());
@@ -3070,12 +6211,36 @@ class QuoteListPage {
 		}
 		me.loadCompanyAddresses(me.$content.find("#qlFCompany").val().trim());
 
+		// Pre-fill Valid Till (default: present date + 7 days)
+		if (!me.$content.find("#qlFValidTill").val().trim()) {
+			const today = frappe.datetime ? frappe.datetime.get_today() : new Date().toISOString().slice(0, 10);
+			const defaultValidTill = frappe.datetime
+				? String(frappe.datetime.add_days(today, 7)).slice(0, 10)
+				: (() => {
+					const d = new Date();
+					d.setDate(d.getDate() + 7);
+					const y = d.getFullYear();
+					const m = String(d.getMonth() + 1).padStart(2, "0");
+					const day = String(d.getDate()).padStart(2, "0");
+					return `${y}-${m}-${day}`;
+				})();
+			me.$content.find("#qlFValidTill").val(defaultValidTill);
+		}
+
 		// Prefill from a source Opportunity (set by opp-list "Create → Quotation")
+		// me.fromOpportunity = "";
+		// if (frappe._quoteFromOpportunity) {
+		// 	const oppId = frappe._quoteFromOpportunity;
+		// 	frappe._quoteFromOpportunity = null;
+		// 	me.prefillFromOpportunity(oppId);
+		// }
 		me.fromOpportunity = "";
 		if (frappe._quoteFromOpportunity) {
-			const oppId = frappe._quoteFromOpportunity;
+			const payload = frappe._quoteFromOpportunity;
 			frappe._quoteFromOpportunity = null;
-			me.prefillFromOpportunity(oppId);
+			const oppId = (payload && typeof payload === "object") ? payload.opportunity : payload;
+			const selectedItems = (payload && typeof payload === "object" && Array.isArray(payload.items)) ? payload.items : null;
+			me.prefillFromOpportunity(oppId, selectedItems);
 		}
 		// default terms & conditions
 		if (!me.$content.find("#qlFTerms").val().trim()) {
@@ -3086,8 +6251,7 @@ class QuoteListPage {
 	}
 
 	// ── Prefill the wizard from an Opportunity ──────────────
-	// ── Prefill the wizard from an Opportunity ──────────────
-	prefillFromOpportunity(oppId) {
+	prefillFromOpportunity(oppId, selectedItems) {
 		const me = this;
 		if (!oppId) return;
 		me.fromOpportunity = oppId;
@@ -3112,8 +6276,28 @@ class QuoteListPage {
 				// Customer Address — keep the opportunity's address if it has one
 				if (opp.customer_address) me.$content.find("#qlFAddress").val(opp.customer_address);
 
+				// Valid Till — keep the opportunity's valid_till if it has one
+				if (opp.valid_till) me.$content.find("#qlFValidTill").val(String(opp.valid_till).slice(0, 10));
+
+				// Delivery Timelines & Customer Note — keep from opportunity if present
+				if (opp.delivery_timelines) me.$content.find("#qlFDeliveryTimelines").val(opp.delivery_timelines);
+				if (opp.customer_note) me.$content.find("#qlFCustomerNote").val(opp.customer_note);
+
 				// ── Items → wizard items ──────────────────────────
-				const items = Array.isArray(opp.items) ? opp.items : [];
+				// ── Items → wizard items ──────────────────────────
+				const allOppItems = Array.isArray(opp.items) ? opp.items : [];
+				// Filter to only the items the person checked in the opp-list popup.
+				// Match by the Opportunity Item child row name (most reliable), falling
+				// back to item_code if a row name isn't present.
+				let items = allOppItems;
+				if (Array.isArray(selectedItems) && selectedItems.length) {
+					const selectedNames = new Set(selectedItems.map(it => it.name).filter(Boolean));
+					const selectedCodes = new Set(selectedItems.map(it => it.item_code).filter(Boolean));
+					items = allOppItems.filter(it =>
+						(it.name && selectedNames.has(it.name)) ||
+						(!it.name && it.item_code && selectedCodes.has(it.item_code))
+					);
+				}
 
 				// DEBUG: what the opportunity actually returned
 				console.log("RAW opp.items:", JSON.stringify(
@@ -3179,16 +6363,69 @@ class QuoteListPage {
 					me.$content.find("#qlFCustomer").val(opp.customer_name || party);
 				}
 
-				// Carry sales team from opportunity
+				// Carry sales team from opportunity — fetch mobile/email per sales person (same lookup as fillSpCard)
 				const oppSalesTeam = Array.isArray(opp.sales_team) ? opp.sales_team : [];
-				me._quoteSalesTeam = oppSalesTeam.map(st => ({
+				me._quoteSalesTeam = oppSalesTeam.map(st => ({   // set a plain fallback immediately in case the async fetch is slow
 					sales_person: st.sales_person,
+					sales_person_name: st.sales_person_name || st.sales_person,
 					allocated_percentage: st.allocated_percentage || 100,
+					allocated_amount: st.allocated_amount || 0,
+					incentives: st.incentives || 0,
+					commission_rate: st.commission_rate || 0,
+					contact_no: "",
+					mobile_no: "",
+					email: "",
 				}));
-				// also fill the salesperson display field if you have one
+
 				if (oppSalesTeam.length) {
-					const sp = oppSalesTeam[0];
-					me.$content.find("#qlFSalesperson").val(sp.sales_person || "").attr("data-docname", sp.sales_person || "");
+					const sp0 = oppSalesTeam[0];
+					me.$content.find("#qlFSalesperson").val(sp0.sales_person_name || sp0.sales_person || "").attr("data-docname", sp0.sales_person || "");
+
+					Promise.all(oppSalesTeam.map(st => new Promise((resolve) => {
+						const spId = st.sales_person || "";
+						if (!spId) { resolve({ ...st, mobile_no: "", email: "" }); return; }
+						frappe.call({
+							method: "frappe.client.get",
+							args: { doctype: "Sales Person", name: spId },
+							callback: (rSP) => {
+								const spDoc = rSP.message || {};
+								if (spDoc.email_id || spDoc.email) {
+									resolve({ ...st, mobile_no: spDoc.mobile_no || spDoc.mobile || "", email: spDoc.email_id || spDoc.email || "" });
+									return;
+								}
+								const empId = spDoc.employee || "";
+								if (!empId) { resolve({ ...st, mobile_no: "", email: "" }); return; }
+								frappe.call({
+									method: "frappe.client.get",
+									args: { doctype: "Employee", name: empId },
+									callback: (rEmp) => {
+										const emp = rEmp.message || {};
+										resolve({
+											...st,
+											mobile_no: emp.cell_number || emp.mobile_no || "",
+											email: emp.company_email || emp.personal_email || "",
+										});
+									},
+									error: () => resolve({ ...st, mobile_no: "", email: "" }),
+								});
+							},
+							error: () => resolve({ ...st, mobile_no: "", email: "" }),
+						});
+					}))).then((rows) => {
+						me._quoteSalesTeam = rows.map(st => ({
+							sales_person: st.sales_person,
+							sales_person_name: st.sales_person_name || st.sales_person,
+							allocated_percentage: st.allocated_percentage || 100,
+							allocated_amount: st.allocated_amount || 0,
+							incentives: st.incentives || 0,
+							commission_rate: st.commission_rate || 0,
+							contact_no: st.mobile_no || "",
+							mobile_no: st.mobile_no || "",
+							email: st.email || "",
+						}));
+						// also mirror into the visible salesperson card so the fields aren't blank if the user checks
+						if (rows[0]) me.fillSpCard(rows[0].sales_person_name || rows[0].sales_person, rows[0].email, rows[0].mobile_no);
+					});
 				}
 			},
 		});
@@ -3204,7 +6441,7 @@ class QuoteListPage {
 					<div style="width:52px;height:52px;border-radius:50%;background:rgba(220,38,38,0.08);border:2px solid rgba(220,38,38,0.15);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;">
 						<i class="ti ti-trash" style="font-size:22px;color:#dc2626;"></i>
 					</div>
-					<div style="font-family:'Syne',sans-serif;font-size:16px;font-weight:700;color:#111827;margin-bottom:8px;">Remove Item?</div>
+					<div style="font-size:16px;font-weight:700;color:#111827;margin-bottom:8px;">Remove Item?</div>
 					<div style="font-size:13px;color:#6b7280;line-height:1.6;">Are you sure you want to remove<br><strong style="color:#111827;">${this.escapeAttr(itemName)}</strong>?</div>
 				</div>
 				<div style="display:flex;gap:10px;padding:20px 24px 24px;">
@@ -3234,6 +6471,7 @@ class QuoteListPage {
 			args: { doctype: "Customer", name: customerDocname },
 			callback: (r) => {
 				const doc = r.message || {};
+				me._wizardCustomerGstCategory = doc.gst_category || "";
 				const companyVal = doc.company || me.defaultCompanyName || "";
 
 				if (companyVal && !opts.skipCompany) {
@@ -3346,6 +6584,7 @@ class QuoteListPage {
 				],
 				limit_page_length: 50,
 				order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
+
 			},
 			callback: (r) => cb((r.message || []).map(a => ({
 				name: a.name,
@@ -3405,7 +6644,7 @@ class QuoteListPage {
                 <i class="ti ${slot.icon}" style="font-size:18px;"></i>
             </div>
             <div style="flex:1;min-width:0;">
-                <div style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(addr.name)}${badges}</div>
+                <div style="font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(addr.name)}${badges}</div>
                 ${addr.line1 ? `<div style="font-size:12px;color:#374151;margin-top:4px;">${me.escapeAttr(addr.line1)}</div>` : ""}
                 ${addr.line2 ? `<div style="font-size:12px;color:#374151;margin-top:2px;">${me.escapeAttr(addr.line2)}</div>` : ""}
                 ${cityLine ? `<div style="font-size:12px;color:#6b7280;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-building-community" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(cityLine)}</div>` : ""}
@@ -3447,7 +6686,7 @@ class QuoteListPage {
     <div id="qlAddrPickerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
         <div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
             <div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
-                <div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${slot.icon}" style="color:${slot.accent};"></i> Select ${me.escapeAttr(slot.label)}</div>
+                <div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${slot.icon}" style="color:${slot.accent};"></i> Select ${me.escapeAttr(slot.label)}</div>
                 <button id="qlAddrPickerClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
             </div>
             <div style="flex:1;overflow-y:auto;padding:16px 22px;">${rows}</div>
@@ -3552,6 +6791,7 @@ class QuoteListPage {
 		if (n === 1) {
 			if (!me.$content.find("#qlFSubject").val().trim()) { frappe.msgprint("Please enter a Subject."); return false; }
 			if (!me.$content.find("#qlFCustomer").val().trim()) { frappe.msgprint("Please select a Customer."); return false; }
+			if (!me.$content.find("#qlFValidTill").val().trim()) { frappe.msgprint("Please select a Valid Till date."); return false; }
 		}
 		return true;
 	}
@@ -3635,7 +6875,7 @@ class QuoteListPage {
 						data-docname="${me.escapeAttr(row.name)}"
 						data-email="${me.escapeAttr(row.email_id || "")}"
 						data-mobile="${me.escapeAttr(row.mobile_no || "")}">
-						<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:11px;font-weight:700;flex-shrink:0;">${av}</div>
+						<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;">${av}</div>
 						<div style="flex:1;min-width:0;">
 							<div style="font-size:12px;font-weight:500;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(label)}</div>
 							${sub && sub !== label ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(sub)}</div>` : ""}
@@ -3673,7 +6913,7 @@ class QuoteListPage {
 		<div class="${itemClass.replace(".", "")}" style="display:flex;align-items:flex-start;gap:10px;padding:9px 12px;cursor:pointer;transition:0.12s;"
 			data-label="${me.escapeAttr(label)}"
 			data-docname="${me.escapeAttr(row.name)}">
-			<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:11px;font-weight:700;flex-shrink:0;margin-top:1px;">${av}</div>
+			<div style="width:28px;height:28px;border-radius:50%;background:rgba(59,126,248,0.12);color:#3b7ef8;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;margin-top:1px;">${av}</div>
 			<div style="flex:1;min-width:0;">
 				<div style="font-size:12px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(label)}</div>
 				${meta.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:3px;font-size:10px;color:#6b7280;">${meta.join("")}</div>` : ""}
@@ -3767,11 +7007,11 @@ class QuoteListPage {
 			const clr = colors[idx % colors.length];
 			const isPoc = (idx === me.wizardPocIndex);
 			return `<div style="background:${isPoc ? "rgba(59,126,248,0.05)" : "#fff"};border:${isPoc ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.09)"};border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);position:relative;">
-				<div style="position:relative;width:42px;height:42px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:${clr};flex-shrink:0;">${av}
+				<div style="position:relative;width:42px;height:42px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;color:${clr};flex-shrink:0;">${av}
 					${isPoc ? `<span style="position:absolute;bottom:-1px;right:-1px;width:13px;height:13px;border-radius:50%;background:#3b7ef8;border:2px solid #fff;"></span>` : ""}
 				</div>
 				<div style="flex:1;min-width:0;">
-					<div style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(c.name || "—")}</div>
+					<div style="font-size:14px;font-weight:600;color:#111827;">${me.escapeAttr(c.name || "—")}</div>
 					${c.email ? `<div style="font-size:12px;color:#3b7ef8;margin-top:4px;display:flex;align-items:center;gap:6px;"><i class="ti ti-mail" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(c.email)}</div>` : ""}
 					${c.phone ? `<div style="font-size:12px;color:#374151;margin-top:3px;display:flex;align-items:center;gap:6px;"><i class="ti ti-device-mobile" style="font-size:13px;color:#9ca3af;"></i>${me.escapeAttr(c.phone)}</div>` : ""}
 					${c.role ? `<div style="display:inline-flex;align-items:center;margin-top:6px;padding:2px 8px;border-radius:20px;background:rgba(59,126,248,0.08);font-size:10px;font-weight:600;color:#3b7ef8;">${me.escapeAttr(c.role)}</div>` : ""}
@@ -3787,20 +7027,22 @@ class QuoteListPage {
 
 	openContactPickerPopup() {
 		const me = this;
-		const contacts = (me.selectedCustomerDoc && me.selectedCustomerDoc.contacts) || [];
+		const allContacts = (me.selectedCustomerDoc && me.selectedCustomerDoc.contacts) || [];
+		const addedDocnames = new Set((me.wizardContacts || []).map(c => c.docname).filter(Boolean));
+		const contacts = allContacts.filter(c => !c.docname || !addedDocnames.has(c.docname));
 		$("#qlConPickerOverlay").remove();
 		const $overlay = $(`
 		<div id="qlConPickerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 				<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
-					<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-user-plus" style="color:#3b7ef8;"></i> Add Contact</div>
+					<div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-user-plus" style="color:#3b7ef8;"></i> Add Contact</div>
 					<button id="qlConPickerClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 				</div>
 				<div style="flex:1;overflow-y:auto;padding:16px 22px;" id="qlConPickerBody">
 					${contacts.length
 				? contacts.map((c, ci) => `
 							<div class="ql-con-pick-item" data-ci="${ci}" style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid rgba(0,0,0,0.08);border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:8px;">
-								<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name || "?")[0].toUpperCase()}</div>
+								<div style="width:36px;height:36px;border-radius:50%;background:rgba(59,126,248,0.12);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#3b7ef8;flex-shrink:0;">${(c.name || "?")[0].toUpperCase()}</div>
 								<div style="flex:1;min-width:0;">
 									<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(c.name)}</div>
 									${c.role ? `<div style="font-size:11px;color:#6b7280;">${me.escapeAttr(c.role)}</div>` : ""}
@@ -3886,7 +7128,7 @@ class QuoteListPage {
 				<tbody>${filtered.map(item => `
 					<tr data-rid="${item.id}" class="${selected.has(item.id) ? "ql-r-selected" : ""}" style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
 						<td style="padding:12px;"><input type="checkbox" ${selected.has(item.id) ? "checked" : ""} style="accent-color:#3b7ef8;width:15px;height:15px;cursor:pointer;"></td>
-						<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:#3b7ef8;font-family:Syne,sans-serif;">${me.escapeAttr(item.renewId || item.name)}</span></td>
+						<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:#3b7ef8;">${me.escapeAttr(item.renewId || item.name)}</span></td>
 						<td style="padding:12px;"><span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name || item.name)}</span></td>
 						<td style="padding:12px;"><span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;"><i class="ti ti-calendar-due" style="font-size:11px;"></i>${item.end_date || "—"}</span></td>
 					</tr>`).join("")}
@@ -3900,7 +7142,7 @@ class QuoteListPage {
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 				<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:flex-start;justify-content:space-between;">
 					<div>
-						<div style="font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${icon}" style="color:${iconColor};"></i>${title}</div>
+						<div style="font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${icon}" style="color:${iconColor};"></i>${title}</div>
 						<div style="font-size:11px;color:#9ca3af;margin-top:3px;">${isRenewal ? "Select from customer renewals" : "Search and select from item catalogue"}</div>
 					</div>
 					<button id="qlItemPopupClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
@@ -4047,7 +7289,7 @@ class QuoteListPage {
 		</div>
 		<div class="ql-ic-field" style="width:150px;">
 			<label class="ql-ic-label">Sell Amt</label>
-			<div class="ql-ic-sa ql-sa-cell" style="white-space:nowrap;">₹${fmtINR(sa)}</div>
+			<div class="ql-ic-sa ql-sa-cell" style="white-space:nowrap;border:1px solid rgba(0,0,0,0.10);border-radius:6px;padding:0 8px;height:32px;display:flex;align-items:center;justify-content:flex-end;background:#fff;width:100%;box-sizing:border-box;">₹${fmtINR(sa)}</div>
 		</div>
 
 		<div class="ql-ic-field" style="width:34px;align-items:center;margin-left:auto;">
@@ -4176,7 +7418,7 @@ class QuoteListPage {
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 				<div style="padding:16px 20px 12px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
 					<div>
-						<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-align-left" style="color:#3b7ef8;"></i> Description</div>
+						<div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-align-left" style="color:#3b7ef8;"></i> Description</div>
 						<div style="font-size:11px;color:#9ca3af;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:560px;">${me.escapeAttr(itemName)}</div>
 					</div>
 					<button id="qlDescClose" style="width:28px;height:28px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
@@ -4256,22 +7498,48 @@ class QuoteListPage {
 
 	handleFiles(files) {
 		const me = this;
+		if (!files || !files.length) return;
 		[...files].forEach(f => {
+			const exists = me.wizardFiles.some(existing => existing.name === f.name && existing.size === f.size);
+			if (exists) return;
 			me.wizardFiles.push(f);
 			const ext = f.name.split(".").pop().toLowerCase();
-			const imap = { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo" };
+			const imap = { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo", jpeg: "ti-photo" };
 			me.$content.find("#qlAttPreview").append(`
-				<div class="ql-att-item" data-fname="${me.escapeAttr(f.name)}">
+				<div class="ql-att-item" data-fname="${me.escapeAttr(f.name)}" style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:8px;">
 					<i class="ti ${imap[ext] || "ti-file"}" style="font-size:18px;color:#3b7ef8;flex-shrink:0;"></i>
-					<span style="font-size:11px;font-weight:500;color:#111827;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${me.escapeAttr(f.name)}</span>
+					<span style="font-size:11px;font-weight:500;color:#111827;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${me.escapeAttr(f.name)}">${me.escapeAttr(f.name)}</span>
 					<i class="ti ti-x" style="font-size:13px;color:#9ca3af;cursor:pointer;flex-shrink:0;" data-del-file="${me.escapeAttr(f.name)}"></i>
 				</div>`);
 		});
-		me.$content.on("click.qlNew", "[data-del-file]", function () {
+		me.$content.off("click.qlNewDel", "[data-del-file]").on("click.qlNewDel", "[data-del-file]", function () {
 			const name = $(this).data("delFile");
 			me.wizardFiles = me.wizardFiles.filter(f => f.name !== name);
 			$(this).closest(".ql-att-item").remove();
 		});
+	}
+
+	async uploadWizardFiles(doctype, docname) {
+		const me = this;
+		if (!me.wizardFiles || !me.wizardFiles.length) return;
+		for (const file of me.wizardFiles) {
+			try {
+				const formData = new FormData();
+				formData.append("file", file, file.name);
+				formData.append("is_private", 1);
+				formData.append("doctype", doctype);
+				formData.append("docname", docname);
+				formData.append("folder", "Home/Attachments");
+
+				await fetch("/api/method/upload_file", {
+					method: "POST",
+					headers: { "X-Frappe-CSRF-Token": frappe.csrf_token },
+					body: formData,
+				});
+			} catch (err) {
+				console.error("Failed to upload wizard attachment:", file.name, err);
+			}
+		}
 	}
 
 
@@ -4289,7 +7557,7 @@ class QuoteListPage {
 			<div style="background:#fff;border-radius:16px;width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 				<div style="padding:16px 20px 12px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
 					<div>
-						<div style="font-family:Syne,sans-serif;font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-align-left" style="color:#3b7ef8;"></i> Edit Description</div>
+						<div style="font-size:15px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ti-align-left" style="color:#3b7ef8;"></i> Edit Description</div>
 						<div style="font-size:11px;color:#9ca3af;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:560px;">${me.escapeAttr(itemName)}</div>
 					</div>
 					<button id="qlDIDescClose" style="width:28px;height:28px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
@@ -4333,6 +7601,7 @@ class QuoteListPage {
 								me.detailRecord = r2.message;
 								me.injectDetailItems();   // re-render cards
 								frappe.show_alert({ message: "Description updated.", indicator: "green" });
+								me.fetchDetailAuditLog(record.name).then(() => me.injectDetailAuditLog());
 							}
 							close();
 						},
@@ -4353,9 +7622,17 @@ class QuoteListPage {
 			method: "frappe.client.get_value",
 			args: { doctype: "Customer", filters: { name: customer }, fieldname: "tax_category" },
 			callback: (rc) => {
+				// SEZ / Overseas → never show tax, never repaint breakdown
+				const effCat = String(me._wizardCustomerGstCategory || me._wizardBillGstCategory || "").toLowerCase();
+				if (effCat === "sez" || effCat === "overseas") {
+					me._quoteTaxCategory = "";
+					me.$content.find("#qlFTaxes").val("");
+					me._wizardTaxAmount = 0;
+					me.$content.find("#qlTaxBreakdown").hide().empty();
+					return;
+				}
 				me._quoteTaxCategory = (rc.message && rc.message.tax_category) || "";
 				if (me._quoteTaxCategory) me.$content.find("#qlFTaxCategory").val(me._quoteTaxCategory);
-				// if a template is already set, show its breakdown
 				const tpl = me.$content.find("#qlFTaxes").val().trim();
 				if (tpl) me.renderTaxBreakdown(tpl);
 			},
@@ -4366,7 +7643,7 @@ class QuoteListPage {
 	renderTaxBreakdown(templateName) {
 		const me = this;
 		const $box = me.$content.find("#qlTaxBreakdown");
-		if (!templateName) { $box.hide().empty(); return; }
+		if (!templateName) { me._wizardTaxAmount = 0; $box.hide().empty(); return; }
 
 		// Net total of items (taxable value)
 		const netTotal = (me.wizardItems || []).reduce((s, it) =>
@@ -4377,7 +7654,7 @@ class QuoteListPage {
 			args: { doctype: "Sales Taxes and Charges Template", name: templateName },
 			callback: (r) => {
 				const taxes = (r.message && r.message.taxes) || [];
-				if (!taxes.length) { $box.hide().empty(); return; }
+				if (!taxes.length) { me._wizardTaxAmount = 0; $box.hide().empty(); return; }
 
 				const fmt = n => "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -4409,6 +7686,8 @@ class QuoteListPage {
 				}).join("");
 
 				const grandTotal = netTotal + cumulativeTax;
+				me._wizardTaxAmount = cumulativeTax;   // capture for payment schedule
+				if (me._payCombo) me.renderPaymentScheduleFromCombo();
 
 				$box.html(`
 					<div style="font-size:13px;font-weight:600;color:#111827;margin-bottom:10px;">Sales Taxes and Charges</div>
@@ -4434,7 +7713,7 @@ class QuoteListPage {
 						</table>
 					</div>`).show();
 			},
-			error: () => $box.hide().empty(),
+			error: () => { me._wizardTaxAmount = 0; $box.hide().empty(); },
 		});
 	}
 	// Determine tax category + template from billing address GST state (like standard)
@@ -4518,8 +7797,23 @@ class QuoteListPage {
 
 		frappe.call({
 			method: "frappe.client.get_value",
-			args: { doctype: "Address", filters: { name: billAddr }, fieldname: ["gst_state_number", "gstin"] },
+			args: { doctype: "Address", filters: { name: billAddr }, fieldname: ["gst_state_number", "gstin", "gst_category"] },
 			callback: (ra) => {
+				me._wizardBillGstCategory = (ra.message && ra.message.gst_category) || "";
+
+				// SEZ / Overseas → no GST: clear category, template, and breakdown
+				const effCat = String(me._wizardBillGstCategory || me._wizardCustomerGstCategory || "").toLowerCase();
+				if (effCat === "sez" || effCat === "overseas") {
+					me._quoteTaxCategory = "";
+					me.$content.find("#qlFTaxCategory").val(me._wizardBillGstCategory || "");
+					me.$content.find("#qlFTaxes").val("");
+					me._wizardTaxAmount = 0;
+					me.$content.find("#qlTaxBreakdown").hide().empty();
+					if (me._payCombo) me.renderPaymentScheduleFromCombo();
+					return;
+				}
+
+				if (me._payCombo) me.renderPaymentScheduleFromCombo();
 				const custCode = me._gstStateCode(ra.message);
 				console.log("  customer GST code:", custCode, ra.message);
 				if (!custCode) { console.log("  → no customer GST code, abort"); return; }
@@ -4646,13 +7940,909 @@ class QuoteListPage {
 
 	_payComboConfig() {
 		return {
-			i: { adv: 100, del: 0, after: 0, permission: false },
-			ii: { adv: 0, del: 100, after: 0, permission: false },
-			iii: { adv: 50, del: 25, after: 25, permission: true },
-			iv: { adv: 50, del: 50, after: 0, permission: false },
-			v: { adv: 0, del: 0, after: 100, permission: true },
-			vi: { adv: 0, del: 50, after: 50, permission: true },
+			adv100: { adv: 100, del: 0, after: 0, permission: false },
+			del100: { adv: 0, del: 100, after: 0, permission: false },
+			adv50del50: { adv: 50, del: 50, after: 0, permission: false },
+			custom: { adv: 0, del: 0, after: 0, permission: false, custom: true },
 		};
+	}
+
+	_payNeedsApproval(v) {
+		if (!v) return false;
+		if (v.isCustom) return true;
+		if (Number(v.adv) === 50 && Number(v.del) === 50 && Number(v.delDays || 0) > 15) {
+			return true;
+		}
+		return false;
+	}
+
+	_detailPayNeedsApproval(v) {
+		if (!v) return false;
+		if (v.isCustom) return true;
+		if (Number(v.adv) === 50 && Number(v.del) === 50 && Number(v.delDays || 0) > 15) {
+			return true;
+		}
+		return false;
+	}
+
+	_updatePayApprovalUI() {
+		const me = this;
+		const v = me._payTermValues();
+		const needsApproval = me._payNeedsApproval(v);
+		const $wrap = me.$content.find("#qlPayApprovalWrap");
+		if ($wrap.length) $wrap.css("display", needsApproval ? "block" : "none");
+	}
+
+
+	// Resolve the active payment-term values from combo + editable state.
+	// advDays is always 0 (not editable). delDays / afterDays come from state.
+	// For "custom", percentages come from state too.
+	_payTermValues() {
+		const me = this;
+		const cfg = me._payComboConfig()[me._payCombo] || {};
+		const isCustom = !!cfg.custom;
+		const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+		return {
+			isCustom,
+			permission: !!cfg.permission,
+			adv: isCustom ? num(me._payCustomAdv) : num(cfg.adv),
+			del: isCustom ? num(me._payCustomDel) : num(cfg.del),
+			after: isCustom ? num(me._payCustomAfter) : num(cfg.after),
+			advDays: 0,
+			delDays: num(me._payDelDays, 0),
+			afterDays: num(me._payAfterDays, 0),
+		};
+	}
+
+	// Detail-view resolver: active values from combo + detail editable state.
+	_detailPayTermValues() {
+		const me = this;
+		const cfg = me._payComboConfig()[me._detailPayCombo] || {};
+		const isCustom = !!cfg.custom;
+		const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+		return {
+			isCustom,
+			permission: !!cfg.permission,
+			adv: isCustom ? num(me._detailCustAdv) : num(cfg.adv),
+			del: isCustom ? num(me._detailCustDel) : num(cfg.del),
+			after: isCustom ? num(me._detailCustAfter) : num(cfg.after),
+			advDays: 0,
+			delDays: num(me._detailDelDays, 0),
+			afterDays: num(me._detailPayDays, 0),
+		};
+	}
+
+
+
+	_fetchDetailApproval() {
+		const me = this;
+		const record = me.detailRecord || {};
+		if (!record.name) return;
+		me._fetchingDetailApproval = true;
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Payment Terms Approval",
+				filters: { quotation: record.name, status: ["in", ["Pending", "Approved", "Superseded", "Rejected", "Withdrawn"]] },
+				fields: [
+					"name", "status", "creation", "modified", "modified_by",
+					"requested_by", "requested_on",
+					"requested_advance_pct", "requested_on_delivery_pct", "requested_after_delivery_pct",
+					"requested_on_delivery_days", "requested_after_delivery_days",
+					"approved_by", "approved_on",
+					"approved_advance_pct", "approved_on_delivery_pct", "approved_after_delivery_pct",
+					"approved_on_delivery_days", "approved_after_delivery_days",
+				],
+				order_by: "creation desc",
+				limit_page_length: 20,
+			},
+			callback: (r) => {
+				me._fetchingDetailApproval = false;
+				const list = r.message || [];
+				me._detailApprovalHistory = list;
+				const pending = list.find(x => x.status === "Pending");
+				const approved = list.find(x => x.status === "Approved");
+				me._detailApprovalRow = pending || approved || list[0] || null;
+				me.renderDetailPayTermsTable();
+			},
+			error: () => {
+				me._fetchingDetailApproval = false;
+				me._detailApprovalRow = null;
+				me._detailApprovalHistory = [];
+			},
+		});
+	}
+
+	_renderDetailApprovalBox(v) {
+		const me = this;
+		const history = Array.isArray(me._detailApprovalHistory) ? me._detailApprovalHistory : [];
+		const pendingRow = history.find(x => x.status === "Pending");
+		const approvedRow = history.find(x => x.status === "Approved");
+		const isSystemManager = (frappe.user_roles || frappe.boot?.user?.roles || []).includes("System Manager");
+
+		const fmtUser = (u) => {
+			if (!u) return "Head";
+			if (u === "Administrator") return "Administrator";
+			return frappe.user_info ? (frappe.user_info(u)?.fullname || u) : u;
+		};
+
+		const fmtDT = (d, fallback) => {
+			const val = d || fallback;
+			if (!val) return "—";
+			try {
+				const dt = frappe.datetime ? frappe.datetime.str_to_obj(val) : new Date(val);
+				if (!dt || isNaN(dt.getTime())) return "—";
+				return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) + ", " +
+					dt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+			} catch (e) { return "—"; }
+		};
+
+		const grandTotal = Number(me.detailRecord.grand_total || me.detailRecord.rounded_total || 0);
+		const fmtAmt = n => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+		const renderMilestoneCard = (label, pct, days, sub, theme = "approved") => {
+			const isAppr = theme === "approved";
+			const isReq = theme === "requested";
+			const isMod = theme === "modified";
+			const border = isAppr ? "rgba(22,163,74,0.22)" : (isReq ? "rgba(217,119,6,0.22)" : "rgba(220,38,38,0.22)");
+			const primaryColor = isAppr ? "#166534" : (isReq ? "#92400e" : "#991b1b");
+			const badgeBg = isAppr ? "rgba(22,163,74,0.12)" : (isReq ? "rgba(217,119,6,0.12)" : "rgba(220,38,38,0.10)");
+			const badgeColor = isAppr ? "#15803d" : (isReq ? "#b45309" : "#dc2626");
+
+			const numPct = Number(pct || 0);
+			const numDays = days !== null && days !== undefined ? Number(days) : null;
+			const daysLabel = numDays !== null ? (numDays > 0 ? `${numDays} credit days` : "Immediate") : sub;
+
+			return `
+			<div style="flex:1;min-width:140px;background:#fff;border:1px solid ${border};border-radius:8px;padding:8px 10px;">
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
+					<span style="font-size:11px;font-weight:700;color:${primaryColor};">${label}</span>
+					<span style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:4px;background:${badgeBg};color:${badgeColor};">${numPct}%</span>
+				</div>
+				<div style="display:flex;align-items:baseline;justify-content:space-between;">
+					<span style="font-size:10px;color:#6b7280;">${daysLabel}</span>
+					<span style="font-size:11px;font-weight:700;color:#111827;">${fmtAmt(grandTotal * numPct / 100)}</span>
+				</div>
+			</div>`;
+		};
+
+		const renderMilestonesGroup = (title, badgeText, userText, dtText, adv, del, delDays, after, afterDays, theme, icon = "ti-check") => {
+			const isAppr = theme === "approved";
+			const isReq = theme === "requested";
+			const isMod = theme === "modified";
+			const headerColor = isAppr ? "#166534" : (isReq ? "#92400e" : "#991b1b");
+			const badgeBg = isAppr ? "rgba(22,163,74,0.14)" : (isReq ? "rgba(217,119,6,0.14)" : "rgba(220,38,38,0.12)");
+			const badgeColor = isAppr ? "#15803d" : (isReq ? "#b45309" : "#dc2626");
+			const cardBorder = isAppr ? "rgba(22,163,74,0.2)" : (isReq ? "rgba(217,119,6,0.2)" : "rgba(220,38,38,0.2)");
+
+			return `
+			<div style="background:#fff;border:1px solid ${cardBorder};border-radius:8px;padding:10px 12px;margin-top:8px;">
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+					<div style="display:flex;align-items:center;gap:6px;">
+						<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;background:${badgeBg};color:${badgeColor};text-transform:uppercase;letter-spacing:.03em;">${badgeText}</span>
+						<span style="font-size:11px;font-weight:700;color:${headerColor};">${title}</span>
+					</div>
+					${userText || dtText ? `
+					<div style="font-size:11px;color:#6b7280;">
+						${userText ? `<strong>${userText}</strong>` : ""} ${dtText ? `· ${dtText}` : ""}
+					</div>` : ""}
+				</div>
+				<div style="display:flex;gap:8px;flex-wrap:wrap;">
+					${renderMilestoneCard("Advance", adv, 0, "On order", theme)}
+					${renderMilestoneCard("On Delivery", del, delDays, "At delivery", theme)}
+					${renderMilestoneCard("After Delivery", after, afterDays, "Post delivery", theme)}
+				</div>
+			</div>`;
+		};
+
+		const renderHistorySection = () => {
+			if (!history || !history.length) return "";
+			return `
+			<div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">
+				<div id="qlApprHistoryList" style="flex-direction:column;gap:8px;margin-top:10px;">
+					${history.map((h, idx) => {
+				const isLatest = idx === 0;
+				const st = h.status;
+
+				const reqUser = fmtUser(h.requested_by);
+				const reqDate = fmtDT(h.requested_on, h.creation);
+				const apprUser = fmtUser(h.approved_by || h.modified_by);
+				const apprDate = fmtDT(h.approved_on, h.modified);
+
+				const isWithdrawn = h.status === "Withdrawn";
+				const isRejected = h.status === "Rejected";
+				const isPending = h.status === "Pending";
+				const isApproved = h.status === "Approved" || h.status === "Superseded";
+
+				const isDiffFromRequest = isApproved && (
+					Number(h.approved_advance_pct) !== Number(h.requested_advance_pct) ||
+					Number(h.approved_on_delivery_pct) !== Number(h.requested_on_delivery_pct) ||
+					Number(h.approved_after_delivery_pct) !== Number(h.requested_after_delivery_pct) ||
+					Number(h.approved_on_delivery_days || 0) !== Number(h.requested_on_delivery_days || 0) ||
+					Number(h.approved_after_delivery_days || 0) !== Number(h.requested_after_delivery_days || 0)
+				);
+
+				const hasOlderApproval = history.slice(idx + 1).some(x => x.status === "Approved" || x.status === "Superseded");
+				const isModifiedApproved = isApproved && (isDiffFromRequest || idx > 0 || !matchesApproved);
+				const isModifiedPending = isPending && hasOlderApproval;
+
+				let rowLabel = "Requested:";
+				let rowLabelColor = "#b45309";
+				let rowBg = "#fffbeb";
+				let rowBorder = "rgba(217,119,6,0.18)";
+				let rowTextColor = "#92400e";
+				let rightText = `Requested by <strong>${reqUser}</strong> on ${reqDate}`;
+
+				if (isWithdrawn) {
+					rowLabel = "Withdrawn:";
+					rowLabelColor = "#475569";
+					rowBg = "#f1f5f9";
+					rowBorder = "rgba(100,116,139,0.25)";
+					rowTextColor = "#475569";
+					const withdrawDate = fmtDT(h.modified, h.creation);
+					rightText = `Withdrawn on ${withdrawDate} · Requested by <strong>${reqUser}</strong>`;
+				} else if (isRejected) {
+					rowLabel = "Rejected:";
+					rowLabelColor = "#dc2626";
+					rowBg = "#fef2f2";
+					rowBorder = "rgba(220,38,38,0.22)";
+					rowTextColor = "#991b1b";
+					rightText = `Rejected by <strong>${apprUser}</strong> on ${apprDate}`;
+				} else if (isModifiedPending) {
+					rowLabel = "Modified Request:";
+					rowLabelColor = "#b45309";
+					rowBg = "#fffbeb";
+					rowBorder = "rgba(217,119,6,0.22)";
+					rowTextColor = "#92400e";
+					rightText = `Awaiting Review · Requested by <strong>${reqUser}</strong> on ${reqDate}`;
+				}
+
+				return `
+						<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:8px;padding:10px 12px;">
+							${isApproved ? `
+							<div style="font-size:11px;color:#166534;background:#f0fdf4;border:1px solid rgba(22,163,74,0.18);border-radius:6px;padding:6px 8px;margin-bottom:4px;">
+								<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
+									<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+										<span style="font-weight:700;color:#15803d;font-size:10px;text-transform:uppercase;">Approved:</span>
+										${isModifiedApproved ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:#fee2e2;color:#dc2626;border:1px solid rgba(220,38,38,0.25);text-transform:uppercase;">Modified</span>` : ""}
+										<span>Advance <strong>${h.approved_advance_pct}%</strong> · On Delivery <strong>${h.approved_on_delivery_pct}%</strong> (${h.approved_on_delivery_days || 0}d) · After Delivery <strong>${h.approved_after_delivery_pct}%</strong> (${h.approved_after_delivery_days || 0}d)</span>
+									</div>
+									<div style="font-size:10px;color:#15803d;">
+										Approved by <strong>${apprUser}</strong> on ${apprDate}
+									</div>
+								</div>
+							</div>` : ""}
+							<div style="font-size:11px;color:${rowTextColor};background:${rowBg};border:1px solid ${rowBorder};border-radius:6px;padding:6px 8px;">
+								<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
+									<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+										<span style="font-weight:700;color:${rowLabelColor};font-size:10px;text-transform:uppercase;">${rowLabel}</span>
+										<span>Advance <strong>${h.requested_advance_pct}%</strong> · On Delivery <strong>${h.requested_on_delivery_pct}%</strong> (${h.requested_on_delivery_days || 0}d) · After Delivery <strong>${h.requested_after_delivery_pct}%</strong> (${h.requested_after_delivery_days || 0}d)</span>
+									</div>
+									<div style="font-size:11px;color:${isWithdrawn ? "#64748b" : (isRejected ? "#dc2626" : "#9ca3af")};">
+										${rightText}
+									</div>
+								</div>
+							</div>
+						</div>`;
+			}).join("")}
+				</div>
+			</div>`;
+		};
+
+		const matchesApproved = approvedRow && (
+			Number(approvedRow.approved_advance_pct) === Number(v.adv) &&
+			Number(approvedRow.approved_on_delivery_pct) === Number(v.del) &&
+			Number(approvedRow.approved_after_delivery_pct) === Number(v.after) &&
+			Number(approvedRow.approved_on_delivery_days || 0) === Number(v.delDays || 0) &&
+			Number(approvedRow.approved_after_delivery_days || 0) === Number(v.afterDays || 0)
+		);
+
+		// 1. Pending Approval Request exists
+		if (pendingRow) {
+			const isRequester = pendingRow.requested_by === frappe.session.user;
+			const isReApproval = Boolean(approvedRow);
+			const withdrawBtn = isRequester ? `
+				<button id="qlWithdrawBtn" type="button" style="padding:6px 14px;border-radius:6px;border:1px solid rgba(0,0,0,0.12);background:#fff;color:#374151;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+					<i class="ti ti-x"></i> Withdraw Request
+				</button>` : "";
+
+			const PCT_OPTS_APPR = [0, 25, 50, 75, 100];
+			const DAY_OPTS_APPR = [0, 7, 15, 30, 45, 60];
+			const pctSelStyled = (id, val) => `
+				<select id="${id}" class="ql-field-input" style="height:32px;text-align:center;width:84px;">
+					${PCT_OPTS_APPR.map(o => `<option value="${o}" ${Number(val || 0) === o ? "selected" : ""}>${o}%</option>`).join("")}
+				</select>`;
+			const daySelStyled = (id, val) => `
+				<select id="${id}" class="ql-field-input" style="height:32px;text-align:center;width:74px;">
+					${DAY_OPTS_APPR.map(o => `<option value="${o}" ${Number(val || 0) === o ? "selected" : ""}>${o}</option>`).join("")}
+				</select>`;
+
+			const grandTotalForApproval = Number(me.detailRecord.grand_total || me.detailRecord.rounded_total || 0);
+
+			const approveSection = isSystemManager ? `
+			<div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(217,119,6,0.2);">
+				<div style="font-size:11px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:.04em;margin-bottom:10px;">${isReApproval ? "Approve Modified Terms (edit if needed)" : "Approve (edit if needed)"}</div>
+				<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;overflow:hidden;background:#fff;">
+					<table style="width:100%;border-collapse:collapse;text-align:center;">
+						<thead><tr style="background:#f8fafc;">
+							<th style="padding:8px;width:64px;font-size:10px;font-weight:600;color:#6b7280;border-right:1px solid rgba(0,0,0,0.08);"></th>
+							<th style="padding:8px;font-size:10px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">Advance</th>
+							<th style="padding:8px;font-size:10px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">On Delivery</th>
+							<th style="padding:8px;font-size:10px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">After Delivery</th>
+						</tr></thead>
+						<tbody><tr>
+							<td style="padding:0;border-right:1px solid rgba(0,0,0,0.08);font-size:10px;font-weight:600;color:#6b7280;">
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">%</div>
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">Days</div>
+								<div style="padding:8px;">Amount</div>
+							</td>
+							<td style="padding:0;border-left:1px solid rgba(0,0,0,0.08);">
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">${pctSelStyled("qlApprAdv", pendingRow.requested_advance_pct)}</div>
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);color:#9ca3af;font-size:12px;">0</div>
+								<div style="padding:8px;font-size:12px;font-weight:700;color:#111827;" id="qlApprAdvAmt">${fmtAmt(grandTotalForApproval * Number(pendingRow.requested_advance_pct || 0) / 100)}</div>
+							</td>
+							<td style="padding:0;border-left:1px solid rgba(0,0,0,0.08);">
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">${pctSelStyled("qlApprDel", pendingRow.requested_on_delivery_pct)}</div>
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">${daySelStyled("qlApprDelDays", pendingRow.requested_on_delivery_days)}</div>
+								<div style="padding:8px;font-size:12px;font-weight:700;color:#111827;" id="qlApprDelAmt">${fmtAmt(grandTotalForApproval * Number(pendingRow.requested_on_delivery_pct || 0) / 100)}</div>
+							</td>
+							<td style="padding:0;border-left:1px solid rgba(0,0,0,0.08);">
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">${pctSelStyled("qlApprAfter", pendingRow.requested_after_delivery_pct)}</div>
+								<div style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06);">${daySelStyled("qlApprAfterDays", pendingRow.requested_after_delivery_days)}</div>
+								<div style="padding:8px;font-size:12px;font-weight:700;color:#111827;" id="qlApprAfterAmt">${fmtAmt(grandTotalForApproval * Number(pendingRow.requested_after_delivery_pct || 0) / 100)}</div>
+							</td>
+						</tr></tbody>
+					</table>
+				</div>
+				<div style="margin-top:12px;">
+					<button id="qlApproveBtn" type="button" style="padding:7px 16px;border-radius:6px;border:none;background:#16a34a;color:#fff;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+						<i class="ti ti-check"></i> Approve
+					</button>
+					<button id="qlRejectBtn" type="button" style="margin-left:8px;padding:7px 16px;border-radius:6px;border:1px solid rgba(220,38,38,0.3);background:#fff;color:#dc2626;font-size:12px;font-weight:600;cursor:pointer;">
+						Reject
+					</button>
+				</div>
+			</div>` : "";
+
+			return `
+			<div id="qlDetailPayApprovalWrap" style="margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:14px 16px;">
+				<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+					<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+						<i class="ti ti-clock-hour-4" style="color:#d97706;font-size:18px;"></i>
+						<div style="font-size:13px;font-weight:700;color:#92400e;">
+							${isReApproval ? "Awaiting Re-Approval (Modified Terms)" : "Awaiting Approval"} — Requested by ${me.escapeAttr(fmtUser(pendingRow.requested_by))} on ${fmtDT(pendingRow.requested_on, pendingRow.creation)}
+						</div>
+						${isReApproval ? `
+						<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;background:#fef2f2;color:#dc2626;border:1px solid rgba(220,38,38,0.25);text-transform:uppercase;letter-spacing:.04em;">
+							Modified Terms
+						</span>` : ""}
+					</div>
+					${withdrawBtn}
+				</div>
+				${approveSection}
+				${renderHistorySection()}
+			</div>`;
+		}
+
+		// 2. Terms modified after approval -> Allow Re-Request & Display Old Record
+		if (approvedRow && !matchesApproved) {
+			return `
+			<div id="qlDetailPayApprovalWrap" style="margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:14px 16px;">
+				<div style="display:flex;align-items:flex-start;gap:8px;">
+					<i class="ti ti-alert-triangle" style="color:#d97706;font-size:18px;margin-top:2px;"></i>
+					<div style="flex:1;">
+						<div style="font-size:13px;font-weight:700;color:#92400e;">Payment terms modified after approval — Re-approval required</div>
+						<div style="font-size:11px;color:#b45309;margin-top:2px;line-height:1.4;">
+							The payment terms (percentages or credit days) were changed after head approval. Status changes, submission, and PDF generation remain locked until the new terms are approved.
+						</div>
+
+						<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:8px;padding:10px 12px;margin-top:10px;">
+							<div style="font-size:11px;color:#991b1b;background:#fef2f2;border:1px solid rgba(220,38,38,0.18);border-radius:6px;padding:6px 8px;">
+								<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
+									<div>
+										<span style="font-weight:700;color:#dc2626;font-size:10px;text-transform:uppercase;margin-right:6px;">Modified:</span>
+										Advance <strong>${v.adv}%</strong> · On Delivery <strong>${v.del}%</strong> (${v.delDays || 0}d) · After Delivery <strong>${v.after}%</strong> (${v.afterDays || 0}d)
+									</div>
+									<div style="font-size:10px;color:#dc2626;font-weight:600;">
+										Awaiting Re-Request
+									</div>
+								</div>
+							</div>
+						</div>
+
+						<button id="qlDetailPayRequestBtn" type="button" style="margin-top:12px;padding:8px 18px;border-radius:6px;border:none;background:#d97706;color:#fff;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 2px rgba(0,0,0,0.08);">
+							<i class="ti ti-send"></i> Send Approval Request for New Terms
+						</button>
+
+						${renderHistorySection()}
+					</div>
+				</div>
+			</div>`;
+		}
+
+		// 3. Approved and current terms match
+		if (approvedRow && matchesApproved) {
+			const apprUser = fmtUser(approvedRow.approved_by || approvedRow.modified_by);
+			const apprDate = fmtDT(approvedRow.approved_on, approvedRow.modified);
+			const isDiffFromRequest = (
+				Number(approvedRow.approved_advance_pct) !== Number(approvedRow.requested_advance_pct) ||
+				Number(approvedRow.approved_on_delivery_pct) !== Number(approvedRow.requested_on_delivery_pct) ||
+				Number(approvedRow.approved_after_delivery_pct) !== Number(approvedRow.requested_after_delivery_pct) ||
+				Number(approvedRow.approved_on_delivery_days || 0) !== Number(approvedRow.requested_on_delivery_days || 0) ||
+				Number(approvedRow.approved_after_delivery_days || 0) !== Number(approvedRow.requested_after_delivery_days || 0)
+			);
+
+			return `
+			<div id="qlDetailPayApprovalWrap" style="margin-top:16px;background:rgba(22,163,74,0.06);border:1px solid rgba(22,163,74,0.25);border-radius:10px;padding:14px 16px;">
+				<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+					<i class="ti ti-circle-check" style="color:#16a34a;font-size:18px;"></i>
+					<div style="font-size:13px;font-weight:700;color:#0f6e56;">
+						Payment Terms Approved by ${me.escapeAttr(apprUser)} on ${apprDate}
+					</div>
+					${isDiffFromRequest ? `
+					<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;background:#fee2e2;color:#dc2626;border:1px solid rgba(220,38,38,0.25);text-transform:uppercase;letter-spacing:.04em;">
+						Modified
+					</span>` : ""}
+				</div>
+				
+				${renderHistorySection()}
+			</div>`;
+		}
+
+		// 4. Initial request required (no record yet)
+		return `
+		<div id="qlDetailPayApprovalWrap" style="margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:14px 16px;">
+			<div style="display:flex;align-items:flex-start;gap:8px;">
+				<i class="ti ti-alert-triangle" style="color:#d97706;font-size:18px;margin-top:2px;"></i>
+				<div style="flex:1;">
+					<div style="font-size:13px;font-weight:700;color:#92400e;">This payment split requires head approval</div>
+					<div style="font-size:11px;color:#b45309;margin-top:2px;line-height:1.4;">Send a request to head — status changes, quotation submit, and PDF downloads are blocked until approved.</div>
+					
+					<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:8px;padding:10px 12px;margin-top:10px;">
+						<div style="font-size:11px;color:#92400e;background:#fffbeb;border:1px solid rgba(217,119,6,0.18);border-radius:6px;padding:6px 8px;">
+							<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
+								<div>
+									<span style="font-weight:700;color:#b45309;font-size:10px;text-transform:uppercase;margin-right:6px;">Proposed:</span>
+									Advance <strong>${v.adv}%</strong> · On Delivery <strong>${v.del}%</strong> (${v.delDays || 0}d) · After Delivery <strong>${v.after}%</strong> (${v.afterDays || 0}d)
+								</div>
+								<div style="font-size:10px;color:#b45309;font-weight:600;">
+									Awaiting Request
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<button id="qlDetailPayRequestBtn" type="button" style="margin-top:12px;padding:8px 18px;border-radius:6px;border:none;background:#d97706;color:#fff;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 2px rgba(0,0,0,0.08);">
+						<i class="ti ti-send"></i> Request Approval
+					</button>
+					${renderHistorySection()}
+				</div>
+			</div>
+		</div>`;
+	}
+
+	_bindDetailApprovalHandlers() {
+		const me = this;
+		me.$content.off("click.qlApprove", "#qlDetailPayRequestBtn")
+			.on("click.qlApprove", "#qlDetailPayRequestBtn", () => me._submitApprovalRequest());
+
+		me.$content.off("click.qlApprove", "#qlApproveBtn")
+			.on("click.qlApprove", "#qlApproveBtn", () => me._approvePaymentRequest());
+
+		me.$content.off("click.qlApprove", "#qlRejectBtn")
+			.on("click.qlApprove", "#qlRejectBtn", () => me._rejectPaymentRequest());
+
+		me.$content.off("click.qlApprove", "#qlWithdrawBtn")
+			.on("click.qlApprove", "#qlWithdrawBtn", () => me._withdrawPaymentRequest());
+
+		// me.$content.off("click.qlHist", "#qlToggleApprHistory").on("click.qlHist", "#qlToggleApprHistory", function () {
+		// 	const $list = me.$content.find("#qlApprHistoryList");
+		// 	const $lbl = me.$content.find("#qlHistoryToggleLabel");
+		// 	if ($list.is(":visible")) {
+		// 		$list.slideUp(150);
+		// 		$lbl.html('Show History Details <i class="ti ti-chevron-down"></i>');
+		// 	} else {
+		// 		$list.slideDown(150).css("display", "flex");
+		// 		$lbl.html('Hide History Details <i class="ti ti-chevron-up"></i>');
+		// 	}
+		// });
+
+		me.$content.off("change.qlApprAmt", "#qlApprAdv, #qlApprDel, #qlApprAfter")
+			.on("change.qlApprAmt", "#qlApprAdv, #qlApprDel, #qlApprAfter", () => {
+				const grand = Number(me.detailRecord.grand_total || me.detailRecord.rounded_total || 0);
+				const fmtAmt = n => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+				const adv = parseFloat(me.$content.find("#qlApprAdv").val()) || 0;
+				const del = parseFloat(me.$content.find("#qlApprDel").val()) || 0;
+				const after = parseFloat(me.$content.find("#qlApprAfter").val()) || 0;
+				me.$content.find("#qlApprAdvAmt").text(fmtAmt(grand * adv / 100));
+				me.$content.find("#qlApprDelAmt").text(fmtAmt(grand * del / 100));
+				me.$content.find("#qlApprAfterAmt").text(fmtAmt(grand * after / 100));
+			});
+	}
+
+	_withdrawPaymentRequest() {
+		const me = this;
+		const row = me._detailApprovalRow;
+		if (!row || !row.name) return;
+
+		frappe.confirm("Withdraw this approval request? You'll be able to edit the payment terms again.", () => {
+			frappe.call({
+				method: "frappe.client.set_value",
+				args: { doctype: "Payment Terms Approval", name: row.name, fieldname: "status", value: "Withdrawn" },
+				callback: (r) => {
+					if (r.message) {
+						frappe.show_alert({ message: "Request withdrawn. You can edit the payment terms now.", indicator: "blue" });
+						me._logActivity(
+							"Payment terms request withdrawn",
+							`Payment terms approval request withdrawn by ${frappe.session.user}`
+						);
+						me._detailApprovalRow = undefined;
+						me._fetchDetailApproval();
+						me.injectPaymentSchedule();
+					}
+				},
+				error: () => frappe.show_alert({ message: "Failed to withdraw request.", indicator: "red" }),
+			});
+		});
+	}
+
+	_submitApprovalRequest() {
+		const me = this;
+		const record = me.detailRecord || {};
+		const v = me._detailPayTermValues();
+		const grand = Number(record.grand_total || record.rounded_total || 0);
+
+		const total = Math.round(v.adv + v.del + v.after);
+		if (total !== 100) {
+			frappe.msgprint(`Payment percentages must total 100%. Currently ${total}%.`);
+			return;
+		}
+
+		frappe.call({
+			method: "frappe.client.insert",
+			args: {
+				doc: {
+					doctype: "Payment Terms Approval",
+					quotation: record.name,
+					status: "Pending",
+					requested_by: frappe.session.user,
+					requested_on: frappe.datetime.now_datetime(),
+					requested_advance_pct: v.adv,
+					requested_on_delivery_pct: v.del,
+					requested_after_delivery_pct: v.after,
+					requested_on_delivery_days: v.delDays,
+					requested_after_delivery_days: v.afterDays,
+					grand_total_at_request: grand,
+				}
+			},
+			callback: (r) => {
+				if (r.message) {
+					frappe.show_alert({ message: "Approval request sent.", indicator: "orange" });
+					me._logActivity(
+						"Payment terms approval requested",
+						`Payment split approval requested by ${frappe.session.user} (Advance ${v.adv}% / On Delivery ${v.del}% [${v.delDays} days] / After Delivery ${v.after}% [${v.afterDays} days])`
+					);
+					me._detailApprovalRow = undefined;
+					me._fetchDetailApproval();
+					if (me.$content.find("#qlPaySaveBar").is(":visible")) {
+						me._saveDetailPaymentSchedule(true);
+					}
+				}
+			},
+			error: () => frappe.show_alert({ message: "Failed to send approval request.", indicator: "red" }),
+		});
+	}
+
+
+
+	_saveApprovedTermsToQuotation(adv, del, after, delDays, afterDays, currentApprovalName) {
+		const me = this;
+		const record = me.detailRecord || {};
+		if (!record.name) return Promise.resolve();
+
+		return new Promise((resolve) => {
+			frappe.call({
+				method: "frappe.client.get",
+				args: { doctype: "Quotation", name: record.name },
+				callback: (r) => {
+					const doc = r.message;
+					if (!doc) return resolve();
+					const grandTotal = Number(doc.grand_total || doc.rounded_total || 0);
+					const baseDate = doc.transaction_date || frappe.datetime.now_date();
+					const sched = [];
+					let cumDays = 0;
+					if (adv) {
+						sched.push({
+							description: "Advance",
+							invoice_portion: adv,
+							credit_days: 0,
+							payment_amount: grandTotal * adv / 100,
+							due_date_based_on: "Day(s) after invoice date",
+							due_date: baseDate,
+						});
+					}
+					if (del) {
+						cumDays = delDays;
+						sched.push({
+							description: delDays ? `On Delivery (${delDays} days)` : "On Delivery",
+							invoice_portion: del,
+							credit_days: cumDays,
+							payment_amount: grandTotal * del / 100,
+							due_date_based_on: "Day(s) after invoice date",
+							due_date: frappe.datetime.add_days(baseDate, cumDays),
+						});
+					}
+					if (after) {
+						cumDays += afterDays;
+						sched.push({
+							description: `After Delivery (${afterDays} days)`,
+							invoice_portion: after,
+							credit_days: cumDays,
+							payment_amount: grandTotal * after / 100,
+							due_date_based_on: "Day(s) after invoice date",
+							due_date: frappe.datetime.add_days(baseDate, cumDays),
+						});
+					}
+					doc.payment_schedule = sched;
+					doc.custom_payment_terms = [
+						{ type: "Percentage", advance: String(adv), on_delivery: String(del), after_delivery: String(after) },
+						{ type: "Days", advance: "0", on_delivery: String(delDays), after_delivery: String(afterDays) },
+					];
+					doc.flags = doc.flags || {};
+					doc.flags.ignore_activity_log = 1;
+
+					frappe.call({
+						method: "frappe.client.save",
+						args: { doc },
+						callback: (r2) => {
+							if (r2.message) {
+								me.detailRecord = r2.message;
+							}
+							resolve();
+						},
+						error: () => resolve(),
+					});
+				},
+				error: () => resolve(),
+			});
+		});
+	}
+
+	_approvePaymentRequest() {
+		const me = this;
+		const row = me._detailApprovalRow;
+		if (!row || !row.name) return;
+
+		const adv = parseFloat(me.$content.find("#qlApprAdv").val()) || 0;
+		const del = parseFloat(me.$content.find("#qlApprDel").val()) || 0;
+		const after = parseFloat(me.$content.find("#qlApprAfter").val()) || 0;
+		const delDays = parseInt(me.$content.find("#qlApprDelDays").val()) || 0;
+		const afterDays = parseInt(me.$content.find("#qlApprAfterDays").val()) || 0;
+
+		if (Math.round(adv + del + after) !== 100) {
+			frappe.msgprint("Approved percentages must total 100%.");
+			return;
+		}
+
+		const reqAdv = parseFloat(row.requested_advance_pct) || 0;
+		const reqDel = parseFloat(row.requested_on_delivery_pct) || 0;
+		const reqAfter = parseFloat(row.requested_after_delivery_pct) || 0;
+		const reqDelDays = parseInt(row.requested_on_delivery_days) || 0;
+		const reqAfterDays = parseInt(row.requested_after_delivery_days) || 0;
+
+		const isModified = (
+			adv !== reqAdv || del !== reqDel || after !== reqAfter ||
+			delDays !== reqDelDays || afterDays !== reqAfterDays
+		);
+
+		frappe.call({
+			method: "frappe.client.set_value",
+			args: {
+				doctype: "Payment Terms Approval",
+				name: row.name,
+				fieldname: {
+					status: "Approved",
+					approved_by: frappe.session.user,
+					approved_on: frappe.datetime.now_datetime(),
+					approved_advance_pct: adv,
+					approved_on_delivery_pct: del,
+					approved_after_delivery_pct: after,
+					approved_on_delivery_days: delDays,
+					approved_after_delivery_days: afterDays,
+				},
+			},
+			callback: (r) => {
+				if (r.message) {
+					frappe.show_alert({ message: "Payment terms approved.", indicator: "green" });
+					const logSubject = isModified ? "Payment terms approved (Modified)" : "Payment terms approved";
+					const logContent = isModified
+						? `Payment terms approved with modifications by ${frappe.session.user}:\n` +
+						`• Approved: Advance ${adv}% / On Delivery ${del}% [${delDays} days] / After Delivery ${after}% [${afterDays} days]\n` +
+						`• Requested was: Advance ${reqAdv}% / On Delivery ${reqDel}% [${reqDelDays} days] / After Delivery ${reqAfter}% [${reqAfterDays} days]`
+						: `Payment split approved by ${frappe.session.user} (Advance ${adv}% / On Delivery ${del}% [${delDays} days] / After Delivery ${after}% [${afterDays} days])`;
+
+					me._logActivity(logSubject, logContent);
+					me._detailCustAdv = adv;
+					me._detailCustDel = del;
+					me._detailCustAfter = after;
+					me._detailDelDays = delDays;
+					me._detailPayDays = afterDays;
+					me._isPayDirty = false;
+					me._detailApprovalRow = undefined;
+					me._saveApprovedTermsToQuotation(adv, del, after, delDays, afterDays, row.name).then(() => {
+						me._fetchDetailApproval();
+						me.fetchDetailRecord(me.detailRecord.name).then(() => {
+							me.injectDetailHeader();
+							me.injectPaymentSchedule();
+							me.fetchDetailAuditLog(me.detailRecord.name).then(() => me.injectDetailAuditLog());
+						});
+					});
+				}
+			},
+			error: () => frappe.show_alert({ message: "Failed to approve. You may not have permission.", indicator: "red" }),
+		});
+	}
+
+	_rejectPaymentRequest() {
+		const me = this;
+		const row = me._detailApprovalRow;
+		if (!row || !row.name) return;
+
+		frappe.confirm("Reject this payment terms request?", () => {
+			frappe.call({
+				method: "frappe.client.set_value",
+				args: { doctype: "Payment Terms Approval", name: row.name, fieldname: "status", value: "Rejected" },
+				callback: (r) => {
+					if (r.message) {
+						frappe.show_alert({ message: "Request rejected.", indicator: "orange" });
+						me._logActivity(
+							"Payment terms request rejected",
+							`Payment terms approval request rejected by ${frappe.session.user}`
+						);
+						me._detailApprovalRow = undefined;
+						me._fetchDetailApproval();
+					}
+				},
+				error: () => frappe.show_alert({ message: "Failed to reject.", indicator: "red" }),
+			});
+		});
+	}
+
+
+	// _detailPayNeedsApproval(v) {
+	// 	if (!v || !v.isCustom) return false;
+	// 	const nonZeroCount = [v.adv, v.del, v.after].filter(x => Number(x) > 0).length;
+	// 	return nonZeroCount >= 3;
+	// }
+
+	_detailPayPercentValid() {
+		const v = this._detailPayTermValues();
+		return Math.round(v.adv + v.del + v.after) === 100;
+	}
+
+	renderDetailPayTermsTable() {
+		const me = this;
+		const $box = me.$content.find("#qlPayTermsTableDetail");
+		if (!$box.length) return;
+		if (!me._detailPayCombo) { $box.hide().empty(); return; }
+		const v = me._detailPayTermValues();
+		const isCustom = v.isCustom;
+		const record = me.detailRecord || {};
+		const grand = Number(record.grand_total || record.rounded_total || 0);
+		const isLocked = me._detailApprovalRow && me._detailApprovalRow.status === "Pending";
+
+		const PCT_OPTS = [0, 25, 50, 75, 100];
+		const DAY_OPTS = [0, 7, 15, 30, 45, 60];
+		const fmt = n => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+		const pctInput = (key, val) => (isCustom && !isLocked)
+			? `<select class="ql-dpt-pct ql-field-input" data-pt="${key}" style="height:32px;text-align:center;width:84px;">
+					${PCT_OPTS.map(o => `<option value="${o}" ${Number(val) === o ? "selected" : ""}>${o}%</option>`).join("")}
+				</select>`
+			: `<span style="font-size:14px;font-weight:500;">${val}%</span>`;
+
+		const daysInput = (key, val, editable) => (editable && !isLocked)
+			? `<select class="ql-dpt-days ql-field-input" data-pt="${key}" style="height:32px;text-align:center;width:74px;">
+					${DAY_OPTS.map(o => `<option value="${o}" ${Number(val) === o ? "selected" : ""}>${o}</option>`).join("")}
+				</select>`
+			: `<span style="font-size:12px;color:#9ca3af;">${val || 0}</span>`;
+
+		const total = Math.round(v.adv + v.del + v.after);
+		const totalOk = total === 100;
+
+		const row = (cfg) => {
+			const active = cfg.pct > 0;
+			const amt = grand * cfg.pct / 100;
+			return `
+			<div class="ql-payment-term-grid" style="border:${active ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.08)"};border-radius:10px;background:${active ? "#eef3ff" : "#fff"};">
+				<div style="width:30px;height:30px;border-radius:8px;background:${active ? "#3b7ef8" : "#f8fafc"};display:flex;align-items:center;justify-content:center;">
+					<i class="ti ${cfg.icon}" style="font-size:15px;color:${active ? "#fff" : "#9ca3af"};"></i>
+				</div>
+				<div>
+					<div style="font-size:13px;font-weight:600;color:${active ? "#0c447c" : "#111827"};">${cfg.label}</div>
+					<div style="font-size:11px;color:${active ? "#185fa5" : "#9ca3af"};">${cfg.sub}</div>
+				</div>
+				<div style="text-align:center;">${pctInput(cfg.key, cfg.pct)}</div>
+				<div style="text-align:center;">${daysInput(cfg.daysKey, cfg.days, cfg.daysEditable)}</div>
+				<div style="text-align:right;font-size:13px;font-weight:${active ? "600" : "400"};color:${active ? "#3b7ef8" : "#9ca3af"};">${fmt(amt)}</div>
+			</div>`;
+		};
+
+		$box.html(`
+			<div class="ql-payment-term-grid">
+				<div></div>
+				<div style="font-size:10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;">Milestone</div>
+				<div style="font-size:10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;text-align:center;">Percent</div>
+				<div style="font-size:10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;text-align:center;">Days</div>
+				<div style="font-size:10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;text-align:right;">Amount</div>
+			</div>
+			<div style="display:flex;flex-direction:column;gap:8px;">
+				${row({ key: "adv", daysKey: "advDays", label: "Advance", sub: "on order", icon: "ti-cash", pct: v.adv, days: 0, daysEditable: false })}
+				${row({ key: "del", daysKey: "delDays", label: "On Delivery", sub: "at delivery", icon: "ti-truck-delivery", pct: v.del, days: v.delDays, daysEditable: v.del > 0 })}
+				${row({ key: "after", daysKey: "afterDays", label: "After Delivery", sub: "post delivery", icon: "ti-calendar-due", pct: v.after, days: v.afterDays, daysEditable: v.after > 0 })}
+			</div>
+			<div style="display:flex;align-items:center;gap:10px;margin-top:12px;">
+				<div style="flex:1;height:6px;border-radius:3px;background:#f1f5f9;overflow:hidden;">
+					<div style="width:${Math.min(total, 100)}%;height:100%;background:${totalOk ? "#16a34a" : "#dc2626"};border-radius:3px;transition:width .2s;"></div>
+				</div>
+				<span style="font-size:12px;font-weight:600;color:${totalOk ? "#0f6e56" : "#dc2626"};white-space:nowrap;">
+					${totalOk ? '<i class="ti ti-check" style="font-size:13px;vertical-align:-1px;"></i> ' : ""}Total ${total}%${totalOk ? "" : " — must equal 100%"}
+				</span>
+			</div>
+			${(me._detailPayNeedsApproval(v) || (Array.isArray(me._detailApprovalHistory) && me._detailApprovalHistory.length > 0)) ? me._renderDetailApprovalBox(v) : ""}
+		`).show();
+
+		if (me._detailApprovalRow === undefined && !me._fetchingDetailApproval && record.name) {
+			me._fetchDetailApproval();
+		}
+		me._bindDetailApprovalHandlers();
+
+		$box.off("change.qlDPT", ".ql-dpt-pct").on("change.qlDPT", ".ql-dpt-pct", function () {
+			if (isLocked) return;
+			const key = $(this).data("pt"); const val = parseFloat(this.value) || 0;
+			if (key === "adv") me._detailCustAdv = val;
+			else if (key === "del") me._detailCustDel = val;
+			else if (key === "after") me._detailCustAfter = val;
+			me.renderDetailPayTermsTable();
+			me._rebuildDetailScheduleFromTerms();
+			me._markPayDirty();
+		});
+		$box.off("change.qlDPTd", ".ql-dpt-days").on("change.qlDPTd", ".ql-dpt-days", function () {
+			if (isLocked) return;
+			const key = $(this).data("pt"); const val = parseInt(this.value) || 0;
+			if (key === "delDays") me._detailDelDays = val;
+			else if (key === "afterDays") me._detailPayDays = val;
+			me.renderDetailPayTermsTable();
+			me._rebuildDetailScheduleFromTerms();
+			me._markPayDirty();
+		});
+	}
+
+	_markPayDirty() {
+		this._isPayDirty = true;
+		this.$content.find("#qlPaySaveBar").css("display", "flex");
+	}
+
+	// Rebuild me._paySched from the detail terms table, then repaint the schedule.
+	_rebuildDetailScheduleFromTerms() {
+		const me = this;
+		const v = me._detailPayTermValues();
+		const record = me.detailRecord || {};
+		const grandTotal = Number(record.grand_total || record.rounded_total || 0);
+		const out = [];
+		let cumDays = 0;
+		if (v.adv) out.push({ description: "Advance", credit_days: 0, invoice_portion: v.adv, payment_amount: grandTotal * v.adv / 100 });
+		if (v.del) { cumDays = v.delDays; out.push({ description: `On Delivery${v.delDays ? ` (${v.delDays} days)` : ""}`, credit_days: cumDays, invoice_portion: v.del, payment_amount: grandTotal * v.del / 100 }); }
+		if (v.after) { cumDays += v.afterDays; out.push({ description: `After Delivery (${v.afterDays} days)`, credit_days: cumDays, invoice_portion: v.after, payment_amount: grandTotal * v.after / 100 }); }
+		me._paySched = out;
+		me._payRepaintOnly = true;
+		me.injectPaymentSchedule();
+	}
+
+	// True only when the three percentages total exactly 100.
+	_payPercentValid() {
+		const v = this._payTermValues();
+		return Math.round(v.adv + v.del + v.after) === 100;
 	}
 
 	renderPayCombos() {
@@ -4668,9 +8858,10 @@ class QuoteListPage {
 			return parts.join(" / ") + (c.permission ? "  (Approval)" : "");
 		};
 		const opts = ['<option value="">Select payment terms…</option>']
-			.concat(Object.keys(combos).map(key =>
-				`<option value="${key}" ${me._payCombo === key ? "selected" : ""}>${me.escapeAttr(describe(combos[key]))}</option>`
-			));
+			.concat(Object.keys(combos).map(key => {
+				const label = combos[key].custom ? "Custom (enter manually)" : describe(combos[key]);
+				return `<option value="${key}" ${me._payCombo === key ? "selected" : ""}>${me.escapeAttr(label)}</option>`;
+			}));
 		$sel.html(opts.join(""));
 	}
 
@@ -4679,11 +8870,15 @@ class QuoteListPage {
 		const c = me._payComboConfig()[key];
 		if (!c) return;
 		me._payCombo = key;
-		me._payApproved = false;   // reset approval whenever combo changes
+		me._payApproved = false;
+		// reset editable state on each change
+		me._payCustomAdv = 0; me._payCustomDel = 0; me._payCustomAfter = 0;
+		me._payDelDays = 0; me._payAfterDays = 0;
 		me.renderPayCombos();
-		me.$content.find("#qlPayAfterDaysWrap").toggle(c.after > 0);
+		me.$content.find("#qlPayAfterDaysWrap").hide();   // days now live in the terms table
 		me.$content.find("#qlPayApprovalWrap").toggle(!!c.permission);
 		me.$content.find("#qlPayApprovedChk").prop("checked", false);
+		me.renderPaymentTermsTable();
 		me.renderPaymentScheduleFromCombo();
 	}
 
@@ -4715,66 +8910,174 @@ class QuoteListPage {
 	_buildPayMilestones(c, baseDate, grandTotal) {
 		const me = this;
 		const out = [];
+		let cumulativeDays = 0;
+
 		if (c.adv) {
 			out.push({ term: "Advance", label: "Advance", portion: c.adv, credit_days: 0, amount: grandTotal * c.adv / 100 });
 		}
 		if (c.del) {
-			const delDays = Number(me._payDelDays != null ? me._payDelDays : 7);  // On Delivery default, distinct from Advance
-			out.push({ term: "On Delivery", label: `On Delivery${delDays ? ` (${delDays} days)` : ""}`, portion: c.del, credit_days: delDays, amount: grandTotal * c.del / 100 });
+			const delDays = Number(me._payDelDays != null ? me._payDelDays : 7);
+			cumulativeDays = delDays;
+			out.push({ term: "On Delivery", label: `On Delivery${delDays ? ` (${delDays} days)` : ""}`, portion: c.del, credit_days: cumulativeDays, amount: grandTotal * c.del / 100 });
 		}
 		if (c.after) {
 			const days = Number(me._payAfterDays || 0);
-			out.push({ term: "After Delivery", label: `After Delivery (${days} days)`, portion: c.after, credit_days: days, amount: grandTotal * c.after / 100 });
+			cumulativeDays += days;   // stack on top of On Delivery's days
+			out.push({ term: "After Delivery", label: `After Delivery (${days} days)`, portion: c.after, credit_days: cumulativeDays, amount: grandTotal * c.after / 100 });
 		}
 		return out;
+	}
+
+	renderPaymentTermsTable() {
+		const me = this;
+		const $box = me.$content.find("#qlPayTermsTable");
+		if (!me._payCombo) { $box.hide().empty(); return; }
+		const v = me._payTermValues();
+		const isCustom = v.isCustom;
+
+		const PCT_OPTS = [0, 25, 50, 75, 100];
+		const DAY_OPTS = [0, 7, 15, 30, 45, 60];
+
+		// % cell: read-only for combos, dropdown for Custom
+		const pctCell = (key, val) => isCustom
+			? `<select class="ql-pt-pct ql-field-input" data-pt="${key}" style="height:30px;text-align:center;width:84px;">
+					${PCT_OPTS.map(o => `<option value="${o}" ${Number(val) === o ? "selected" : ""}>${o}%</option>`).join("")}
+				</select>`
+			: `<div style="font-weight:700;color:#111827;">${val}%</div>`;
+
+		// Days cell: Advance locked at 0; On Delivery + After Delivery = dropdown
+		const daysCell = (key, val, editable) => editable
+			? `<select class="ql-pt-days ql-field-input" data-pt="${key}" style="height:30px;text-align:center;width:74px;">
+					${DAY_OPTS.map(o => `<option value="${o}" ${Number(val) === o ? "selected" : ""}>${o}</option>`).join("")}
+				</select>`
+			: `<div style="color:#9ca3af;">${val || 0}</div>`;
+
+		const total = Math.round(v.adv + v.del + v.after);
+		const totalOk = total === 100;
+
+		// term column: stacked % (top) and Days (bottom) sub-cells
+		const termCol = (pctHtml, daysHtml) => `
+			<td style="padding:0;border-left:1px solid rgba(0,0,0,0.08);">
+				<div style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.06);">${pctHtml}</div>
+				<div style="padding:10px;">${daysHtml}</div>
+			</td>`;
+
+		$box.html(`
+			<div style="font-size:13px;font-weight:600;color:#111827;margin-bottom:10px;">Payment Terms</div>
+			<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;overflow:hidden;">
+				<table style="width:100%;border-collapse:collapse;text-align:center;">
+					<thead><tr style="background:#f8fafc;">
+						<th style="padding:10px;width:64px;font-size:11px;font-weight:600;color:#6b7280;border-right:1px solid rgba(0,0,0,0.08);"></th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">Advance</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">On Delivery</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;border-left:1px solid rgba(0,0,0,0.08);">After Delivery</th>
+					</tr></thead>
+					<tbody><tr>
+						<td style="padding:0;border-right:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;">
+							<div style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.06);">%</div>
+							<div style="padding:10px;">Days</div>
+						</td>
+						${termCol(pctCell("adv", v.adv), daysCell("advDays", 0, false))}
+						${termCol(pctCell("del", v.del), daysCell("delDays", v.delDays, v.del > 0))}
+						${termCol(pctCell("after", v.after), daysCell("afterDays", v.afterDays, v.after > 0))}
+					</tr></tbody>
+				</table>
+			</div>
+			<div style="display:flex;justify-content:flex-end;margin-top:6px;">
+				<span style="font-size:11px;font-weight:600;color:${totalOk ? "#16a34a" : "#dc2626"};">
+					Total: ${total}%${totalOk ? "" : " — must equal 100%"}
+				</span>
+			</div>
+			${me._payNeedsApproval(v) ? `
+			<div style="margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:12px 14px;">
+				<div style="display:flex;align-items:flex-start;gap:8px;">
+					<i class="ti ti-alert-triangle" style="color:#d97706;font-size:16px;margin-top:1px;"></i>
+					<div style="font-size:12px;color:#92400e;line-height:1.5;">
+						<strong>This split needs head approval.</strong> The quotation will save as Draft and an approval request is sent automatically. Status changes, submission, and PDF stay locked until it's approved.
+					</div>
+				</div>
+			</div>` : ""}
+		`).show();
+
+		// % dropdown (Custom)
+		$box.off("change.qlPT", ".ql-pt-pct").on("change.qlPT", ".ql-pt-pct", function () {
+			const key = $(this).data("pt"); const val = parseFloat(this.value) || 0;
+			if (key === "adv") me._payCustomAdv = val;
+			else if (key === "del") me._payCustomDel = val;
+			else if (key === "after") me._payCustomAfter = val;
+			me.renderPaymentTermsTable();
+			me.renderPaymentScheduleFromCombo();
+		});
+
+		// Days dropdown (On Delivery + After Delivery)
+		$box.off("change.qlPTd", ".ql-pt-days").on("change.qlPTd", ".ql-pt-days", function () {
+			const key = $(this).data("pt"); const val = parseInt(this.value) || 0;
+			if (key === "delDays") me._payDelDays = val;
+			else if (key === "afterDays") me._payAfterDays = val;
+			me.renderPaymentTermsTable();
+			me.renderPaymentScheduleFromCombo();
+		});
 	}
 
 	renderPaymentScheduleFromCombo() {
 		const me = this;
 		const $box = me.$content.find("#qlPaymentSchedule");
-		const c = me._payComboConfig()[me._payCombo];
-		if (!c) { $box.hide().empty(); return; }
+		if (!me._payCombo) { $box.hide().empty(); return; }
+		const v = me._payTermValues();
 
-		const grandTotal = (me.wizardItems || []).reduce((s, it) =>
+		// current (pre-tax):
+		// will become (tax-inclusive):
+		const subtotal = (me.wizardItems || []).reduce((s, it) =>
 			s + Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)), 0);
-		const today = frappe.datetime.get_today();
+		// SEZ / Overseas → zero tax (address gst_category wins over customer)
+		const addrCat = String(me._wizardShipGstCategory || me._wizardBillGstCategory || "").toLowerCase();
+		const custCat = String(me._wizardCustomerGstCategory || "").toLowerCase();
+		const effCat = addrCat || custCat;   // address takes precedence
+		const isZeroTax = (effCat === "sez" || effCat === "overseas");
+
+		const taxAmount = isZeroTax ? 0 : Number(me._wizardTaxAmount || 0);
+		let grandTotal = subtotal + taxAmount;
 		const fmt = n => "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-		const milestones = me._buildPayMilestones(c, today, grandTotal);
 
-		// const rows = milestones.map((m, i) => `
-		// 	<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-		// 		<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i+1}</td>
-		// 		<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(m.label)}</td>
-		// 		<td style="padding:9px 10px;font-size:12px;color:#374151;">${me.escapeAttr(me.formatDate(m.due_date))}</td>
-		// 		<td style="padding:9px 10px;font-size:12px;text-align:right;color:#374151;">${m.portion}%</td>
-		// 		<td style="padding:9px 10px;font-size:12px;text-align:right;font-weight:700;color:#3b7ef8;">${fmt(m.amount)}</td>
-		// 	</tr>`).join("");
+		// build milestones from resolved values
+		const milestones = [];
+		let cumDays = 0;
+		if (v.adv) milestones.push({ label: "Advance", portion: v.adv, credit_days: 0, amount: grandTotal * v.adv / 100 });
+		if (v.del) { cumDays = v.delDays; milestones.push({ label: `On Delivery${v.delDays ? ` (${v.delDays} days)` : ""}`, portion: v.del, credit_days: cumDays, amount: grandTotal * v.del / 100 }); }
+		if (v.after) { cumDays += v.afterDays; milestones.push({ label: `After Delivery (${v.afterDays} days)`, portion: v.after, credit_days: cumDays, amount: grandTotal * v.after / 100 }); }
 
-		const rows = milestones.map((m, i) => `
-			<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-				<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
-				<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(m.label)}</td>
-				<td style="padding:9px 10px;font-size:12px;color:#374151;">${m.credit_days > 0 ? m.credit_days + " days" : "0 (on invoice)"}</td>
-				<td style="padding:9px 10px;font-size:12px;color:#9ca3af;">—</td>
-				<td style="padding:9px 10px;font-size:12px;text-align:right;color:#374151;">${m.portion}%</td>
-				<td style="padding:9px 10px;font-size:12px;text-align:right;font-weight:700;color:#3b7ef8;">${fmt(m.amount)}</td>
-			</tr>`).join("");
+		// keep a copy for submit
+		me._payMilestones = milestones;
+
+		const rows = milestones.length
+			? milestones.map((m, i) => `
+				<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
+					<td style="padding:9px 10px;color:#9ca3af;font-size:11px;text-align:center;">${i + 1}</td>
+					<td style="padding:9px 10px;font-size:12px;color:#111827;">${me.escapeAttr(m.label)}</td>
+					<td style="padding:9px 10px;font-size:12px;color:#374151;">${m.credit_days > 0 ? m.credit_days + " days" : "0 (on invoice)"}</td>
+					<td style="padding:9px 10px;font-size:12px;text-align:right;color:#374151;">${m.portion}%</td>
+					<td style="padding:9px 10px;font-size:12px;text-align:right;font-weight:700;color:#3b7ef8;">${fmt(m.amount)}</td>
+				</tr>`).join("")
+			: `<tr><td colspan="5" style="padding:14px;text-align:center;color:#9ca3af;font-size:12px;">Set percentages above to generate the schedule.</td></tr>`;
 
 		$box.html(`
-			<div style="font-size:13px;font-weight:600;color:#111827;margin:16px 0 10px;">Payment Schedule <span style="font-size:11px;font-weight:500;color:#9ca3af;">(estimated on item subtotal)</span></div>
+			<div style="font-size:13px;font-weight:600;color:#111827;margin:16px 0 10px;">Payment Schedule <span style="font-size:11px;font-weight:500;color:#9ca3af;">(estimated on grand total, incl. tax)</span></div>
 			<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;overflow:hidden;">
 				<table style="width:100%;border-collapse:collapse;">
 					<thead><tr style="background:#f8fafc;">
-						<th style="padding:10px;width:42px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:center;">No.</th>
-						<th style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Milestone</th>
-						<th style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Due Days</th>
-						<th style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Due Date</th><th style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Portion</th>
-						<th style="padding:10px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Amount</th>
+						<th style="padding:10px;width:42px;font-size:11px;font-weight:600;color:#6b7280;text-align:center;">No.</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Milestone</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:left;">Due Days</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Portion</th>
+						<th style="padding:10px;font-size:11px;font-weight:600;color:#6b7280;text-align:right;">Amount</th>
 					</tr></thead>
 					<tbody>${rows}</tbody>
 				</table>
 			</div>`).show();
 	}
+
+
+
 
 
 
@@ -4801,104 +9104,187 @@ class QuoteListPage {
 	buildReview() {
 		const me = this;
 		const g = id => (me.$content.find(id).val() || "—").trim();
+		if (me.syncItemValues) me.syncItemValues();
+		me.renderPaymentScheduleFromCombo();
 		const totalSell = me.calcTotals();
 		const fmt = n => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 		const subject = g("#qlFSubject");
 		const customer = g("#qlFCustomer");
 		const company = g("#qlFCompany");
 		const salesperson = g("#qlFSalesperson");
 		const validTill = g("#qlFValidTill");
-		const payTerms = g("#qlFPayTerms");
-		const taxes = g("#qlFTaxes");
+		const deliveryTimelines = g("#qlFDeliveryTimelines");
+		const customerNote = g("#qlFCustomerNote");
+		const taxesTpl = g("#qlFTaxes");
 		const address = g("#qlFAddress");
 		const shipAddress = g("#qlFShipAddress");
 		const compAddress = g("#qlFCompanyAddress");
 		const terms = g("#qlFTerms");
 		const colors = ["#3b7ef8", "#16a34a", "#d97706", "#7c3aed", "#dc2626"];
 
-		const contactsHTML = me.wizardContacts.length
-			? me.wizardContacts.map((c, i) => {
-				const av = (c.name || "?")[0].toUpperCase();
-				const clr = colors[i % colors.length];
-				return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.06);">
-					<div style="width:36px;height:36px;border-radius:50%;background:${clr}1a;border:2px solid ${clr}33;display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:14px;font-weight:700;color:${clr};flex-shrink:0;">${av}</div>
+		const sectionHead = (icon, title, badge) => `
+			<div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+				<div style="width:28px;height:28px;border-radius:8px;background:rgba(59,126,248,0.1);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+					<i class="ti ${icon}" style="font-size:14px;color:#3b7ef8;"></i>
+				</div>
+				<div style="font-size:14px;font-weight:700;color:#111827;flex:1;">${title}</div>
+				${badge || ""}
+			</div>`;
+
+		const kvRow = (label, value) => value && value !== "—" ? `
+			<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(0,0,0,0.05);gap:12px;">
+				<span style="font-size:12px;color:#6b7280;white-space:nowrap;">${label}</span>
+				<span style="font-size:13px;font-weight:600;color:#111827;text-align:right;">${me.escapeAttr(value)}</span>
+			</div>` : "";
+
+		// ── Quotation Details card ──
+		const detailsCard = `
+		<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:14px;padding:18px 20px;flex:1;min-width:0;">
+			${sectionHead("ti-file-text", "Quotation Details")}
+			${kvRow("Subject", subject)}
+			${kvRow("Customer", customer)}
+			${kvRow("Company", company)}
+			${kvRow("Salesperson", salesperson)}
+			${kvRow("Valid Till", validTill && validTill !== "—" ? me.formatDate(validTill) : validTill)}
+			${kvRow("Delivery Timelines", deliveryTimelines)}
+			${kvRow("Customer Note", customerNote)}
+			${kvRow("Terms Template", terms)}
+			${kvRow("Taxes &amp; Charges", taxesTpl)}
+			${kvRow("Billing Address", address)}
+			${kvRow("Shipping Address", shipAddress)}
+			${kvRow("Company Address", compAddress)}
+			${kvRow("Attachments", me.wizardFiles.length ? `${me.wizardFiles.length} file(s)` : "")}
+		</div>`;
+
+		// ── Contacts card ──
+		const contactsCard = `
+		<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:14px;padding:18px 20px;flex:1;min-width:0;">
+			${sectionHead("ti-users", `Contacts (${me.wizardContacts.length})`)}
+			${me.wizardContacts.length ? me.wizardContacts.map((c, i) => {
+			const av = (c.name || "?")[0].toUpperCase();
+			const clr = colors[i % colors.length];
+			return `
+				<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.05);">
+					<div style="width:34px;height:34px;border-radius:50%;background:${clr}1a;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${clr};flex-shrink:0;">${av}</div>
 					<div style="flex:1;min-width:0;">
-						<div style="font-weight:600;font-size:13px;color:#111827;">${me.escapeAttr(c.name || "—")}</div>
-						${c.email ? `<div style="font-size:12px;color:#3b7ef8;margin-top:2px;"><i class="ti ti-mail" style="font-size:11px;margin-right:4px;color:#9ca3af;"></i>${me.escapeAttr(c.email)}</div>` : ""}
-						${c.phone ? `<div style="font-size:12px;color:#374151;margin-top:2px;"><i class="ti ti-device-mobile" style="font-size:11px;margin-right:4px;color:#9ca3af;"></i>${me.escapeAttr(c.phone)}</div>` : ""}
+						<div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(c.name || "—")}</div>
+						<div style="display:flex;gap:14px;margin-top:2px;flex-wrap:wrap;">
+							${c.email ? `<span style="font-size:11px;color:#3b7ef8;"><i class="ti ti-mail" style="font-size:10px;margin-right:3px;"></i>${me.escapeAttr(c.email)}</span>` : ""}
+							${c.phone ? `<span style="font-size:11px;color:#6b7280;"><i class="ti ti-device-mobile" style="font-size:10px;margin-right:3px;"></i>${me.escapeAttr(c.phone)}</span>` : ""}
+						</div>
 					</div>
 				</div>`;
-			}).join("")
-			: '<div style="padding:16px;text-align:center;color:#9ca3af;font-size:12px;">No contacts added</div>';
+		}).join("") : `<div style="text-align:center;padding:16px;color:#9ca3af;font-size:12px;">No contacts added</div>`}
+		</div>`;
 
+		// ── Items card (with tax breakdown baked into the totals footer) ──
 		const typeCls = { new: "ql-type-new", renewal: "ql-type-renewal", additional: "ql-type-additional" };
 		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
-		const itemsHTML = me.wizardItems.length
-			? `<table style="width:100%;border-collapse:collapse;font-size:12px;">
-				<thead><tr style="background:#f8fafc;">
-					<th style="padding:7px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">#</th>
-					<th style="padding:7px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Item</th>
-					<th style="padding:7px 10px;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Type</th>
-					<th style="padding:7px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Qty</th>
-					<th style="padding:7px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Rate</th>
-					<th style="padding:7px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Amount</th>
-				</tr></thead>
-				<tbody>${me.wizardItems.map((item, i) => {
+		const itemRows = me.wizardItems.length
+			? me.wizardItems.map((item, i) => {
 				const sp = item.sp * (1 - (item.discount || 0) / 100);
 				const amt = item.qty * sp;
-				return `<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
-						<td style="padding:8px 10px;color:#9ca3af;font-size:11px;">${i + 1}</td>
-						<td style="padding:8px 10px;"><div style="font-weight:600;color:#111827;">${me.escapeAttr(item.name)}</div>${item.code ? `<div style="font-size:10px;color:#9ca3af;">${me.escapeAttr(item.code)}</div>` : ""}</td>
-						<td style="padding:8px 10px;"><span class="ql-type-badge ${typeCls[item.type] || "ql-type-new"}">${typeLabel[item.type] || "New"}</span></td>
-						<td style="padding:8px 10px;text-align:right;">${item.qty}</td>
-						<td style="padding:8px 10px;text-align:right;">₹${sp.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-						<td style="padding:8px 10px;text-align:right;font-weight:600;">₹${amt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-					</tr>`;
-			}).join("")}</tbody>
-				<tfoot><tr style="background:#f8fafc;">
-					<td colspan="5" style="padding:10px;text-align:right;font-weight:700;font-size:13px;color:#111827;">Grand Total</td>
-					<td style="padding:10px;text-align:right;font-weight:700;font-size:15px;color:#3b7ef8;font-family:Syne,sans-serif;">${fmt(totalSell)}</td>
-				</tr></tfoot>
-			</table>`
-			: '<div style="padding:20px;text-align:center;color:#9ca3af;font-size:12px;">No items added</div>';
+				return `
+				<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
+					<td style="padding:10px 12px;color:#9ca3af;font-size:11px;">${i + 1}</td>
+					<td style="padding:10px 12px;">
+						<div style="font-weight:600;color:#111827;font-size:13px;">${me.escapeAttr(item.name)}</div>
+						${item.code ? `<div style="font-size:10px;color:#9ca3af;margin-top:1px;">${me.escapeAttr(item.code)}</div>` : ""}
+					</td>
+					<td style="padding:10px 12px;"><span class="ql-type-badge ${typeCls[item.type] || "ql-type-new"}">${typeLabel[item.type] || "New"}</span></td>
+					<td style="padding:10px 12px;text-align:right;font-size:13px;">${item.qty}</td>
+					<td style="padding:10px 12px;text-align:right;font-size:13px;">₹${sp.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+					<td style="padding:10px 12px;text-align:right;font-weight:700;font-size:13px;color:#111827;">₹${amt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+				</tr>`;
+			}).join("")
+			: `<tr><td colspan="6" style="text-align:center;padding:24px;color:#9ca3af;font-size:12px;">No items added</td></tr>`;
 
-		me.$content.find("#qlReviewContent").html(`
-			<!-- Header hero -->
-			<div style="grid-column:1/-1;background:linear-gradient(135deg,#3b7ef8 0%,#2563eb 100%);border-radius:14px;padding:20px 24px;color:#fff;margin-bottom:4px;">
-				<div style="font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;opacity:.7;margin-bottom:6px;">New Quotation</div>
-				<div style="font-family:Syne,sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">${me.escapeAttr(subject !== "—" ? subject : customer)}</div>
-				<div style="display:flex;gap:24px;flex-wrap:wrap;font-size:12px;opacity:.85;">
-					<span><i class="ti ti-building-store" style="margin-right:4px;"></i>${me.escapeAttr(customer)}</span>
-					${validTill !== "—" ? `<span><i class="ti ti-calendar-due" style="margin-right:4px;"></i>Valid till ${me.escapeAttr(validTill)}</span>` : ""}
-					${salesperson !== "—" ? `<span><i class="ti ti-user-check" style="margin-right:4px;"></i>${me.escapeAttr(salesperson)}</span>` : ""}
+		const taxAmount = Number(me._wizardTaxAmount || 0);
+		const grandWithTax = totalSell + taxAmount;
+
+		const itemsCard = `
+		<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:14px;padding:18px 20px;">
+			${sectionHead("ti-package", `Items (${me.wizardItems.length})`)}
+			<div style="border:1px solid rgba(0,0,0,0.06);border-radius:10px;overflow:hidden;">
+				<table style="width:100%;border-collapse:collapse;font-size:12px;">
+					<thead><tr style="background:#f8fafc;">
+						<th style="padding:9px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">#</th>
+						<th style="padding:9px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Item</th>
+						<th style="padding:9px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Type</th>
+						<th style="padding:9px 12px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Qty</th>
+						<th style="padding:9px 12px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Rate</th>
+						<th style="padding:9px 12px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#9ca3af;">Amount</th>
+					</tr></thead>
+					<tbody>${itemRows}</tbody>
+				</table>
+			</div>
+			<div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(0,0,0,0.07);display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
+				<div style="display:flex;justify-content:space-between;width:260px;font-size:12px;color:#6b7280;">
+					<span>Subtotal</span><span style="font-weight:600;color:#111827;">${fmt(totalSell)}</span>
+				</div>
+				<div style="display:flex;justify-content:space-between;width:260px;font-size:12px;color:#6b7280;">
+					<span>Tax${taxesTpl !== "—" ? ` (${me.escapeAttr(taxesTpl)})` : ""}</span><span style="font-weight:600;color:#111827;">${fmt(taxAmount)}</span>
+				</div>
+				<div style="display:flex;justify-content:space-between;width:260px;padding-top:8px;border-top:1px solid rgba(0,0,0,0.08);">
+					<span style="font-size:13px;font-weight:700;color:#111827;">Grand Total</span>
+					<span style="font-size:19px;font-weight:700;color:#3b7ef8;">${fmt(grandWithTax)}</span>
 				</div>
 			</div>
-			<!-- Quotation details card -->
-			<div class="ql-review-card">
-				<div class="ql-review-card-title">Quotation Details</div>
-				${subject !== "—" ? `<div class="ql-review-row"><span>Subject</span><span>${me.escapeAttr(subject)}</span></div>` : ""}
-				<div class="ql-review-row"><span>Customer</span><span>${me.escapeAttr(customer)}</span></div>
-				${company !== "—" ? `<div class="ql-review-row"><span>Company</span><span>${me.escapeAttr(company)}</span></div>` : ""}
-				${salesperson !== "—" ? `<div class="ql-review-row"><span>Salesperson</span><span>${me.escapeAttr(salesperson)}</span></div>` : ""}
-				${validTill !== "—" ? `<div class="ql-review-row"><span>Valid Till</span><span>${me.escapeAttr(validTill)}</span></div>` : ""}
-				${payTerms !== "—" ? `<div class="ql-review-row"><span>Payment Terms</span><span>${me.escapeAttr(payTerms)}</span></div>` : ""}
-				${terms !== "—" ? `<div class="ql-review-row"><span>Terms &amp; Conditions</span><span>${me.escapeAttr(terms)}</span></div>` : ""}
-				${taxes !== "—" ? `<div class="ql-review-row"><span>Taxes &amp; Charges</span><span>${me.escapeAttr(taxes)}</span></div>` : ""}
-				${address !== "—" ? `<div class="ql-review-row"><span>Customer Address</span><span>${me.escapeAttr(address)}</span></div>` : ""}
-				${shipAddress !== "—" ? `<div class="ql-review-row"><span>Shipping Address</span><span>${me.escapeAttr(shipAddress)}</span></div>` : ""}
-				${compAddress !== "—" ? `<div class="ql-review-row"><span>Company Address</span><span>${me.escapeAttr(compAddress)}</span></div>` : ""}
-				<div class="ql-review-row"><span>Attachments</span><span>${me.wizardFiles.length} file(s)</span></div>
+		</div>`;
+
+		// ── Payment Terms card ──
+		const v = me._payTermValues ? me._payTermValues() : null;
+		const needsApproval = v && me._payNeedsApproval && me._payNeedsApproval(v);
+		let paymentCard = "";
+		if (me._payCombo) {
+			const milestoneRows = (me._payMilestones || []).map(m => `
+				<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(0,0,0,0.05);">
+					<span style="font-size:12px;color:#374151;">${me.escapeAttr(m.label)}</span>
+					<span style="font-size:13px;font-weight:700;color:#3b7ef8;">${m.portion}% &nbsp;·&nbsp; ${fmt(m.amount)}</span>
+				</div>`).join("");
+			paymentCard = `
+			<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:14px;padding:18px 20px;">
+				${sectionHead("ti-cash", "Payment Terms", needsApproval ? `<span style="font-size:10px;font-weight:700;color:#d97706;background:rgba(217,119,6,0.1);padding:3px 10px;border-radius:20px;">NEEDS APPROVAL</span>` : "")}
+				${milestoneRows || `<div style="text-align:center;padding:12px;color:#9ca3af;font-size:12px;">No milestones set</div>`}
+				${needsApproval ? `
+				<div style="margin-top:12px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.2);border-radius:8px;padding:10px 12px;font-size:11px;color:#92400e;line-height:1.5;">
+					<i class="ti ti-alert-triangle" style="margin-right:5px;"></i>This split will be sent for head approval automatically after saving. Status, submit, and PDF stay locked until approved.
+				</div>` : ""}
+			</div>`;
+		}
+
+		// ── Terms & Conditions card ──
+		const termsCard = terms !== "—" ? `
+		<div style="background:#fff;border:1px solid rgba(0,0,0,0.08);border-radius:14px;padding:18px 20px;">
+			${sectionHead("ti-file-text", "Terms &amp; Conditions")}
+			<div style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(terms)}</div>
+		</div>` : "";
+
+		me.$content.find("#qlReviewContent").html(`
+			<div style="display:flex;flex-direction:column;gap:16px;margin:0 ;">
+
+				<div style="background:linear-gradient(135deg,#3b7ef8 0%,#2563eb 100%);border-radius:14px;padding:22px 26px;color:#fff;">
+					<div style="font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;opacity:.7;margin-bottom:6px;">New Quotation</div>
+					<div style="font-size:21px;font-weight:700;margin-bottom:12px;">${me.escapeAttr(subject !== "—" ? subject : customer)}</div>
+					<div style="display:flex;gap:22px;flex-wrap:wrap;font-size:12px;opacity:.9;">
+						<span><i class="ti ti-building-store" style="margin-right:5px;"></i>${me.escapeAttr(customer)}</span>
+						${validTill !== "—" ? `<span><i class="ti ti-calendar-due" style="margin-right:5px;"></i>Valid till ${me.escapeAttr(validTill)}</span>` : ""}
+						${salesperson !== "—" ? `<span><i class="ti ti-user-check" style="margin-right:5px;"></i>${me.escapeAttr(salesperson)}</span>` : ""}
+					</div>
+				</div>
+
+				<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;">
+					${detailsCard}
+					${contactsCard}
+				</div>
+
+				${itemsCard}
+				${paymentCard}
+				${termsCard}
+
 			</div>
-			<!-- Contacts card -->
-			<div class="ql-review-card">
-				<div class="ql-review-card-title">Contacts (${me.wizardContacts.length})</div>
-				${contactsHTML}
-			</div>
-			<!-- Items full width -->
-			<div style="grid-column:1/-1;" class="ql-review-card">
-				<div class="ql-review-card-title">Items (${me.wizardItems.length})</div>
-				<div style="overflow-x:auto;margin-top:8px;">${itemsHTML}</div>
-			</div>`);
+		`);
 	}
 
 	// ── Submit ──────────────────────────────────────────────
@@ -4970,16 +9356,41 @@ class QuoteListPage {
 		if (!salesTeam.length) {
 			const $sp = me.$content.find("#qlFSalesperson");
 			const spDocname = ($sp.attr("data-docname") || "").trim() || ($sp.val() || "").trim();
-			salesTeam = spDocname ? [{ sales_person: spDocname, allocated_percentage: 100 }] : [];
+			if (spDocname) {
+				const spEmail = (me.$content.find("#qlFSpEmail").val() || "").trim();
+				const spPhone = (me.$content.find("#qlFSpPhone").val() || "").trim();
+				salesTeam = [{
+					sales_person: spDocname,
+					sales_person_name: ($sp.val() || spDocname).trim(),
+					allocated_percentage: 100,
+					allocated_amount: 0,
+					incentives: 0,
+					commission_rate: 0,
+					contact_no: spPhone,
+					mobile_no: spPhone,
+					email: spEmail,
+				}];
+			} else {
+				salesTeam = [];
+			}
 		}
 
 		const validTill = me.$content.find("#qlFValidTill").val().trim();
+		const deliveryTimelines = me.$content.find("#qlFDeliveryTimelines").val().trim();
+		const customerNote = me.$content.find("#qlFCustomerNote").val().trim();
 		const subject = me.$content.find("#qlFSubject").val().trim();
 		const payTerms = me.$content.find("#qlFPayTerms").val().trim();
 		// ── Custom payment-terms combo → payment_schedule rows ──
+		// ── Payment-terms validation ──
 		const payCombo = me._payComboConfig()[me._payCombo];
+		if (me._payCombo && !me._payPercentValid()) {
+			const v = me._payTermValues();
+			frappe.msgprint(`Payment term percentages must total 100%. Currently ${Math.round(v.adv + v.del + v.after)}%.`);
+			me.goWizardStep(6);
+			return;
+		}
 		if (me._payCombo && payCombo && payCombo.permission && !me._payApproved) {
-			frappe.msgprint(`Payment term "Option ${me._payCombo}" requires approval. Tick the approval confirmation in the Terms step before submitting.`);
+			frappe.msgprint(`This payment term requires approval. Tick the approval confirmation in the Terms step before submitting.`);
 			me.goWizardStep(6);
 			return;
 		}
@@ -5017,18 +9428,43 @@ class QuoteListPage {
 
 		let paymentSchedule = [];
 
-		if (me._payCombo && payCombo) {
+		if (me._payCombo) {
 			const baseDate = new Date().toISOString().split("T")[0];
 			const grandForSchedule = (me.wizardItems || []).reduce((s, it) =>
 				s + Number(it.qty || 0) * Number(it.sp || 0) * (1 - (Number(it.discount || 0) / 100)), 0);
-			paymentSchedule = me._buildPayMilestones(payCombo, baseDate, grandForSchedule).map(m => ({
+			// ensure _payMilestones reflects the latest table state
+			me.renderPaymentScheduleFromCombo();
+			paymentSchedule = (me._payMilestones || []).map(m => ({
 				description: m.label,
 				due_date_based_on: "Day(s) after invoice date",
-				credit_days: m.credit_days,
+				credit_days: Number(m.credit_days || 0),
 				due_date: frappe.datetime.add_days(baseDate, Number(m.credit_days || 0)),
 				invoice_portion: m.portion,
 				payment_amount: m.amount,
 			}));
+		}
+
+		// Custom Payment Terms grid → two rows (percentage + days)
+		let customPaymentTerms = [];
+		if (me._payCombo) {
+			const v = me._payTermValues();
+			customPaymentTerms = [
+				{ type: "Percentage", advance: String(v.adv), on_delivery: String(v.del), after_delivery: String(v.after) },
+				{ type: "Days", advance: String(v.advDays || 0), on_delivery: String(v.delDays || 0), after_delivery: String(v.afterDays || 0) },
+			];
+		}
+		// Guard: payment-schedule due dates must be unique
+		if (paymentSchedule.length > 1) {
+			const seen = {};
+			for (const row of paymentSchedule) {
+				const d = String(row.due_date || "");
+				if (seen[d]) {
+					frappe.msgprint(`Two payment milestones fall on the same due date (${d}). Enter different days in the Payment Terms table so each milestone has its own date.`);
+					me.goWizardStep(6);
+					return;
+				}
+				seen[d] = true;
+			}
 		}
 
 
@@ -5114,9 +9550,12 @@ class QuoteListPage {
 			company: me.$content.find("#qlFCompany").val(),
 			transaction_date: new Date().toISOString().split("T")[0],
 			valid_till: validTill || "",
+			delivery_timelines: deliveryTimelines || "",
+			customer_note: customerNote || "",
 
 			payment_terms_template: "",
 			payment_schedule: paymentSchedule,
+			custom_payment_terms: customPaymentTerms,
 
 
 			customer_address: address || "",
@@ -5146,12 +9585,57 @@ class QuoteListPage {
 		frappe.call({
 			method: "frappe.client.insert",
 			args: { doc },
-			callback: (r) => {
-				if (r.message) {
-					me.hasFetched = false;
-					frappe.show_alert({ message: "Quotation created!", indicator: "green" });
-					frappe.set_route("quote-list", r.message.name);
+			callback: async (r) => {
+				if (!r.message) return;
+				me.hasFetched = false;
+				const newQuoteName = r.message.name;
+				if (me.wizardFiles && me.wizardFiles.length) {
+					await me.uploadWizardFiles("Quotation", newQuoteName);
 				}
+				me.wizardFiles = [];
+				const v = me._payTermValues();
+				const needsApproval = me._payCombo && me._payNeedsApproval(v);
+
+				const goToDetail = () => {
+					frappe.show_alert({ message: "Quotation created!", indicator: "green" });
+					frappe.set_route("quote-list", newQuoteName);
+				};
+
+				if (needsApproval) {
+					me._createInitialApprovalRequest(newQuoteName, v, r.message, goToDetail);
+				} else {
+					goToDetail();
+				}
+			},
+		});
+	}
+
+	_createInitialApprovalRequest(quotationName, v, quoteDoc, done) {
+		const grand = Number(quoteDoc.grand_total || quoteDoc.rounded_total || 0);
+		frappe.call({
+			method: "frappe.client.insert",
+			args: {
+				doc: {
+					doctype: "Payment Terms Approval",
+					quotation: quotationName,
+					status: "Pending",
+					requested_by: frappe.session.user,
+					requested_on: frappe.datetime.now_datetime(),
+					requested_advance_pct: v.adv,
+					requested_on_delivery_pct: v.del,
+					requested_after_delivery_pct: v.after,
+					requested_on_delivery_days: v.delDays,
+					requested_after_delivery_days: v.afterDays,
+					grand_total_at_request: grand,
+				}
+			},
+			callback: () => {
+				frappe.show_alert({ message: "Approval request sent to head for payment terms.", indicator: "orange" });
+				done();
+			},
+			error: () => {
+				frappe.show_alert({ message: "Quotation saved, but the approval request failed. Please request it manually from the quotation detail page.", indicator: "red" });
+				done();
 			},
 		});
 	}
@@ -5243,14 +9727,22 @@ frappe.quote_list_page_template = {
 						</div>
 					</div>
 
-					<!-- Row: Valid Till -->
+					<!-- Row: Valid Till & Delivery Timelines -->
 					<div class="ql-wiz-grid" style="margin-bottom:16px;">
 						<div class="ql-field">
-							<label class="ql-field-label">Valid Till</label>
+							<label class="ql-field-label">Valid Till <span class="ql-req">*</span></label>
 							<input class="ql-field-input" id="qlFValidTill" type="date">
 						</div>
-						<div class="ql-field"></div>
+						<div class="ql-field">
+							<label class="ql-field-label">Delivery Timelines</label>
+							<div class="ql-link-wrap">
+								<input class="ql-field-input" id="qlFDeliveryTimelines" placeholder="e.g. 2-3 Weeks, Immediate, 7-10 Days…">
+								<i class="ti ti-truck-delivery ql-link-icon"></i>
+							</div>
+						</div>
 					</div>
+
+					
 
 					<!-- Divider -->
 					<div style="margin:4px 0 14px;height:1px;background:rgba(0,0,0,0.07);"></div>
@@ -5267,9 +9759,9 @@ frappe.quote_list_page_template = {
 
 					<!-- Salesperson card -->
 					<div id="qlSpCard" style="display:none;background:#fff;border:1px solid rgba(0,0,0,0.09);border-radius:14px;padding:14px 18px;align-items:center;gap:14px;box-shadow:0 1px 6px rgba(0,0,0,0.06);margin-bottom:4px;">
-						<div id="qlSpCardAv" style="width:42px;height:42px;border-radius:50%;background:rgba(59,126,248,0.12);border:2px solid rgba(59,126,248,0.25);display:flex;align-items:center;justify-content:center;font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#3b7ef8;flex-shrink:0;">—</div>
+						<div id="qlSpCardAv" style="width:42px;height:42px;border-radius:50%;background:rgba(59,126,248,0.12);border:2px solid rgba(59,126,248,0.25);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;color:#3b7ef8;flex-shrink:0;">—</div>
 						<div style="flex:1;min-width:0;">
-							<div id="qlSpCardName" style="font-family:Syne,sans-serif;font-size:14px;font-weight:600;color:#111827;"></div>
+							<div id="qlSpCardName" style="font-size:14px;font-weight:600;color:#111827;"></div>
 							<div id="qlSpCardEmail" style="display:none;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:#3b7ef8;"><i class="ti ti-mail" style="font-size:13px;color:#9ca3af;"></i><span></span></div>
 							<div id="qlSpCardPhone" style="display:none;align-items:center;gap:6px;margin-top:3px;font-size:12px;color:#374151;"><i class="ti ti-device-mobile" style="font-size:13px;color:#9ca3af;"></i><span></span></div>
 						</div>
@@ -5378,11 +9870,11 @@ frappe.quote_list_page_template = {
 					<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">
 						<div style="display:flex;align-items:center;gap:16px;">
 							<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af;">Total Qty</span>
-							<span id="qlSumQtyLabel" style="font-family:Syne,sans-serif;font-size:20px;font-weight:700;color:#111827;">0</span>
+							<span id="qlSumQtyLabel" style="font-size:20px;font-weight:700;color:#111827;">0</span>
 						</div>
 						<div style="text-align:right;">
 							<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af;margin-bottom:4px;">Grand Total</div>
-							<div id="qlSumGrand" style="font-family:Syne,sans-serif;font-size:22px;font-weight:700;color:#3b7ef8;">₹ 0.00</div>
+							<div id="qlSumGrand" style="font-size:22px;font-weight:700;color:#3b7ef8;">₹ 0.00</div>
 						</div>
 					</div>
 				</div>
@@ -5440,13 +9932,16 @@ frappe.quote_list_page_template = {
 			</div>
 
 			<!-- ══ STEP 6: TERMS ══ -->
+			<!-- ══ STEP 6: TERMS ══ -->
 			<div class="ql-wiz-panel" id="qlPanel6">
-				<div class="card">
-					<div class="card-title">Payment &amp; Terms</div>
-					<div class="card-subtitle">Set payment terms and attach the terms &amp; conditions.</div>
 
-					<div style="margin-top:8px;margin-bottom:16px;">
-						<label class="ql-field-label" style="display:block;margin-bottom:10px;">Payment Terms</label>
+				<!-- Payment Terms card -->
+				<div class="card">
+					<div class="card-title">Payment Terms</div>
+					<div class="card-subtitle">Choose how the customer will pay across the quotation lifecycle.</div>
+
+					<div style="margin-top:12px;">
+						<label class="ql-field-label" style="display:block;margin-bottom:10px;">Payment Split</label>
 						<input type="hidden" id="qlFPayTerms">
 						<select id="qlPayComboSelect" class="ql-field-input" style="max-width:420px;height:42px;">
 							<option value="">Select payment terms…</option>
@@ -5463,25 +9958,35 @@ frappe.quote_list_page_template = {
 							</select>
 						</div>
 
-						<div id="qlPayApprovalWrap" style="display:none;margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:12px 14px;">
-							<div style="display:flex;align-items:flex-start;gap:8px;">
-								<i class="ti ti-alert-triangle" style="color:#d97706;font-size:16px;margin-top:1px;"></i>
+						<div id="qlPayApprovalWrap" style="display:none;margin-top:18px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:14px 16px;">
+							<div style="display:flex;align-items:flex-start;gap:10px;">
+								<i class="ti ti-alert-triangle" style="color:#d97706;font-size:17px;margin-top:1px;"></i>
 								<div style="flex:1;">
-									<div style="font-size:12px;font-weight:600;color:#92400e;">This payment term requires approval</div>
-									<div style="font-size:11px;color:#b45309;margin-top:2px;">You cannot submit until approval is confirmed.</div>
-									<label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;">
-										<input type="checkbox" id="qlPayApprovedChk" style="accent-color:#d97706;width:14px;height:14px;cursor:pointer;">
-										<span style="font-size:12px;font-weight:600;color:#92400e;">I have obtained approval for this payment term</span>
-									</label>
+									<div style="font-size:13px;font-weight:700;color:#92400e;">This split requires head approval</div>
+									<div style="font-size:11.5px;color:#b45309;margin-top:3px;line-height:1.5;">The quotation will save as Draft. Status changes, submission, and PDF download stay locked until the head approves it.</div>
 								</div>
 							</div>
 						</div>
 
-						<div id="qlPaymentSchedule" style="display:none;"></div>
+						<div id="qlPayTermsTable" style="display:none;margin-top:18px;"></div>
+						<div id="qlPaymentSchedule" style="display:none;margin-top:6px;"></div>
 					</div>
+				</div>
+				<div class="card">
+					<!-- Customer Note (Small Text) -->
+					<div class="ql-field" style="margin-bottom:16px;">
+						<label class="ql-field-label">Customer Note</label>
+						<textarea class="ql-field-input" id="qlFCustomerNote" rows="3" placeholder="Enter customer note or special instructions…" style="height:auto;padding:10px 12px;font-family:inherit;font-size:13px;line-height:1.5;resize:vertical;"></textarea>
+					</div>
+				</div>
 
-					<div class="ql-field">
-						<label class="ql-field-label">Terms &amp; Conditions</label>
+				<!-- Terms & Conditions card -->
+				<div class="card">
+					<div class="card-title">Terms &amp; Conditions</div>
+					<div class="card-subtitle">Attach the standard terms document for this quotation.</div>
+
+					<div class="ql-field" style="margin-top:12px;">
+						<label class="ql-field-label">Terms Template</label>
 						<div class="ql-link-wrap">
 							<input class="ql-field-input" id="qlFTerms" placeholder="Search Terms &amp; Conditions…" autocomplete="off">
 							<i class="ti ti-file-text ql-link-icon"></i>
@@ -5490,6 +9995,7 @@ frappe.quote_list_page_template = {
 						<div id="qlTermsContent" style="display:none;"></div>
 					</div>
 				</div>
+
 				<div class="ql-wiz-footer">
 					<button class="btn" data-wiz-back="5" type="button"><i class="ti ti-arrow-left"></i> Back</button>
 					<button class="btn btn-primary" data-wiz-next="7" type="button">Review & Submit <i class="ti ti-arrow-right"></i></button>
@@ -5501,13 +10007,13 @@ frappe.quote_list_page_template = {
 				<div class="card">
 					<div class="card-title">Review & Submit</div>
 					<div class="card-subtitle">Review all details before submitting.</div>
-					<div id="qlReviewContent" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px;"></div>
+					<div id="qlReviewContent" style="display:grid;gap:12px;margin-top:8px;"></div>
 				</div>
 				<div class="ql-wiz-footer">
 					<button class="btn" data-wiz-back="6" type="button"><i class="ti ti-arrow-left"></i> Back</button>
 					<div style="display:flex;gap:8px;">
-						<button class="btn" id="qlSaveDraft" type="button"><i class="ti ti-device-floppy"></i> Save Draft</button>
-						<button class="btn btn-primary" id="qlSubmitForm" type="button" style="background:#16a34a;border-color:transparent;"><i class="ti ti-send"></i> Submit Quotation</button>
+						<!-- <button class="btn" id="qlSaveDraft" type="button"><i class="ti ti-device-floppy"></i> Save Draft</button> -->
+						<button class="btn btn-primary" id="qlSubmitForm" type="button" style="background:#16a34a;border-color:transparent;"><i class="ti ti-send"></i> Save Quotation</button>
 					</div>
 				</div>
 			</div>
@@ -5520,12 +10026,12 @@ frappe.quote_list_page_template = {
 		<div class="page-wrap">
 
 			<!-- Breadcrumb -->
-			<div class="doctype-band" style="position:sticky;top:0;z-index:50;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#16a34a 0%,#15803d 100%);box-shadow:0 4px 14px rgba(22,163,74,0.25);">
+			<div class="doctype-band" style="position:sticky;top:0;z-index:1000;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#16a34a 0%,#15803d 100%);box-shadow:0 4px 14px rgba(22,163,74,0.25);">
 				<div style="width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,0.18);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
 					<i class="ti ti-file-invoice" style="font-size:22px;color:#fff;"></i>
 				</div>
 				<div style="flex:1;min-width:0;">
-					<div style="font-family:Syne,sans-serif;font-size:18px;font-weight:700;color:#fff;letter-spacing:-.01em;">Quotation</div>
+					<div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-.01em;">Quotation</div>
 					<ol class="breadcrumb" style="background:transparent;padding:0;margin:2px 0 0;display:flex;align-items:center;">
 						<li class="breadcrumb-item"><a href="javascript:void(0)" style="color:rgba(255,255,255,0.75);font-size:12px;">CRM</a></li>
 						<li class="breadcrumb-item" style="padding-left:5px;"><a href="/app/quote-list" class="ql-back-btn" style="color:rgba(255,255,255,0.75);font-size:12px;">Quotations</a></li>
@@ -5616,13 +10122,26 @@ frappe.quote_list_page_template = {
 							</div>
 						</div>
 
-						<!-- Row 3: Company full width -->
-						<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;">
-							<span class="ql-mi-label"><i class="ti ti-building"></i> Company</span>
-							<div style="position:relative;display:flex;align-items:center;gap:6px;justify-content:flex-start;flex:1;min-width:0;">
-								<a id="qlCompanyOpen" href="#" target="_blank" style="display:none;order:2;flex-shrink:0;color:#3b7ef8;text-decoration:none;align-items:center;justify-content:center;" title="Open Company"><i class="ti ti-external-link" style="font-size:14px;"></i></a>
-								<input id="qlMetaCompanyInput" class="ql-meta-input" placeholder="Search company…" autocomplete="off" style="width:100%;max-width:calc(100% - 26px);border:none;border-bottom:1px dashed transparent;background:transparent;outline:none;font-size:14px;font-weight:500;text-align:right;color:#111827;line-height:1.3;transition:border-color .15s;cursor:default;white-space:normal;word-break:break-word;" onfocus="this.style.borderColor='#3b7ef8';this.style.cursor='text';" onblur="this.style.borderColor='transparent';this.style.cursor='default';">
-								<div id="qlMetaCompanyDD" style="display:none;position:absolute;top:calc(100% + 4px);left:0;width:240px;max-height:200px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.1);z-index:200;"></div>
+						<!-- Row 3: Company | Delivery Timelines -->
+						<div style="display:grid;grid-template-columns:1fr 1fr;">
+							<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-right:1px solid rgba(0,0,0,0.06);">
+								<span class="ql-mi-label"><i class="ti ti-building"></i> Company</span>
+								<div style="position:relative;display:flex;align-items:center;gap:6px;justify-content:flex-start;flex:1;min-width:0;">
+									<a id="qlCompanyOpen" href="#" target="_blank" style="display:none;order:2;flex-shrink:0;color:#3b7ef8;text-decoration:none;align-items:center;justify-content:center;" title="Open Company"><i class="ti ti-external-link" style="font-size:14px;"></i></a>
+									<input id="qlMetaCompanyInput" class="ql-meta-input" placeholder="Search company…" autocomplete="off" style="width:100%;max-width:calc(100% - 26px);border:none;border-bottom:1px dashed transparent;background:transparent;outline:none;font-size:14px;font-weight:500;text-align:right;color:#111827;line-height:1.3;transition:border-color .15s;cursor:default;white-space:normal;word-break:break-word;" onfocus="this.style.borderColor='#3b7ef8';this.style.cursor='text';" onblur="this.style.borderColor='transparent';this.style.cursor='default';">
+									<div id="qlMetaCompanyDD" style="display:none;position:absolute;top:calc(100% + 4px);left:0;width:240px;max-height:200px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.1);z-index:200;"></div>
+								</div>
+							</div>
+							<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;">
+								<span class="ql-mi-label"><i class="ti ti-truck-delivery"></i> Delivery</span>
+								<div style="position:relative;display:flex;align-items:center;gap:6px;justify-content:flex-end;flex:1;min-width:0;">
+									<span class="ql-mi-val" id="qlMetaDeliveryTimelines" style="cursor:pointer;" title="Click to edit delivery timelines">—</span>
+									<div id="qlMetaDeliveryEditWrap" style="display:none;align-items:center;gap:6px;width:100%;justify-content:flex-end;">
+										<input id="qlMetaDeliveryInput" class="ql-meta-input" placeholder="e.g. 2-3 Weeks" autocomplete="off" style="width:100%;max-width:180px;border:none;border-bottom:1px solid #3b7ef8;background:transparent;outline:none;font-size:13px;font-weight:500;text-align:right;color:#111827;line-height:1.3;padding:2px 4px;">
+										<button id="qlMetaDeliverySaveBtn" type="button" style="border:none;background:#3b7ef8;color:#fff;border-radius:4px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;" title="Save"><i class="ti ti-check" style="font-size:13px;"></i></button>
+										<button id="qlMetaDeliveryCancelBtn" type="button" style="border:none;background:#e5e7eb;color:#374151;border-radius:4px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;" title="Cancel"><i class="ti ti-x" style="font-size:12px;"></i></button>
+									</div>
+								</div>
 							</div>
 						</div>
 
@@ -5660,6 +10179,23 @@ frappe.quote_list_page_template = {
 				</div>
 			</div>
 
+			<!-- CUSTOMER NOTE -->
+			<div class="card" id="qlDetailCustomerNoteCard" style="display:none;">
+				<div class="section-head">
+					<div class="section-title"><i class="ti ti-notes" style="margin-right:6px;color:#0284c7;"></i>Customer Note</div>
+				</div>
+				<div id="qlDetailCustomerNoteText" style="font-size:13px;color:#374151;white-space:pre-line;line-height:1.6;background:#f8fafc;padding:12px 14px;border-radius:8px;border:1px solid rgba(0,0,0,0.06);margin-top:4px;cursor:pointer;" title="Click to edit customer note"></div>
+				<div id="qlDetailCustomerNoteEditWrap" style="display:none;margin-top:6px;">
+					<textarea id="qlDetailCustomerNoteInput" class="ql-field-input" rows="3" placeholder="Enter customer note or special instructions…" style="width:100%;height:auto;padding:10px 12px;font-family:inherit;font-size:13px;line-height:1.5;resize:vertical;border-radius:8px;border:1px solid rgba(59,126,248,0.4);outline:none;background:#fff;box-sizing:border-box;"></textarea>
+					<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px;">
+						<button class="btn btn-sm btn-default" id="qlCancelCustomerNoteBtn" type="button" style="font-size:12px;padding:4px 10px;cursor:pointer;">Cancel</button>
+						<button class="btn btn-sm btn-primary" id="qlSaveCustomerNoteBtn" type="button" style="font-size:12px;padding:4px 12px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+							<i class="ti ti-check"></i> Save Note
+						</button>
+					</div>
+				</div>
+			</div>
+
 			<!-- ITEMS TABLE -->
 			<div class="card">
 				<div class="section-head">
@@ -5693,7 +10229,7 @@ frappe.quote_list_page_template = {
 				<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">
             <div style="display:flex;align-items:center;gap:12px;">
                 <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af;">Total Qty</span>
-                <span id="qlItemsTotalQty" style="font-family:'Syne',sans-serif;font-size:18px;font-weight:700;color:#111827;">0</span>
+                <span id="qlItemsTotalQty" style="font-size:18px;font-weight:700;color:#111827;">0</span>
             </div>
             <div style="min-width:260px;">
                 <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12px;">
@@ -5706,7 +10242,7 @@ frappe.quote_list_page_template = {
                 </div>
                 <div style="display:flex;justify-content:space-between;padding:8px 0 0;margin-top:5px;border-top:1px solid rgba(0,0,0,0.08);font-size:13px;">
                     <span style="font-weight:700;color:#111827;">Grand Total</span>
-                    <span id="qlSumGrandTotal" style="font-family:'Syne',sans-serif;font-size:18px;font-weight:700;color:#3b7ef8;">₹0.00</span>
+                    <span id="qlSumGrandTotal" style="font-size:18px;font-weight:700;color:#3b7ef8;">₹0.00</span>
                 </div>
             </div>
         </div>
@@ -5732,17 +10268,29 @@ frappe.quote_list_page_template = {
 					<div id="actTabs" style="display:flex;gap:0;overflow-x:auto;scrollbar-width:none;flex:1;">
 					<div class="act-tab" data-tab="notes" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Notes</div>
 					<div class="act-tab" data-tab="calls" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Calls</div>
+					<div class="act-tab" data-tab="appointments" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Appointments</div>
 					<div class="act-tab" data-tab="comments" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Comments</div>
 					<div class="act-tab" data-tab="tasks" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Tasks</div>
 					<div class="act-tab" data-tab="attachments" style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Attachments</div>
 				</div>
 				</div>
 
-				<div id="actFilter" style="display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid rgba(0,0,0,0.05);">
-					<div class="act-filter active" data-filter="all"       style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:rgba(59,126,248,0.1);color:#3b7ef8;cursor:pointer;border:1px solid rgba(59,126,248,0.2);">All</div>
-					<div class="act-filter"        data-filter="scheduled" style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:#f1f5f9;color:#6b7280;cursor:pointer;border:1px solid rgba(0,0,0,0.08);">Scheduled</div>
-					<div class="act-filter"        data-filter="completed" style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:#f1f5f9;color:#6b7280;cursor:pointer;border:1px solid rgba(0,0,0,0.08);">Completed</div>
-				</div>
+				<div id="actFilter"
+				style="display:flex;gap:6px;padding:8px 16px;
+					border-bottom:1px solid rgba(0,0,0,0.05);">
+				<div class="act-filter active" data-filter="scheduled"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;
+						background:rgba(59,126,248,0.1);color:#3b7ef8;cursor:pointer;
+						border:1px solid rgba(59,126,248,0.2);">Scheduled</div>
+				<div class="act-filter" data-filter="completed"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;
+						background:#f1f5f9;color:#6b7280;cursor:pointer;
+						border:1px solid rgba(0,0,0,0.08);">Completed</div>
+				<div class="act-filter" data-filter="all"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;
+						background:#f1f5f9;color:#6b7280;cursor:pointer;
+						border:1px solid rgba(0,0,0,0.08);">All</div>
+			</div>
 
 				<div id="activityList"><div style="padding:20px;text-align:center;color:#9ca3af;font-size:12px;">No activities yet</div></div>
 
@@ -5774,28 +10322,74 @@ frappe.quote_list_page_template = {
 				</div>
 
 				<!-- Calls input -->
-				<div id="inputCalls" class="act-input-area hidden">
-					<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
-						<div class="act-field" style="margin-bottom:12px;">
-							<label class="act-field-label">Subject</label>
-							<input id="callSubject" type="text" class="act-input" placeholder="e.g. Follow-up call">
-						</div>
-						<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-							<div class="act-field"><label class="act-field-label">Start Date</label><input id="callStartDate" type="date" class="act-input"></div>
-							<div class="act-field"><label class="act-field-label">Start Time</label><input id="callStartTime" type="time" class="act-input"></div>
-							<div class="act-field"><label class="act-field-label">End Date</label><input id="callEndDate" type="date" class="act-input"></div>
-							<div class="act-field"><label class="act-field-label">End Time</label><input id="callEndTime" type="time" class="act-input"></div>
+				<!-- Calls input -->
+			<div id="inputCalls" class="act-input-area hidden">
+				<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+
+					<!-- Subject: full width -->
+					<div class="act-field" style="margin-bottom:12px;">
+						<label class="act-field-label">Subject</label>
+						<input id="callSubject" type="text" class="act-input"
+							placeholder="e.g. Follow-up call regarding renewal">
+					</div>
+
+					<!-- Date/Time row -->
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+						<div class="act-field">
+							<label class="act-field-label">Start Date</label>
+							<input id="callStartDate" type="date" class="act-input">
 						</div>
 						<div class="act-field">
-							<label class="act-field-label">Related To (Customer)</label>
-							<input id="callRelatedTo" type="text" class="act-input" readonly style="background:#f8fafc;color:#6b7280;cursor:default;">
+							<label class="act-field-label">Start Time</label>
+							<input id="callStartTime" type="time" class="act-input">
+						</div>
+						<div class="act-field">
+							<label class="act-field-label">End Date</label>
+							<input id="callEndDate" type="date" class="act-input">
+						</div>
+						<div class="act-field">
+							<label class="act-field-label">End Time</label>
+							<input id="callEndTime" type="time" class="act-input">
 						</div>
 					</div>
-					<div class="act-input-actions">
-						<button class="btn btn-primary" type="button" data-action="save-call"><i class="ti ti-check"></i> Log Call</button>
-						<button class="btn" type="button" data-close-tab="calls">Cancel</button>
+
+					<div class="ol-field" style="margin-top:10px;">
+						<label class="ol-field-label">Status</label>
+						<select class="ol-field-input act-input" id="callStatus">
+							<option value="Scheduled">Scheduled</option>
+							<option value="Held">Held</option>
+							<option value="Not Responding">Not Responding</option>
+							<option value="Cancelled">Cancelled</option>
+						</select>
 					</div>
+
+					<div class="ol-field" style="margin-top:10px;">
+						<label class="ol-field-label">Description</label>
+						<textarea class="ol-field-input act-input" id="callDescription" rows="3" placeholder="Call notes / summary…" style="resize:vertical;"></textarea>
+					</div>
+
+					<!-- Auto-filled info (read-only display) -->
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px;margin-top:12px;">
+						<div class="act-field">
+							<label class="act-field-label">Related To (Customer)</label>
+							<input id="callRelatedTo" type="text" class="act-input"
+								readonly style="background:#f8fafc;color:#6b7280;cursor:default;">
+						</div>
+						<div class="act-field">
+							<label class="act-field-label">Sales Team</label>
+							<input id="callSalesTeam" type="text" class="act-input"
+								readonly style="background:#f8fafc;color:#6b7280;cursor:default;">
+						</div>
+					</div>
+
 				</div>
+				<div class="act-input-actions">
+					<button class="btn btn-primary" type="button" data-action="save-call">
+						<i class="ti ti-check"></i> Log Call
+					</button>
+					<button class="btn" type="button" data-close-tab="calls">Cancel</button>
+				</div>
+			</div>
 
 				<!-- Task input -->
 				<div id="inputTasks" class="act-input-area hidden">
@@ -5821,10 +10415,12 @@ frappe.quote_list_page_template = {
 						<div class="act-field" style="margin-bottom:12px;">
 							<label class="act-field-label">Assign To</label>
 							<div id="taskAssignWrap" style="position:relative;">
-								<button type="button" id="taskAssignTrigger" class="act-input" style="text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;">
-									<span id="taskAssignLabel" style="color:#9ca3af;">Select users…</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
-								</button>
-								<div id="taskAssignMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;width:100%;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;"></div>
+								<div id="taskAssignChips" style="margin-bottom:8px;display:flex;flex-wrap:wrap;"></div>
+								<div id="taskAssignTrigger" style="border:1px solid rgba(0,0,0,0.12);border-radius:8px;padding:8px 12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;background:#fff;">
+									<span id="taskAssignLabel" style="font-size:12px;color:#9ca3af;">Search & select users…</span>
+									<i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+								</div>
+								<div id="taskAssignMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:600;padding:6px;"></div>
 							</div>
 						</div>
 						<div class="act-field">
@@ -5835,6 +10431,53 @@ frappe.quote_list_page_template = {
 					<div class="act-input-actions">
 						<button class="btn btn-primary" type="button" data-action="save-task"><i class="ti ti-check"></i> Save Task</button>
 						<button class="btn" type="button" data-close-tab="tasks">Cancel</button>
+					</div>
+				</div>
+
+				<!-- Appointments input -->
+				<div id="inputAppointments" class="act-input-area hidden">
+					<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+						<div class="act-field" style="margin-bottom:12px;">
+							<label class="act-field-label">Subject <span style="color:#dc2626;">*</span></label>
+							<input id="apptSubject" type="text" class="act-input" placeholder="e.g. Product demo, Renewal discussion">
+						</div>
+						<div class="act-field" style="margin-bottom:12px;">
+							<label class="act-field-label">Scheduled Time <span style="color:#dc2626;">*</span></label>
+							<input id="apptScheduledTime" type="datetime-local" class="act-input">
+						</div>
+						<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+							<div class="act-field">
+								<label class="act-field-label">Customer</label>
+								<input id="apptCustomerName" type="text" class="act-input" readonly style="background:#f8fafc;color:#6b7280;cursor:default;">
+							</div>
+							<div class="act-field">
+								<label class="act-field-label">Phone</label>
+								<input id="apptCustomerPhone" type="text" class="act-input" placeholder="Phone number">
+							</div>
+							<div class="act-field" style="grid-column:1/-1;">
+								<label class="act-field-label">Email</label>
+								<input id="apptCustomerEmail" type="email" class="act-input" placeholder="customer@email.com">
+							</div>
+							<div class="ql-field" style="grid-column:1/-1;margin-top:2px;">
+								<label class="ql-field-label">Participants</label>
+								<div id="apptPartWrap" style="position:relative;">
+									<div id="apptPartChips" style="margin-bottom:8px;display:flex;flex-wrap:wrap;"></div>
+									<div id="apptPartTrigger" style="border:1px solid rgba(0,0,0,0.12);border-radius:8px;padding:8px 12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;background:#fff;">
+										<span id="apptPartLabel" style="font-size:12px;color:#9ca3af;">Search & select participants…</span>
+										<i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+									</div>
+									<div id="apptPartMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:600;padding:6px;"></div>
+								</div>
+							</div>
+							<div class="ql-field" style="grid-column:1/-1;margin-top:2px;">
+								<label class="ql-field-label">Details</label>
+								<textarea class="ql-field-input act-input" id="apptDetails" rows="3" placeholder="Appointment details / agenda…" style="resize:vertical;"></textarea>
+							</div>
+						</div>
+					</div>
+					<div class="act-input-actions">
+						<button class="btn btn-primary" type="button" data-action="save-appointment"><i class="ti ti-check"></i> Schedule</button>
+						<button class="btn" type="button" data-close-tab="appointments">Cancel</button>
 					</div>
 				</div>
 
@@ -5854,6 +10497,14 @@ frappe.quote_list_page_template = {
 						<button class="btn" type="button" data-close-tab="comments">Cancel</button>
 					</div>
 				</div>
+			</div>
+
+			<!-- AUDIT LOG -->
+			<div class="card">
+				<div class="section-head">
+					<div class="section-title">Audit Log</div>
+				</div>
+				<div id="qlAuditLogList" style="max-height:320px;overflow-y:auto;"></div>
 			</div>
 
 		</div>

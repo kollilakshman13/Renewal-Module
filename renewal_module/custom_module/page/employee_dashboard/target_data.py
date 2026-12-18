@@ -7,7 +7,7 @@ from frappe.utils import cint, flt, formatdate
 
 from dateutil import relativedelta
 from renewal_module.renewal_module.report.sales_data_based_on_invoice.sales_data_based_on_invoice import (
-	get_data,
+    get_data,
 )
 from renewal_module.renewal_module.report.sales_based_on_timespan.test_timespan import add_to_date, get_timespan_date_range
 from erpnext.accounts.utils import get_fiscal_year
@@ -29,7 +29,7 @@ def get_target_data1(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     sales_data = get_data(filters_data)
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_data)))
     data = get_target_data(filters_data, sales_data)

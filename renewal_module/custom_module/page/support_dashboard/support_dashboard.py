@@ -73,6 +73,11 @@ def get_employee_reportees(session_user):
 
 
 def get_dashboard_allowed_users(session_user):
+    cache_key = f"sd_allowed_users_{session_user}"
+    cached = frappe.cache().get_value(cache_key)
+    if cached is not None:
+        return cached
+
     session_roles = frappe.get_roles(session_user)
     is_session_manager = "System Manager" in session_roles or session_user == "Administrator"
     
@@ -105,8 +110,9 @@ def get_dashboard_allowed_users(session_user):
         allowed_users.append(session_user)
         
     if not allowed_users and is_session_manager:
-        return []
+        allowed_users = []
         
+    frappe.cache().set_value(cache_key, allowed_users, expires_in_sec=600)
     return allowed_users
 
 
@@ -156,6 +162,11 @@ def get_dashboard_user_filter_list(doctype, txt, searchfield, start, page_len, f
 @frappe.whitelist()
 def get_dashboard_user_permissions():
     session_user = frappe.session.user
+    cache_key = f"sd_user_perms_{session_user}"
+    cached = frappe.cache().get_value(cache_key)
+    if cached is not None:
+        return cached
+
     session_roles = frappe.get_roles(session_user)
     is_manager = "System Manager" in session_roles or session_user == "Administrator"
     
@@ -177,11 +188,13 @@ def get_dashboard_user_permissions():
         
     teammates = get_dashboard_allowed_users(session_user)
 
-    return {
+    perms = {
         "is_manager": is_manager,
         "is_team_lead": is_team_lead,
         "teammates": teammates
     }
+    frappe.cache().set_value(cache_key, perms, expires_in_sec=600)
+    return perms
 
 
 def check_and_get_user_filter(user_filter=None):
@@ -853,6 +866,12 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         end = next_month - datetime.timedelta(days=next_month.day)
 
     user = check_and_get_user_filter(user_filter)
+    cache_key = f"sd_ov_{period}_{from_date}_{to_date}_{user_filter}_{user}"
+    cached_data = frappe.cache().get_value(cache_key)
+    if cached_data:
+        cached_data["permissions"] = get_dashboard_user_permissions()
+        return cached_data
+
     user_cond, user_val = get_user_dashboard_conditions(user)
     # Query params
     params = {"start": start, "end": end, "now": now_datetime()}
@@ -962,21 +981,23 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     """, params, as_dict=True)
     top_categories = [c["category"] for c in category_query]
 
-    # SLA compliance by priority
+    # SLA compliance by priority - 1 batched query
+    prio_raw = frappe.db.sql(f"""
+        SELECT priority, agreement_status, COUNT(*) as count FROM `tabIssue`
+        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
+          AND priority IN ('Low', 'Medium', 'High', 'Critical')
+          AND agreement_status IN ('Fulfilled', 'Failed') {user_cond}
+        GROUP BY priority, agreement_status
+    """, params, as_dict=True)
+    prio_map = {}
+    for r in prio_raw:
+        prio_map.setdefault(r["priority"], {})[r["agreement_status"]] = r["count"]
+
     sla_by_priority = []
     for prio in ["Low", "Medium", "High", "Critical"]:
-        prio_params = params.copy()
-        prio_params["priority"] = prio
-        prio_stats = frappe.db.sql(f"""
-            SELECT agreement_status, COUNT(*) FROM `tabIssue`
-            WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-              AND priority = %(priority)s
-              AND agreement_status IN ('Fulfilled', 'Failed') {user_cond}
-            GROUP BY agreement_status
-        """, prio_params)
-        prio_dict = dict(prio_stats)
-        p_fulfilled = prio_dict.get('Fulfilled', 0)
-        p_failed = prio_dict.get('Failed', 0)
+        p_dict = prio_map.get(prio, {})
+        p_fulfilled = p_dict.get('Fulfilled', 0)
+        p_failed = p_dict.get('Failed', 0)
         p_total = p_fulfilled + p_failed
         p_rate = round((p_fulfilled / p_total) * 100) if p_total > 0 else 0
         sla_by_priority.append({
@@ -995,9 +1016,12 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     """, params, as_dict=True)
     
     tech_workload = []
+    top_agent_emails = [t["working_agent"] for t in tech_query if t.get("working_agent")]
+    users_raw = frappe.get_all("User", filters={"name": ["in", top_agent_emails]}, fields=["name", "full_name"]) if top_agent_emails else []
+    u_map = {u["name"]: u["full_name"] for u in users_raw}
     for t in tech_query:
         email = t["working_agent"]
-        full_name = frappe.db.get_value("User", email, "full_name") or email.split("@")[0].title()
+        full_name = u_map.get(email) or email.split("@")[0].title()
         initials = "".join([part[0].upper() for part in full_name.split(" ") if part])[:2]
         tech_workload.append({
             "name": full_name,
@@ -1059,16 +1083,21 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         """, w_params)[0][0] or 0
         weekly_bar.append({"lbl": lbl, "new": w_new, "res": w_res})
 
-    # Priority distribution for donut
-    prio_stats_val = dict(prio_stats)
+    # Priority distribution for donut - 1 query
+    prio_dist_query = frappe.db.sql(f"""
+        SELECT priority, COUNT(*) as count FROM `tabIssue`
+        WHERE opening_date BETWEEN %(start)s AND %(end)s {user_cond}
+        GROUP BY priority
+    """, params, as_dict=True)
+    prio_dist_map = {r["priority"]: r["count"] for r in prio_dist_query}
     priority_donut = {
-        "low": prio_stats_val.get("Low", 0),
-        "medium": prio_stats_val.get("Medium", 0),
-        "high": prio_stats_val.get("High", 0),
-        "critical": prio_stats_val.get("Critical", 0)
+        "low": prio_dist_map.get("Low", 0),
+        "medium": prio_dist_map.get("Medium", 0),
+        "high": prio_dist_map.get("High", 0),
+        "critical": prio_dist_map.get("Critical", 0)
     }
 
-    # Dynamic Stack (breakdown of categories over 5 intervals)
+    # Dynamic Stack (1 query per interval instead of N categories x N intervals)
     monthly_stack_data = []
     stack_intervals = min(5, range_days) if range_days > 0 else 1
     stack_step = max(1, range_days // stack_intervals)
@@ -1093,18 +1122,14 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         s_params = {"m_start": s_start, "m_end": s_end}
         s_params.update(user_val)
         
-        vals = []
-        for cat in top_categories:
-            cat_params = s_params.copy()
-            cat_params["category"] = cat
-            cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
-            c_count = frappe.db.sql(f"""
-                SELECT COUNT(*) FROM `tabIssue`
-                WHERE opening_date BETWEEN %(m_start)s AND %(m_end)s
-                  {cat_cond} {user_cond}
-            """, cat_params)[0][0] or 0
-            vals.append(c_count)
-            
+        c_raw = frappe.db.sql(f"""
+            SELECT COALESCE(custom_query_type, 'Other') as cat, COUNT(*) as c_count
+            FROM `tabIssue`
+            WHERE opening_date BETWEEN %(m_start)s AND %(m_end)s {user_cond}
+            GROUP BY cat
+        """, s_params, as_dict=True)
+        c_map = {r["cat"]: r["c_count"] for r in c_raw}
+        vals = [c_map.get(cat, 0) for cat in top_categories]
         monthly_stack_data.append({"lbl": s_lbl, "vals": vals})
         
     monthly_stack = {
@@ -1126,7 +1151,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         ) {user_cond}
     """, params)[0][0] or 0
 
-    # Avg Breach Duration (average resolution time of breached tickets)
+    # Avg Breach Duration
     avg_breach_sec = frappe.db.sql(f"""
         SELECT AVG(resolution_time) FROM `tabIssue`
         WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
@@ -1135,7 +1160,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     """, params)[0][0] or 0
     avg_breach_hours = round(avg_breach_sec / 3600, 1)
 
-    # At-risk (non-resolved tickets with SLA resolution due in next 24 hours)
+    # At-risk
     now_dt = now_datetime()
     tomorrow_dt = now_dt + datetime.timedelta(days=1)
     risk_params = {"now": now_dt, "tomorrow": tomorrow_dt}
@@ -1146,22 +1171,23 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
           AND sla_resolution_by BETWEEN %(now)s AND %(tomorrow)s {user_cond.replace('opening_date', 'creation')}
     """, risk_params)[0][0] or 0
 
-    # SLA Compliance by Category
+    # SLA Compliance by Category - 1 batched query
+    cat_sla_raw = frappe.db.sql(f"""
+        SELECT COALESCE(custom_query_type, 'Other') as cat, agreement_status, COUNT(*) as count
+        FROM `tabIssue`
+        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
+          AND agreement_status IN ('Fulfilled', 'Failed') {user_cond}
+        GROUP BY cat, agreement_status
+    """, params, as_dict=True)
+    cat_sla_map = {}
+    for r in cat_sla_raw:
+        cat_sla_map.setdefault(r["cat"], {})[r["agreement_status"]] = r["count"]
+
     category_sla = []
     for cat in top_categories:
-        cat_params = params.copy()
-        cat_params["category"] = cat
-        cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
-        
-        c_sla_stats = frappe.db.sql(f"""
-            SELECT agreement_status, COUNT(*) FROM `tabIssue`
-            WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-              {cat_cond} AND agreement_status IN ('Fulfilled', 'Failed') {user_cond}
-            GROUP BY agreement_status
-        """, cat_params)
-        c_sla_dict = dict(c_sla_stats)
-        f_count = c_sla_dict.get('Fulfilled', 0)
-        tot_count = f_count + c_sla_dict.get('Failed', 0)
+        c_dict = cat_sla_map.get(cat, {})
+        f_count = c_dict.get('Fulfilled', 0)
+        tot_count = f_count + c_dict.get('Failed', 0)
         c_rate = round((f_count / tot_count) * 100) if tot_count > 0 else 0
         category_sla.append({"category": cat, "rate": c_rate})
 
@@ -1195,7 +1221,7 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         """, w_params)[0][0] or 0
         weekly_breach.append({"lbl": lbl, "v": w_breaches})
 
-    # Recent SLA Breaches (top 5 failed issues)
+    # Recent SLA Breaches
     breached_tickets_raw = frappe.db.sql(f"""
         SELECT name, customer, custom_query_type, priority, sla_resolution_by, modified, working_agent, status
         FROM `tabIssue`
@@ -1208,27 +1234,22 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         LIMIT 5
     """, params, as_dict=True)
 
+    breached_agents = [bt["working_agent"] for bt in breached_tickets_raw if bt.get("working_agent")]
+    b_users = frappe.get_all("User", filters={"name": ["in", breached_agents]}, fields=["name", "full_name"]) if breached_agents else []
+    b_map = {u["name"]: u["full_name"] for u in b_users}
+
     breached_tickets = []
     for bt in breached_tickets_raw:
-        # calculate breach duration
         breach_hours_str = ""
         if bt["sla_resolution_by"]:
             end_time = bt["modified"]
             if bt["status"] not in ('Resolved', 'Closed'):
                 end_time = now_dt
             diff = (end_time - bt["sla_resolution_by"]).total_seconds()
-            if diff > 0:
-                breach_hours_str = f"+{round(diff / 3600, 1)}h"
-            else:
-                breach_hours_str = "0h"
+            breach_hours_str = f"+{round(diff / 3600, 1)}h" if diff > 0 else "0h"
         
-        deadline_str = ""
-        if bt["sla_resolution_by"]:
-            deadline_str = bt["sla_resolution_by"].strftime("%d %b, %I %p")
-            
-        agent_name = ""
-        if bt["working_agent"]:
-            agent_name = frappe.db.get_value("User", bt["working_agent"], "full_name") or bt["working_agent"].split("@")[0].title()
+        deadline_str = bt["sla_resolution_by"].strftime("%d %b, %I %p") if bt["sla_resolution_by"] else ""
+        agent_name = b_map.get(bt["working_agent"]) or (bt["working_agent"].split("@")[0].title() if bt["working_agent"] else "")
             
         breached_tickets.append({
             "name": bt["name"],
@@ -1242,10 +1263,9 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         })
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # 4. TECHNICIAN PERFORMANCE TAB
+    # 4. TECHNICIAN PERFORMANCE TAB - Batched queries
     # ═══════════════════════════════════════════════════════════════════════════
     
-    # Table details
     all_techs = frappe.db.sql(f"""
         SELECT working_agent, COUNT(*) as assigned FROM `tabIssue`
         WHERE opening_date BETWEEN %(start)s AND %(end)s
@@ -1253,174 +1273,145 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
         GROUP BY working_agent
     """, params, as_dict=True)
     
+    all_agent_emails = [t["working_agent"] for t in all_techs if t.get("working_agent")]
     tech_table = []
-    for t in all_techs:
-        email = t["working_agent"]
-        assigned = t["assigned"]
-        t_params = params.copy()
-        t_params["agent"] = email
+    if all_agent_emails:
+        t_batch_params = params.copy()
+        t_batch_params["agents"] = tuple(all_agent_emails)
         
-        # Resolved count
-        t_resolved = frappe.db.sql(f"""
-            SELECT COUNT(*) FROM `tabIssue`
+        t_res_raw = frappe.db.sql(f"""
+            SELECT working_agent, COUNT(*) as resolved, 
+                   AVG(CASE WHEN resolution_time > 0 THEN resolution_time ELSE NULL END) as avg_sec
+            FROM `tabIssue`
             WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
               AND status IN ('Resolved', 'Closed')
-              AND working_agent = %(agent)s
-        """, t_params)[0][0] or 0
-        
-        rate = round((t_resolved / assigned) * 100) if assigned > 0 else 0
-        
-        # Avg resolution time
-        t_avg_time_sec = frappe.db.sql(f"""
-            SELECT AVG(resolution_time) FROM `tabIssue`
-            WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
-              AND status IN ('Resolved', 'Closed')
-              AND resolution_time > 0
-              AND working_agent = %(agent)s
-        """, t_params)[0][0] or 0
-        t_avg_time = round(t_avg_time_sec / 3600, 1)
-        
-        # SLA rate
-        t_sla_stats = frappe.db.sql(f"""
-            SELECT agreement_status, COUNT(*) FROM `tabIssue`
-            WHERE opening_date BETWEEN %(start)s AND %(end)s
-              AND working_agent = %(agent)s
-              AND agreement_status IN ('Fulfilled', 'Failed')
-            GROUP BY agreement_status
-        """, t_params)
-        t_sla_dict = dict(t_sla_stats)
-        t_fulfilled = t_sla_dict.get('Fulfilled', 0)
-        t_sla_total = t_fulfilled + t_sla_dict.get('Failed', 0)
-        t_sla_rate = round((t_fulfilled / t_sla_total) * 100) if t_sla_total > 0 else 0
-        
-        # CSAT (simulated)
-        t_csat = round(t_sla_rate * 0.8 + 20)
-        if t_csat > 100: t_csat = 100
-        t_breaches = t_sla_dict.get('Failed', 0)
-        t_score = round(rate * 0.3 + t_sla_rate * 0.4 + t_csat * 0.3)
-        
-        full_name = frappe.db.get_value("User", email, "full_name") or email.split("@")[0].title()
-        initials = "".join([part[0].upper() for part in full_name.split(" ") if part])[:2]
-        
-        tech_table.append({
-            "name": full_name,
-            "initials": initials,
-            "assigned": assigned,
-            "resolved": t_resolved,
-            "rate": f"{rate}%",
-            "avg_time": f"{t_avg_time}h",
-            "sla_rate": f"{t_sla_rate}%",
-            "csat": f"{t_csat}%",
-            "breaches": t_breaches,
-            "score": t_score
-        })
+              AND working_agent IN %(agents)s
+            GROUP BY working_agent
+        """, t_batch_params, as_dict=True)
+        t_res_map = {r["working_agent"]: r for r in t_res_raw}
 
-    # Tech Daily (dynamic resolutions by agent based on selected period)
+        t_sla_raw = frappe.db.sql(f"""
+            SELECT working_agent, agreement_status, COUNT(*) as count
+            FROM `tabIssue`
+            WHERE opening_date BETWEEN %(start)s AND %(end)s
+              AND working_agent IN %(agents)s
+              AND agreement_status IN ('Fulfilled', 'Failed')
+            GROUP BY working_agent, agreement_status
+        """, t_batch_params, as_dict=True)
+        t_sla_map = {}
+        for r in t_sla_raw:
+            t_sla_map.setdefault(r["working_agent"], {})[r["agreement_status"]] = r["count"]
+
+        t_users = frappe.get_all("User", filters={"name": ["in", all_agent_emails]}, fields=["name", "full_name"])
+        t_u_map = {u["name"]: u["full_name"] for u in t_users}
+
+        for t in all_techs:
+            email = t["working_agent"]
+            assigned = t["assigned"]
+            res_info = t_res_map.get(email, {})
+            t_resolved = res_info.get("resolved", 0)
+            rate = round((t_resolved / assigned) * 100) if assigned > 0 else 0
+            
+            t_avg_sec = res_info.get("avg_sec") or 0
+            t_avg_time = round(t_avg_sec / 3600, 1)
+            
+            sla_info = t_sla_map.get(email, {})
+            t_fulfilled = sla_info.get('Fulfilled', 0)
+            t_sla_total = t_fulfilled + sla_info.get('Failed', 0)
+            t_sla_rate = round((t_fulfilled / t_sla_total) * 100) if t_sla_total > 0 else 0
+            
+            t_csat = round(t_sla_rate * 0.8 + 20)
+            if t_csat > 100: t_csat = 100
+            t_breaches = sla_info.get('Failed', 0)
+            t_score = round(rate * 0.3 + t_sla_rate * 0.4 + t_csat * 0.3)
+            
+            full_name = t_u_map.get(email) or email.split("@")[0].title()
+            initials = "".join([part[0].upper() for part in full_name.split(" ") if part])[:2]
+            
+            tech_table.append({
+                "name": full_name,
+                "initials": initials,
+                "assigned": assigned,
+                "resolved": t_resolved,
+                "rate": f"{rate}%",
+                "avg_time": f"{t_avg_time}h",
+                "sla_rate": f"{t_sla_rate}%",
+                "csat": f"{t_csat}%",
+                "breaches": t_breaches,
+                "score": t_score
+            })
+
+    # Tech Daily (Batched query instead of looping)
     tech_daily = []
     tech_labels = []
-    range_days = (end - start).days + 1
-
-    # 1. Today (range_days == 1) -> Hour-by-hour breakdown (9 AM to 6 PM)
-    if range_days == 1:
-        hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
-        tech_labels = ["9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM", "6 PM"]
-        for hour in hours:
-            hour_resolutions = []
-            for agent in tech_workload[:4]:
-                name = agent["name"]
-                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
-                h_params = params.copy()
-                h_params["agent"] = email
-                h_params["hour"] = hour
-                h_params["target_date"] = start
-                
-                h_count = frappe.db.sql(f"""
-                    SELECT COUNT(*) FROM `tabIssue`
-                    WHERE DATE(modified) = %(target_date)s
-                      AND status IN ('Resolved', 'Closed')
-                      AND working_agent = %(agent)s
-                      AND HOUR(modified) = %(hour)s
-                """, h_params)[0][0] or 0
-                hour_resolutions.append(h_count)
-            tech_daily.append(hour_resolutions)
-
-    # 2. Week (1 < range_days <= 7) -> Day-by-day weekday breakdown (Mon-Sun)
-    elif range_days <= 7:
-        tech_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        for day_idx in range(7):
-            day_resolutions = []
-            for agent in tech_workload[:4]:
-                name = agent["name"]
-                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
-                da_params = params.copy()
-                da_params["agent"] = email
-                da_params["wday"] = day_idx
-                
-                d_count = frappe.db.sql(f"""
-                    SELECT COUNT(*) FROM `tabIssue`
-                    WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
-                      AND status IN ('Resolved', 'Closed')
-                      AND working_agent = %(agent)s
-                      AND WEEKDAY(modified) = %(wday)s
-                """, da_params)[0][0] or 0
-                day_resolutions.append(d_count)
-            tech_daily.append(day_resolutions)
-
-    # 3. Month/Custom Range (7 < range_days <= 35) -> Day-by-day date breakdown
-    elif range_days <= 35:
-        curr = start
-        while curr <= end:
-            tech_labels.append(curr.strftime("%d %b") if range_days <= 15 else str(curr.day))
-            day_resolutions = []
-            for agent in tech_workload[:4]:
-                name = agent["name"]
-                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
-                da_params = params.copy()
-                da_params["agent"] = email
-                da_params["target_date"] = curr
-                
-                d_count = frappe.db.sql(f"""
-                    SELECT COUNT(*) FROM `tabIssue`
-                    WHERE DATE(modified) = %(target_date)s
-                      AND status IN ('Resolved', 'Closed')
-                      AND working_agent = %(agent)s
-                """, da_params)[0][0] or 0
-                day_resolutions.append(d_count)
-            tech_daily.append(day_resolutions)
-            curr += datetime.timedelta(days=1)
-
-    # 4. Long period (range_days > 35) -> Month-by-month breakdown
-    else:
-        curr = start.replace(day=1)
-        months = []
-        while curr <= end:
-            months.append((curr.year, curr.month))
-            if curr.month == 12:
-                curr = curr.replace(year=curr.year + 1, month=1)
-            else:
-                curr = curr.replace(month=curr.month + 1)
-                
-        for year, month in months:
-            m_date = datetime.date(year, month, 1)
-            tech_labels.append(m_date.strftime("%b %y"))
-            m_resolutions = []
-            for agent in tech_workload[:4]:
-                name = agent["name"]
-                email = frappe.db.get_value("User", {"full_name": name}, "name") or name.lower()
-                m_params = params.copy()
-                m_params["agent"] = email
-                m_params["year"] = year
-                m_params["month"] = month
-                
-                m_count = frappe.db.sql(f"""
-                    SELECT COUNT(*) FROM `tabIssue`
-                    WHERE YEAR(modified) = %(year)s
-                      AND MONTH(modified) = %(month)s
-                      AND status IN ('Resolved', 'Closed')
-                      AND working_agent = %(agent)s
-                """, m_params)[0][0] or 0
-                m_resolutions.append(m_count)
-            tech_daily.append(m_resolutions)
+    top_4_emails = [a["email"] for a in tech_workload[:4] if a.get("email")]
+    if top_4_emails:
+        td_params = params.copy()
+        td_params["agents"] = tuple(top_4_emails)
+        
+        if range_days == 1:
+            hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+            tech_labels = ["9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM", "6 PM"]
+            td_raw = frappe.db.sql(f"""
+                SELECT working_agent, HOUR(modified) as unit, COUNT(*) as cnt
+                FROM `tabIssue`
+                WHERE DATE(modified) = %(start)s
+                  AND status IN ('Resolved', 'Closed')
+                  AND working_agent IN %(agents)s
+                GROUP BY working_agent, unit
+            """, td_params, as_dict=True)
+            td_map = {(r["working_agent"], r["unit"]): r["cnt"] for r in td_raw}
+            for hr in hours:
+                tech_daily.append([td_map.get((em, hr), 0) for em in top_4_emails])
+        elif range_days <= 7:
+            tech_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            td_raw = frappe.db.sql(f"""
+                SELECT working_agent, WEEKDAY(modified) as unit, COUNT(*) as cnt
+                FROM `tabIssue`
+                WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
+                  AND status IN ('Resolved', 'Closed')
+                  AND working_agent IN %(agents)s
+                GROUP BY working_agent, unit
+            """, td_params, as_dict=True)
+            td_map = {(r["working_agent"], r["unit"]): r["cnt"] for r in td_raw}
+            for d_idx in range(7):
+                tech_daily.append([td_map.get((em, d_idx), 0) for em in top_4_emails])
+        elif range_days <= 35:
+            curr = start
+            date_list = []
+            while curr <= end:
+                tech_labels.append(curr.strftime("%d %b") if range_days <= 15 else str(curr.day))
+                date_list.append(curr)
+                curr += datetime.timedelta(days=1)
+            td_raw = frappe.db.sql(f"""
+                SELECT working_agent, DATE(modified) as unit, COUNT(*) as cnt
+                FROM `tabIssue`
+                WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
+                  AND status IN ('Resolved', 'Closed')
+                  AND working_agent IN %(agents)s
+                GROUP BY working_agent, unit
+            """, td_params, as_dict=True)
+            td_map = {(r["working_agent"], str(r["unit"])): r["cnt"] for r in td_raw}
+            for dt_item in date_list:
+                tech_daily.append([td_map.get((em, str(dt_item)), 0) for em in top_4_emails])
+        else:
+            curr = start.replace(day=1)
+            months = []
+            while curr <= end:
+                months.append((curr.year, curr.month))
+                curr = curr.replace(year=curr.year + 1, month=1) if curr.month == 12 else curr.replace(month=curr.month + 1)
+            td_raw = frappe.db.sql(f"""
+                SELECT working_agent, YEAR(modified) as yr, MONTH(modified) as mo, COUNT(*) as cnt
+                FROM `tabIssue`
+                WHERE DATE(modified) BETWEEN %(start)s AND %(end)s
+                  AND status IN ('Resolved', 'Closed')
+                  AND working_agent IN %(agents)s
+                GROUP BY working_agent, yr, mo
+            """, td_params, as_dict=True)
+            td_map = {(r["working_agent"], r["yr"], r["mo"]): r["cnt"] for r in td_raw}
+            for yr, mo in months:
+                tech_labels.append(datetime.date(yr, mo, 1).strftime("%b %y"))
+                tech_daily.append([td_map.get((em, yr, mo), 0) for em in top_4_emails])
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 5. RESOLUTION ANALYTICS TAB
@@ -1459,58 +1450,33 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
     """, params)[0][0] or 0
     fcr_rate = round((fcr_count / resolved) * 100) if resolved > 0 else 0
 
-    # Resolution Time by Category
-    category_time = []
-    for cat in top_categories:
-        cat_params = params.copy()
-        cat_params["category"] = cat
-        cat_cond = "AND custom_query_type = %(category)s" if cat != "Other" else "AND (custom_query_type IS NULL OR custom_query_type = '')"
-        
-        c_avg_sec = frappe.db.sql(f"""
-            SELECT AVG(resolution_time) FROM `tabIssue`
-            WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-              AND status IN ('Resolved', 'Closed')
-              {cat_cond} {user_cond}
-        """, cat_params)[0][0] or 0
-        category_time.append({
-            "category": cat,
-            "avg_hours": round(c_avg_sec / 3600, 1)
-        })
+    # Resolution Time by Category - 1 batched query
+    cat_time_raw = frappe.db.sql(f"""
+        SELECT COALESCE(custom_query_type, 'Other') as cat, AVG(resolution_time) as avg_sec
+        FROM `tabIssue`
+        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
+          AND status IN ('Resolved', 'Closed') {user_cond}
+        GROUP BY cat
+    """, params, as_dict=True)
+    cat_time_map = {r["cat"]: r["avg_sec"] for r in cat_time_raw}
+    category_time = [{"category": cat, "avg_hours": round((cat_time_map.get(cat) or 0) / 3600, 1)} for cat in top_categories]
 
-    # Time Distribution
-    less_2h = frappe.db.sql(f"""
-        SELECT COUNT(*) FROM `tabIssue`
+    # Time Distribution - 1 single query with conditional counts
+    time_dist_raw = frappe.db.sql(f"""
+        SELECT 
+            COUNT(CASE WHEN resolution_time <= 7200 THEN 1 END) as less_2h,
+            COUNT(CASE WHEN resolution_time > 7200 AND resolution_time <= 28800 THEN 1 END) as between_2_8h,
+            COUNT(CASE WHEN resolution_time > 28800 AND resolution_time <= 86400 THEN 1 END) as between_8_24h,
+            COUNT(CASE WHEN resolution_time > 86400 THEN 1 END) as more_24h
+        FROM `tabIssue`
         WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-          AND status IN ('Resolved', 'Closed')
-          AND resolution_time <= 7200 {user_cond}
-    """, params)[0][0] or 0
-    
-    between_2_8h = frappe.db.sql(f"""
-        SELECT COUNT(*) FROM `tabIssue`
-        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-          AND status IN ('Resolved', 'Closed')
-          AND resolution_time > 7200 AND resolution_time <= 28800 {user_cond}
-    """, params)[0][0] or 0
-    
-    between_8_24h = frappe.db.sql(f"""
-        SELECT COUNT(*) FROM `tabIssue`
-        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-          AND status IN ('Resolved', 'Closed')
-          AND resolution_time > 28800 AND resolution_time <= 86400 {user_cond}
-    """, params)[0][0] or 0
-    
-    more_24h = frappe.db.sql(f"""
-        SELECT COUNT(*) FROM `tabIssue`
-        WHERE COALESCE(custom_resolved_date, DATE(modified)) BETWEEN %(start)s AND %(end)s
-          AND status IN ('Resolved', 'Closed')
-          AND resolution_time > 86400 {user_cond}
-    """, params)[0][0] or 0
-    
+          AND status IN ('Resolved', 'Closed') {user_cond}
+    """, params, as_dict=True)[0]
     time_dist = {
-        "less_2h": less_2h,
-        "between_2_8h": between_2_8h,
-        "between_8_24h": between_8_24h,
-        "more_24h": more_24h
+        "less_2h": time_dist_raw["less_2h"] or 0,
+        "between_2_8h": time_dist_raw["between_2_8h"] or 0,
+        "between_8_24h": time_dist_raw["between_8_24h"] or 0,
+        "more_24h": time_dist_raw["more_24h"] or 0
     }
 
     # Channel resolution times
@@ -1529,8 +1495,9 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             "avg_hours": round(cs["avg_sec"] / 3600, 1) if cs["avg_sec"] else 0.0
         })
 
-    # Return unified payload
-    return {
+    # Return unified payload with embedded fresh permissions
+    res = {
+        "permissions": get_dashboard_user_permissions(),
         "kpis": {
             "total": total,
             "resolved": resolved,
@@ -1580,6 +1547,8 @@ def get_overview_data(period=None, from_date=None, to_date=None, user_filter=Non
             "channel_time": channel_time
         }
     }
+    frappe.cache().set_value(cache_key, res, expires_in_sec=180)
+    return res
 
 @frappe.whitelist()
 def get_overview_kpis(period=None, from_date=None, to_date=None, user_filter=None):

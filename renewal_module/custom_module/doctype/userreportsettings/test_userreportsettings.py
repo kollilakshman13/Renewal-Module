@@ -6,4 +6,4 @@ from frappe.tests.utils import FrappeTestCase
 
 
 class TestUserReportSettings(FrappeTestCase):
-	pass
+    pass

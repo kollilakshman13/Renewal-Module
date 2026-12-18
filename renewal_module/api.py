@@ -117,55 +117,88 @@ import json
 import frappe
 
 @frappe.whitelist()
-def update_margin_table(custom_order_form,method=None):
+def update_margin_table(custom_order_form=None, method=None):
     try:
-        doc=frappe.get_doc("Customer Order Form",customer_order_form)
-        frappe.msgprint(f"loaded cof number:{doc.name}")
+        if not custom_order_form:
+            return
 
-        margin_updated = Flase
+        if isinstance(custom_order_form, str):
+            doc = frappe.get_doc("Customer Order Form", custom_order_form)
+        elif hasattr(custom_order_form, "doctype") and custom_order_form.doctype == "Customer Order Form":
+            doc = custom_order_form
+        elif isinstance(custom_order_form, dict) and custom_order_form.get("doctype") == "Customer Order Form":
+            doc = frappe.get_doc(custom_order_form)
+        else:
+            return
 
-        for item in doc.items:
-            actual_item_code = item.actual_item_code
-            frappe.msgprint(f"processing item:{actual_item_code},rate:{item.rate},amount:{item.amount}")
+        # Check if a margin table field exists on this document
+        table_field = None
+        for tf in ["custom_magin_table", "custom_margin_table", "margin_table"]:
+            if hasattr(doc, tf):
+                table_field = tf
+                break
+
+        if not table_field:
+            return
+
+        margin_table = getattr(doc, table_field, None)
+        if margin_table is None:
+            return
+
+        margin_updated = False
+
+        for item in (doc.get("items") or []):
+            item_code = getattr(item, "actual_item_code", None) or getattr(item, "item_code", None)
+            if not item_code:
+                continue
+
+            rate = getattr(item, "rate", 0) or 0
+            amount = getattr(item, "amount", 0) or 0
+            purchase_rate = getattr(item, "purchase_rate", 0) or 0
+
             existing_margin_entry = None
-
-            for margin_entry in doc.custom_magin_table:
-                if margin_entry.item_code == actual_item_code:
+            for margin_entry in margin_table:
+                if getattr(margin_entry, "item_code", None) == item_code:
                     existing_margin_entry = margin_entry
                     break
 
-            if existing_margin_entry :
-                if (existing_margin_entry.selleing_rate != item.rate or existing_margin_entry.selleing_amount !=item.amount
-                   or existing_margin_entry.buying_rate != item.purchase_rate):
-                   frappe.msgprint(f"updating margin entry for item:{actual_item_code}")
-                   existing_margin_entry.selleing_rate = item.rate
-                   existing_margin_entry.selleing_amount = item.amount
-                   existing_margin_entry.buying_rate = item.purchase_rate
+            if existing_margin_entry:
+                cur_selling_rate = getattr(existing_margin_entry, "selleing_rate", None)
+                if cur_selling_rate is None:
+                    cur_selling_rate = getattr(existing_margin_entry, "selling_rate", None)
 
-                   margin_updated = True
+                cur_selling_amt = getattr(existing_margin_entry, "selleing_amount", None)
+                if cur_selling_amt is None:
+                    cur_selling_amt = getattr(existing_margin_entry, "selling_amount", None)
 
+                cur_buying_rate = getattr(existing_margin_entry, "buying_rate", None)
 
+                if (cur_selling_rate != rate or cur_selling_amt != amount or cur_buying_rate != purchase_rate):
+                    if hasattr(existing_margin_entry, "selleing_rate"): existing_margin_entry.selleing_rate = rate
+                    if hasattr(existing_margin_entry, "selling_rate"): existing_margin_entry.selling_rate = rate
+                    if hasattr(existing_margin_entry, "selleing_amount"): existing_margin_entry.selleing_amount = amount
+                    if hasattr(existing_margin_entry, "selling_amount"): existing_margin_entry.selling_amount = amount
+                    if hasattr(existing_margin_entry, "buying_rate"): existing_margin_entry.buying_rate = purchase_rate
+                    margin_updated = True
             else:
-                frappe.msgprint(f"creating new marginentry for item:{actual_item_code}")
                 margin_entry = {
-                    'item_code':actual_item_code,
-                    'selleing_rate':item.rate,
-                    'selleing_amount':item.amount,
-                    'buying_rate':item.purchase_rate
-                }            
-                doc.append('custom_magin_table',margin_entry)
+                    'item_code': item_code,
+                    'selleing_rate': rate,
+                    'selling_rate': rate,
+                    'selleing_amount': amount,
+                    'selling_amount': amount,
+                    'buying_rate': purchase_rate
+                }
+                doc.append(table_field, margin_entry)
                 margin_updated = True
 
-        if margin_updated:
-            frappe.msgprint("changes detected.saving document")
+        if margin_updated and not getattr(doc.flags, "in_margin_update", False):
+            doc.flags.in_margin_update = True
             doc.save(ignore_permissions=True)
-
-            frappe.db.commit()
-            frappe.msgprint("margin table updated successfully") 
+            doc.flags.in_margin_update = False
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),"updated margin table error")   
-        frappe.msgprint(f"An Error occcured:{str(e)}")     
+        frappe.log_error(frappe.get_traceback(), "updated margin table error")     
 
 
 #issue
@@ -812,7 +845,7 @@ def get_support_users():
                 "email": user.name,
                 "full_name": user.full_name
             })
-	
+    
     return filtered_users
 
 
@@ -1358,7 +1391,18 @@ def get_user_notifications(offset=0, limit=10):
     notifications = frappe.get_all(
         "Notification Log",
         filters={"for_user": user},
-        fields=["name", "subject", "email_content", "creation", "read"],
+        fields=[
+            "name",
+            "subject",
+            "email_content",
+            "document_type",
+            "document_name",
+            "link",
+            "type",
+            "from_user",
+            "creation",
+            "read",
+        ],
         order_by="creation desc",
         limit_start=int(offset),
         limit_page_length=int(limit)
@@ -1448,7 +1492,7 @@ def redirect_after_login(login_manager=None):
     ]
 
     if any(role in roles for role in tech_support_roles):
-        frappe.local.response["home_page"] = "/app/support-dashboard-te-1"
+        frappe.local.response["home_page"] = "/app/support-dashboard"
     elif any(role in roles for role in sales_roles):
         frappe.local.response["home_page"] = "/app/opp-list"
 
@@ -1844,3 +1888,28 @@ def get_issue_model():
         result.append(field_data)
 
     return result
+
+
+@frappe.whitelist(allow_guest=True)
+def custom_getpage(name: str):
+    import frappe.desk.desk_page
+    is_alias = False
+    original_name = name
+    if name == "designations":
+        name = "saleiq-designations"
+        is_alias = True
+    elif name == "people":
+        name = "saleiq-people"
+        is_alias = True
+    elif name == "teams":
+        name = "saleiq-team"
+        is_alias = True
+    elif name == "role-permission":
+        name = "saleiq-role-permissi"
+        is_alias = True
+    doc = frappe.desk.desk_page.get(name)
+    if is_alias:
+        doc = frappe._dict(doc)
+        doc["name"] = original_name
+        doc["page_name"] = original_name
+    frappe.response.docs.append(doc)

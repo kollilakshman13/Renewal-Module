@@ -1,5 +1,5 @@
 frappe.pages['contact-list'].on_page_load = function (wrapper) {
-	localStorage.removeItem('tickets_page_length');
+	//localStorage.removeItem('tickets_page_length');
 	new contactlistpage(wrapper);
 };
 
@@ -124,7 +124,7 @@ class contactlistpage {
 				return;
 			}
 			this.$content = $content;
-			
+
 			$content.empty().append(frappe.render_template("contact_list", {}));
 			this.setActiveSidebar();
 			this.init_page_events($content);
@@ -279,9 +279,57 @@ class contactlistpage {
 		}
 	}
 
+	render_skeleton() {
+		const container = document.getElementById('ct-list-body');
+		if (!container) return;
+		container.replaceChildren();
+
+		const fragment = document.createDocumentFragment();
+		for (let i = 0; i < 6; i++) {
+			const row = document.createElement('div');
+			row.className = 'ct-trow ct-skeleton-row';
+			row.style.pointerEvents = 'none';
+
+			const personDiv = document.createElement('div');
+			personDiv.className = 'ct-person';
+			personDiv.innerHTML = `
+				<div class="ct-av ct-skeleton-pulse" style="background:var(--ct-line, #e2e8f0); width:36px; height:36px; border-radius:50%;"></div>
+				<div class="ct-person-details" style="display:flex; flex-direction:column; gap:6px;">
+					<div class="ct-skeleton-bar" style="width:110px; height:13px;"></div>
+					<div class="ct-skeleton-bar" style="width:70px; height:10px;"></div>
+				</div>
+			`;
+
+			const emailCell = document.createElement('div');
+			emailCell.className = 'ct-cell c-mail m';
+			emailCell.innerHTML = '<div class="ct-skeleton-bar" style="width:140px; height:12px;"></div>';
+
+			const phoneCell = document.createElement('div');
+			phoneCell.className = 'ct-cell c-phone m';
+			phoneCell.innerHTML = '<div class="ct-skeleton-bar" style="width:95px; height:12px;"></div>';
+
+			const linkedCell = document.createElement('div');
+			linkedCell.innerHTML = '<div class="ct-skeleton-bar" style="width:110px; height:22px; border-radius:12px;"></div>';
+
+			const statusCell = document.createElement('div');
+			statusCell.className = 'ct-cell c-status';
+			statusCell.innerHTML = '<div class="ct-skeleton-bar" style="width:55px; height:20px; border-radius:12px;"></div>';
+
+			row.appendChild(personDiv);
+			row.appendChild(emailCell);
+			row.appendChild(phoneCell);
+			row.appendChild(linkedCell);
+			row.appendChild(statusCell);
+
+			fragment.appendChild(row);
+		}
+		container.appendChild(fragment);
+	}
+
 	load_contacts({ reset = false } = {}) {
 		if (reset) {
 			this.all_contacts = [];
+			this.render_skeleton();
 		}
 
 		this.active_filters.contact_id = document.getElementById('filter-contact-id')?.value || "";
@@ -304,14 +352,16 @@ class contactlistpage {
 			},
 			callback: (r) => {
 				if (r.message) {
-					const { contacts = [], total = 0 } = r.message;
+					const { contacts = [], total = 0, stats = null } = r.message;
 					if (reset) {
 						this.all_contacts = contacts;
 					} else {
 						this.all_contacts = this.all_contacts.concat(contacts);
 					}
 					this.render_list(this.all_contacts);
-					this.render_stats(r.message.stats);
+					if (stats) {
+						this.render_stats(stats);
+					}
 
 					// Update visible and total counts in list paging area
 					const visibleCountSpan = document.getElementById('visible-count');
@@ -406,7 +456,7 @@ class contactlistpage {
 				const linkSpan = document.createElement('span');
 				const isSupplier = c.links[0].link_doctype === 'Supplier';
 				linkSpan.className = isSupplier ? 'ct-link-badge ct-badge-supplier' : 'ct-link-badge';
-				
+
 				const icon = document.createElement('i');
 				if (c.links[0].link_doctype === 'Customer') {
 					icon.className = 'ti ti-building';
@@ -415,10 +465,10 @@ class contactlistpage {
 				} else {
 					icon.className = 'ti ti-link';
 				}
-				
+
 				const nameSpan = document.createElement('span');
 				nameSpan.textContent = c.links[0].link_name;
-				
+
 				linkSpan.appendChild(icon);
 				linkSpan.appendChild(nameSpan);
 				linkedCell.appendChild(linkSpan);
@@ -466,7 +516,7 @@ class contactlistpage {
 		document.getElementById('stat-total').textContent = stats.total_contacts || 0;
 		document.getElementById('stat-primary').textContent = stats.primary_contacts || 0;
 		document.getElementById('stat-linked').textContent = stats.linked_accounts || 0;
-		
+
 		const monthStat = document.getElementById('stat-month');
 		monthStat.replaceChildren();
 		monthStat.textContent = stats.added_this_month || 0;
@@ -535,7 +585,7 @@ class contactlistpage {
 			const valDiv = document.createElement('div');
 			valDiv.className = 'mv';
 			valDiv.textContent = email.email_id;
-			
+
 			infoDiv.appendChild(valDiv);
 			method.appendChild(iconDiv);
 			method.appendChild(infoDiv);
@@ -791,7 +841,7 @@ class contactlistpage {
 			lblDiv.className = 'lbl';
 			lblDiv.textContent = 'Linked Address';
 			addressContainer.appendChild(lblDiv);
-			
+
 			const addrText = document.createTextNode(fullAddress);
 			addressContainer.appendChild(addrText);
 		} else {
@@ -801,12 +851,334 @@ class contactlistpage {
 		document.getElementById('det-snap-opps').textContent = d.open_opportunities || 0;
 		document.getElementById('det-snap-renewals').textContent = d.linked_renewals || 0;
 		document.getElementById('det-snap-created').textContent = d.creation ? frappe.datetime.global_date_format(d.creation) : '—';
+
+		this.render_portal_access(d);
+	}
+
+	render_portal_access(d) {
+		const self = this;
+		const pa = d.portal_access || { status: 'none' };
+		const banner = document.getElementById('det-portal-action-banner');
+		const card = document.getElementById('det-portal-card');
+		const badge = document.getElementById('det-portal-badge');
+		const body = document.getElementById('det-portal-body');
+
+		// 1. Render Top Action Banner ONLY if user has permission to manage and there is a pending request
+		if (banner) {
+			if (pa.can_manage && pa.status === 'access_requested') {
+				banner.style.display = 'block';
+				banner.innerHTML = `
+					<div style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border: 1.5px solid #f59e0b; border-radius: 12px; padding: 16px 20px; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.12);">
+						<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+							<div style="display:flex; gap:12px; align-items:flex-start; flex:1; min-width:280px;">
+								<div style="width:40px; height:40px; border-radius:10px; background:#fde68a; color:#b45309; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;">
+									<i class="ti ti-bell-ringing"></i>
+								</div>
+								<div>
+									<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+										<h4 style="margin:0; font-size:15px; font-weight:700; color:#92400e;">Customer Portal Access Requested</h4>
+										<span style="font-size:11px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:4px; font-weight:700;">Pending Approval</span>
+									</div>
+									<div style="font-size:12.5px; color:#78350f; margin-top:4px; line-height:1.45;">
+										Customer requested portal access for <b>${frappe.utils.escape_html(d.full_name || d.name)}</b> (${pa.email || 'No email registered'}).
+									</div>
+									${pa.pending_action?.created ? `<div style="font-size:11.5px; color:#92400e; margin-top:4px;"><i class="ti ti-clock" style="font-size:12px;"></i> Requested: <b>${pa.pending_action.created}</b></div>` : ''}
+									${pa.pending_action?.content ? `<div style="margin-top:8px; padding:8px 12px; background:#ffffff; border-radius:6px; font-size:12px; color:#451a03; border-left:3px solid #d97706; max-width:650px;">${frappe.utils.escape_html(pa.pending_action.content)}</div>` : ''}
+								</div>
+							</div>
+							<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:4px;">
+								<button type="button" class="ct-btn" id="btn-approve-portal-access" style="background:#16a34a; color:#fff; border:none; height:34px; padding:0 14px; font-size:12px; font-weight:700; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(220,38,38,0.3);">
+									<i class="ti ti-check"></i> Approve & Grant Access
+								</button>
+								<button type="button" class="ct-btn" id="btn-reject-portal-access" style="background:#ffffff; color:#dc2626; border:1px solid #fca5a5; height:34px; padding:0 12px; font-size:12px; font-weight:600; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+									<i class="ti ti-x"></i> Reject Request
+								</button>
+							</div>
+						</div>
+					</div>
+				`;
+				banner.querySelector('#btn-approve-portal-access')?.addEventListener('click', () => self.approvePortalAccess(d.name));
+				banner.querySelector('#btn-reject-portal-access')?.addEventListener('click', () => self.rejectPortalAccess(d.name));
+			} else if (pa.can_manage && pa.status === 'revoke_requested') {
+				banner.style.display = 'block';
+				banner.innerHTML = `
+					<div style="background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); border: 1.5px solid #ef4444; border-radius: 12px; padding: 16px 20px; box-shadow: 0 4px 14px rgba(239, 68, 68, 0.12);">
+						<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+							<div style="display:flex; gap:12px; align-items:flex-start; flex:1; min-width:280px;">
+								<div style="width:40px; height:40px; border-radius:10px; background:#fecaca; color:#b91c1c; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;">
+									<i class="ti ti-user-x"></i>
+								</div>
+								<div>
+									<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+										<h4 style="margin:0; font-size:15px; font-weight:700; color:#991b1b;">Portal Access Revocation Requested</h4>
+										<span style="font-size:11px; background:#fecaca; color:#991b1b; border:1px solid #fca5a5; padding:2px 7px; border-radius:4px; font-weight:700;">Action Required</span>
+									</div>
+									<div style="font-size:12.5px; color:#7f1d1d; margin-top:4px; line-height:1.45;">
+										Customer requested to <b>remove / revoke portal access</b> for <b>${frappe.utils.escape_html(d.full_name || d.name)}</b>.
+									</div>
+									${pa.pending_action?.created ? `<div style="font-size:11.5px; color:#991b1b; margin-top:4px;"><i class="ti ti-clock" style="font-size:12px;"></i> Requested: <b>${pa.pending_action.created}</b></div>` : ''}
+									${pa.pending_action?.content ? `<div style="margin-top:8px; padding:8px 12px; background:#ffffff; border-radius:6px; font-size:12px; color:#450a0a; border-left:3px solid #dc2626; max-width:650px;">${frappe.utils.escape_html(pa.pending_action.content)}</div>` : ''}
+								</div>
+							</div>
+							<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:4px;">
+								<button type="button" class="ct-btn" id="btn-approve-portal-revoke" style="background:#dc2626; color:#fff; border:none; height:34px; padding:0 14px; font-size:12px; font-weight:700; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(220,38,38,0.3);">
+									<i class="ti ti-user-x"></i> Approve Revocation & Disable
+								</button>
+								<button type="button" class="ct-btn" id="btn-reject-portal-revoke" style="background:#ffffff; color:#475569; border:1px solid #cbd5e1; height:34px; padding:0 12px; font-size:12px; font-weight:600; border-radius:8px; cursor:pointer;">
+									Dismiss
+								</button>
+							</div>
+						</div>
+					</div>
+				`;
+				banner.querySelector('#btn-approve-portal-revoke')?.addEventListener('click', () => self.approvePortalRevocation(d.name));
+				banner.querySelector('#btn-reject-portal-revoke')?.addEventListener('click', () => self.rejectPortalRevocation(d.name));
+			} else {
+				banner.style.display = 'none';
+				banner.innerHTML = '';
+			}
+		}
+
+		if (!badge || !body) return;
+
+		// If user cannot manage and portal access is not granted, hide the entire card
+		if (card) {
+			if (!pa.can_manage && pa.status === 'none') {
+				card.style.display = 'none';
+				return;
+			} else {
+				card.style.display = 'block';
+			}
+		}
+
+		// 2. Render Sidebar Portal Access Card Badge
+		badge.replaceChildren();
+		const badgeSpan = document.createElement('span');
+		badgeSpan.style.cssText = 'font-size:11px; padding:2px 8px; border-radius:6px; font-weight:700; display:inline-flex; align-items:center; gap:4px;';
+		if (pa.status === 'active') {
+			badgeSpan.style.background = '#ecfdf5';
+			badgeSpan.style.color = '#059669';
+			badgeSpan.style.border = '1px solid #a7f3d0';
+			badgeSpan.innerHTML = '<i class="ti ti-shield-check"></i> Active';
+		} else if (pa.status === 'access_requested') {
+			badgeSpan.style.background = '#fffbeb';
+			badgeSpan.style.color = '#b45309';
+			badgeSpan.style.border = '1px solid #fde68a';
+			badgeSpan.innerHTML = '<i class="ti ti-clock"></i> Requested';
+		} else if (pa.status === 'revoke_requested') {
+			badgeSpan.style.background = '#fef2f2';
+			badgeSpan.style.color = '#dc2626';
+			badgeSpan.style.border = '1px solid #fecaca';
+			badgeSpan.innerHTML = '<i class="ti ti-user-x"></i> Revoke Req';
+		} else if (pa.status === 'disabled') {
+			badgeSpan.style.background = '#f1f5f9';
+			badgeSpan.style.color = '#64748b';
+			badgeSpan.style.border = '1px solid #e2e8f0';
+			badgeSpan.innerHTML = '<i class="ti ti-ban"></i> Disabled';
+		} else {
+			badgeSpan.style.background = '#f8fafc';
+			badgeSpan.style.color = '#94a3b8';
+			badgeSpan.style.border = '1px solid #e2e8f0';
+			badgeSpan.textContent = 'Not Granted';
+		}
+		badge.appendChild(badgeSpan);
+
+		// 3. Render Sidebar Portal Card Body & Actions
+		body.innerHTML = `
+			<div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px; color:var(--ct-ink-soft,#5b607c);">
+				<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--ct-line,#e7e9f3); padding-bottom:6px;">
+					<span style="color:var(--ct-ink-faint,#9297b4); font-size:11.5px;">Login Email</span>
+					<span style="font-weight:600; color:var(--ct-ink,#15162b);">${pa.email || '—'}</span>
+				</div>
+				<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--ct-line,#e7e9f3); padding-bottom:6px;">
+					<span style="color:var(--ct-ink-faint,#9297b4); font-size:11.5px;">User Account</span>
+					<span style="font-weight:600; color:var(--ct-ink,#15162b);">${pa.user_name ? `<a href="/app/user/${encodeURIComponent(pa.user_name)}" style="color:var(--ct-primary); text-decoration:none;">${pa.user_name}</a>` : 'Not Created'}</span>
+				</div>
+			</div>
+
+			${pa.can_manage ? '<div id="det-portal-side-actions" style="margin-top:14px; display:flex; flex-direction:column; gap:8px;"></div>' : ''}
+		`;
+
+		if (!pa.can_manage) {
+			return;
+		}
+
+		const actionsBox = body.querySelector('#det-portal-side-actions');
+		if (!actionsBox) return;
+
+		if (pa.status === 'active') {
+			actionsBox.innerHTML = `
+				<div style="display:flex; gap:8px;">
+					<button type="button" class="ct-btn" id="btn-side-toggle-portal" style="flex:1; height:32px; font-size:11.5px; font-weight:600; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+						<i class="ti ti-ban"></i> Disable Access
+					</button>
+					<button type="button" class="ct-btn" id="btn-side-reset-pwd" style="flex:1; height:32px; font-size:11.5px; font-weight:600; background:#f8fafc; color:var(--ct-ink); border:1px solid var(--ct-line); border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+						<i class="ti ti-key"></i> Reset Pwd
+					</button>
+				</div>
+			`;
+			actionsBox.querySelector('#btn-side-toggle-portal')?.addEventListener('click', () => self.togglePortalAccess(d.name, false));
+			actionsBox.querySelector('#btn-side-reset-pwd')?.addEventListener('click', () => self.sendPortalPasswordReset(d.name));
+		} else if (pa.status === 'disabled') {
+			actionsBox.innerHTML = `
+				<button type="button" class="ct-btn" id="btn-side-toggle-portal" style="width:100%; height:32px; font-size:12px; font-weight:600; background:#ecfdf5; color:#059669; border:1px solid #a7f3d0; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+					<i class="ti ti-refresh"></i> Enable Portal Access
+				</button>
+			`;
+			actionsBox.querySelector('#btn-side-toggle-portal')?.addEventListener('click', () => self.togglePortalAccess(d.name, true));
+		} else if (pa.status === 'access_requested') {
+			actionsBox.innerHTML = `
+				<div style="display:flex; gap:8px;">
+					<button type="button" class="ct-btn" id="btn-side-approve" style="flex:1; height:32px; font-size:11.5px; font-weight:700; background:#16a34a; color:#fff; border:none; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;">
+						<i class="ti ti-check"></i> Approve
+					</button>
+					<button type="button" class="ct-btn" id="btn-side-reject" style="flex:1; height:32px; font-size:11.5px; font-weight:600; background:#fff; color:#dc2626; border:1px solid #fca5a5; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;">
+						<i class="ti ti-x"></i> Reject
+					</button>
+				</div>
+			`;
+			actionsBox.querySelector('#btn-side-approve')?.addEventListener('click', () => self.approvePortalAccess(d.name));
+			actionsBox.querySelector('#btn-side-reject')?.addEventListener('click', () => self.rejectPortalAccess(d.name));
+		} else if (pa.status === 'revoke_requested') {
+			actionsBox.innerHTML = `
+				<div style="display:flex; gap:8px;">
+					<button type="button" class="ct-btn" id="btn-side-approve-revoke" style="flex:1; height:32px; font-size:11.5px; font-weight:700; background:#dc2626; color:#fff; border:none; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;">
+						<i class="ti ti-user-x"></i> Revoke
+					</button>
+					<button type="button" class="ct-btn" id="btn-side-reject-revoke" style="flex:1; height:32px; font-size:11.5px; font-weight:600; background:#fff; color:#475569; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;">
+						Dismiss
+					</button>
+				</div>
+			`;
+			actionsBox.querySelector('#btn-side-approve-revoke')?.addEventListener('click', () => self.approvePortalRevocation(d.name));
+			actionsBox.querySelector('#btn-side-reject-revoke')?.addEventListener('click', () => self.rejectPortalRevocation(d.name));
+		} else {
+			actionsBox.innerHTML = `
+				<button type="button" class="ct-btn" id="btn-side-grant" style="width:100%; height:32px; font-size:12px; font-weight:600; background:#eff6ff; color:var(--ct-primary,#2563eb); border:1px solid #bfdbfe; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+					<i class="ti ti-plus"></i> Grant Portal Access
+				</button>
+			`;
+			actionsBox.querySelector('#btn-side-grant')?.addEventListener('click', () => self.approvePortalAccess(d.name));
+		}
+	}
+
+	approvePortalAccess(contactName) {
+		const self = this;
+		frappe.confirm(`Approve and grant Customer Portal access for <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Provisioning Portal Access...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.approve_portal_access',
+				args: { contact_name: contactName },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: 'green' });
+						self.show_detail_view(contactName);
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
+	}
+
+	rejectPortalAccess(contactName) {
+		const self = this;
+		frappe.confirm(`Reject Customer Portal access request for <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Rejecting request...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.reject_portal_access',
+				args: { contact_name: contactName },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: 'orange' });
+						self.show_detail_view(contactName);
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
+	}
+
+	approvePortalRevocation(contactName) {
+		const self = this;
+		frappe.confirm(`Are you sure you want to approve revocation and <b>disable portal login</b> for <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Disabling portal login...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.approve_portal_revocation',
+				args: { contact_name: contactName },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: 'red' });
+						self.show_detail_view(contactName);
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
+	}
+
+	rejectPortalRevocation(contactName) {
+		const self = this;
+		frappe.confirm(`Dismiss revocation request and keep portal access active for <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Dismissing request...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.reject_portal_revocation',
+				args: { contact_name: contactName },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: 'blue' });
+						self.show_detail_view(contactName);
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
+	}
+
+	togglePortalAccess(contactName, enable) {
+		const self = this;
+		const actionWord = enable ? 'enable' : 'disable';
+		frappe.confirm(`Are you sure you want to <b>${actionWord}</b> Customer Portal access for <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Updating portal access...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.toggle_portal_access',
+				args: { contact_name: contactName, enable: enable ? 1 : 0 },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: enable ? 'green' : 'orange' });
+						self.show_detail_view(contactName);
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
+	}
+
+	sendPortalPasswordReset(contactName) {
+		frappe.confirm(`Send password reset email to <b>${frappe.utils.escape_html(contactName)}</b>?`, () => {
+			frappe.dom.freeze(__('Sending password reset...'));
+			frappe.call({
+				method: 'renewal_module.custom_module.page.contact_list.contact_list.send_portal_password_reset',
+				args: { contact_name: contactName },
+				callback: (r) => {
+					frappe.dom.unfreeze();
+					if (r.message && r.message.status === 'success') {
+						frappe.show_alert({ message: r.message.message, indicator: 'green' });
+					}
+				},
+				error: () => frappe.dom.unfreeze()
+			});
+		});
 	}
 
 	save_contact_subdocs() {
 		const self = this;
 		const d = self.active_contact;
-		
+
 		const doc = {
 			doctype: 'Contact',
 			name: d.name,
@@ -869,7 +1241,7 @@ class contactlistpage {
 	openEmailAddEditDialog(email, idx) {
 		const self = this;
 		const isEdit = (email !== null);
-		
+
 		const dialog = new frappe.ui.Dialog({
 			title: isEdit ? __('Edit Email') : __('Add Email'),
 			fields: [
@@ -902,7 +1274,7 @@ class contactlistpage {
 	openPhoneAddEditDialog(phone, idx) {
 		const self = this;
 		const isEdit = (phone !== null);
-		
+
 		const dialog = new frappe.ui.Dialog({
 			title: isEdit ? __('Edit Phone Number') : __('Add Phone Number'),
 			fields: [
@@ -1061,7 +1433,7 @@ class contactlistpage {
 				wizView.classList.remove('show');
 			}
 		}
-		window.scrollTo({top: 0, behavior: 'smooth'});
+		window.scrollTo({ top: 0, behavior: 'smooth' });
 	}
 
 	addLinkRow() {
@@ -1103,7 +1475,7 @@ class contactlistpage {
 		});
 		nameControl.refresh();
 
-		doctypeControl.on_change = function() {
+		doctypeControl.on_change = function () {
 			const dt = doctypeControl.get_value();
 			nameControl.set_value('');
 			nameControl.df.options = dt;
@@ -1136,7 +1508,7 @@ class contactlistpage {
 		const statusBadgeClass = status.toLowerCase() === "open" ? "status-open" : (status.toLowerCase() === "replied" ? "status-replied" : "status-passive");
 
 		let links = [];
-		$('#linkRep .ct-repItem').each(function() {
+		$('#linkRep .ct-repItem').each(function () {
 			const doctypeControl = $(this).data('doctypeControl');
 			const nameControl = $(this).data('nameControl');
 			if (doctypeControl && nameControl) {
@@ -1238,7 +1610,7 @@ class contactlistpage {
 		}
 
 		let links = [];
-		$('#linkRep .ct-repItem').each(function() {
+		$('#linkRep .ct-repItem').each(function () {
 			const doctypeControl = $(this).data('doctypeControl');
 			const nameControl = $(this).data('nameControl');
 			if (doctypeControl && nameControl) {
@@ -1307,7 +1679,7 @@ class contactlistpage {
 			$content.find('#wiz select').val('');
 			self.renderModalEmails();
 			self.renderModalPhones();
-			
+
 			// Clear and initialize links list
 			const $linkRep = $content.find('#linkRep');
 			$linkRep.empty();
@@ -1319,14 +1691,14 @@ class contactlistpage {
 
 		self.openWiz = openWiz;
 
-		self.closeWiz = function() {
+		self.closeWiz = function () {
 			self.contactEmails = [];
 			self.contactPhones = [];
 			$content.find('#wiz input[type="text"], #wiz input[type="radio"], #wiz input[type="checkbox"], #wiz input[type="date"]').val('').prop('checked', false);
 			$content.find('#wiz select').val('');
 			self.renderModalEmails();
 			self.renderModalPhones();
-			
+
 			// Clear links list
 			const $linkRep = $content.find('#linkRep');
 			$linkRep.empty();
@@ -1334,7 +1706,7 @@ class contactlistpage {
 			$content.find('#wiz').removeClass('show');
 		};
 
-		$(root).on('click', '[data-go]', function(e) {
+		$(root).on('click', '[data-go]', function (e) {
 			const g = $(this).attr('data-go');
 			if (g === 'wiz-open') {
 				frappe.set_route('contact-list', 'new');
@@ -1351,32 +1723,32 @@ class contactlistpage {
 			}
 		});
 
-		$content.find('#wiz').on('click', function(e) {
+		$content.find('#wiz').on('click', function (e) {
 			if (e.target.id === 'wiz') {
 				frappe.set_route('contact-list');
 			}
 		});
 
-		$content.find('.ct-back').on('click', function() {
+		$content.find('.ct-back').on('click', function () {
 			frappe.set_route('contact-list');
 		});
 
 		// --- Filter inputs: debounced search on text input ---
 		let debounce_timer;
-		$content.find('#filter-contact-id, #filter-full-name, #filter-company').on('input', function() {
+		$content.find('#filter-contact-id, #filter-full-name, #filter-company').on('input', function () {
 			clearTimeout(debounce_timer);
 			debounce_timer = setTimeout(() => {
 				self.load_contacts({ reset: true });
-			}, 300);
+			}, 400);
 		});
 
-		$content.find('#filter-status').on('change', function() {
+		$content.find('#filter-status').on('change', function () {
 			self.syncPlaceholder(this);
 			self.load_contacts({ reset: true });
 		});
 
 		// --- Clear Filters Button ---
-		$content.find('#btn-clear-filters').on('click', function() {
+		$content.find('#btn-clear-filters').on('click', function () {
 			const idVal = document.getElementById('filter-contact-id');
 			if (idVal) idVal.value = '';
 			const nameVal = document.getElementById('filter-full-name');
@@ -1397,7 +1769,7 @@ class contactlistpage {
 		let filter_group = null;
 		const $filterBtn = $content.find('.filter-button');
 
-		$filterBtn.off('click.filterPopover').on('click.filterPopover', async function(e) {
+		$filterBtn.off('click.filterPopover').on('click.filterPopover', async function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			const $btn = $(this);
@@ -1416,13 +1788,13 @@ class contactlistpage {
 			filter_group = new frappe.ui.FilterGroup({
 				parent: popover_content,
 				doctype: 'Contact',
-				on_change: function() {
+				on_change: function () {
 					self.saved_filters = filter_group.get_filters();
 					self.load_contacts({ reset: true });
 					update_filter_button_count($btn, self.saved_filters.length);
 				}
 			});
-			filter_group.update_filter_button = function() {};
+			filter_group.update_filter_button = function () { };
 
 			// ── Datepicker guard state ──────────────────────────────────────
 			let lastDownInsidePopover = false;
@@ -1468,7 +1840,7 @@ class contactlistpage {
 			document.addEventListener('mousedown', onDocMouseDownCapture, true);
 			document.addEventListener('pointerdown', onDatepickerPointerDown, true);
 
-			popover_content.on('pointerdown', '.filter-remove, .remove-filter', function(ev) {
+			popover_content.on('pointerdown', '.filter-remove, .remove-filter', function (ev) {
 				ev.stopPropagation();
 				lastDownInsidePopover = true;
 				lastDownOnRemove = true;
@@ -1517,7 +1889,7 @@ class contactlistpage {
 			});
 
 			// Clean up any stale popover instance/data before initializing a new popover
-			try { $btn.popover('dispose'); } catch (err) {}
+			try { $btn.popover('dispose'); } catch (err) { }
 			$btn.removeData('bs.popover');
 			$btn.removeData('popover');
 			$('.filter-popover').remove();
@@ -1525,7 +1897,7 @@ class contactlistpage {
 			$btn.popover({
 				html: true,
 				placement: 'bottom',
-				content: function() { return popover_content[0]; },
+				content: function () { return popover_content[0]; },
 				trigger: 'manual',
 				container: document.body,
 				template: `
@@ -1579,7 +1951,7 @@ class contactlistpage {
 				return false;
 			}
 
-			const onDocClick = function(event) {
+			const onDocClick = function (event) {
 				const pathInside = isInsidePopoverOrBtn(event);
 				if (lastDownOnRemove || lastDownInsidePopover || pathInside) {
 					lastDownOnRemove = false;
@@ -1613,10 +1985,10 @@ class contactlistpage {
 
 		// ── Pagination: page-size buttons ──────────────────────────────────
 		let pageButtons = $content.find('.btn-paging');
-		pageButtons.each(function() {
+		pageButtons.each(function () {
 			const btn = this;
 			const $pagBtn = $(btn);
-			$pagBtn.off('click.paging').on('click.paging', async function() {
+			$pagBtn.off('click.paging').on('click.paging', async function () {
 				pageButtons.removeClass('btn-info active-pagination').css({ backgroundColor: '', color: '' });
 				$pagBtn.addClass('btn-info active-pagination').css({ backgroundColor: '#6C5CE7', color: 'white' });
 				self.pageSize = parseInt($pagBtn.data('value'), 10) || 20;
@@ -1635,7 +2007,7 @@ class contactlistpage {
 
 		// ── Load More button ───────────────────────────────────────────────
 		const $loadMoreBtn = $content.find('.btn-more');
-		$loadMoreBtn.off('click.loadmore').on('click.loadmore', async function() {
+		$loadMoreBtn.off('click.loadmore').on('click.loadmore', async function () {
 			$loadMoreBtn.addClass('active-pagination').css({ backgroundColor: '#E7E5F9', color: 'black' });
 			await self.load_contacts({ reset: false });
 			setTimeout(() => {
@@ -1643,12 +2015,12 @@ class contactlistpage {
 			}, 500);
 		});
 
-		$content.find('#ct-detail-view').on('click', '.ct-ed', function() {
+		$content.find('#ct-detail-view').on('click', '.ct-ed', function () {
 			const key = $(this).attr('data-k');
 			self.openFieldEditDialog(key);
 		});
 
-		$content.find('#det-delete-btn').on('click', function() {
+		$content.find('#det-delete-btn').on('click', function () {
 			if (self.active_contact) {
 				frappe.confirm('Are you sure you want to delete this contact?', () => {
 					frappe.call({
@@ -1670,7 +2042,7 @@ class contactlistpage {
 		});
 
 		/* ---------- wizard stepper ---------- */
-		self.renderModalEmails = function() {
+		self.renderModalEmails = function () {
 			const list = $content.find('#cm-emails-list');
 			list.empty();
 			self.contactEmails.forEach((e, idx) => {
@@ -1687,7 +2059,7 @@ class contactlistpage {
 			});
 		};
 
-		self.renderModalPhones = function() {
+		self.renderModalPhones = function () {
 			const list = $content.find('#cm-phones-list');
 			list.empty();
 			self.contactPhones.forEach((p, idx) => {
@@ -1708,7 +2080,7 @@ class contactlistpage {
 			});
 		};
 
-		$content.find('#cm-new-email-add-btn').on('click', function() {
+		$content.find('#cm-new-email-add-btn').on('click', function () {
 			const val = $content.find('#cm-new-email').val().trim();
 			const isPri = $content.find('#cm-new-email-primary').is(':checked');
 			if (!val) {
@@ -1728,7 +2100,7 @@ class contactlistpage {
 			self.renderModalEmails();
 		});
 
-		$content.find('#cm-new-phone-add-btn').on('click', function() {
+		$content.find('#cm-new-phone-add-btn').on('click', function () {
 			const val = $content.find('#cm-new-phone').val().trim();
 			const isPriPhone = $content.find('#cm-new-phone-primary-phone').is(':checked');
 			const isPriMobile = $content.find('#cm-new-phone-primary-mobile').is(':checked');
@@ -1757,23 +2129,23 @@ class contactlistpage {
 			self.renderModalPhones();
 		});
 
-		$content.find('#cm-emails-list').on('click', '.rm-email', function() {
+		$content.find('#cm-emails-list').on('click', '.rm-email', function () {
 			const idx = parseInt($(this).attr('data-idx'));
 			self.contactEmails.splice(idx, 1);
 			self.renderModalEmails();
 		});
 
-		$content.find('#cm-phones-list').on('click', '.rm-phone', function() {
+		$content.find('#cm-phones-list').on('click', '.rm-phone', function () {
 			const idx = parseInt($(this).attr('data-idx'));
 			self.contactPhones.splice(idx, 1);
 			self.renderModalPhones();
 		});
 
-		$content.find('#cm-add-link-btn').on('click', function() {
+		$content.find('#cm-add-link-btn').on('click', function () {
 			self.addLinkRow();
 		});
 
-		$content.find('#linkRep').on('click', '.rm-link', function() {
+		$content.find('#linkRep').on('click', '.rm-link', function () {
 			if ($content.find('#linkRep .ct-repItem').length > 1) {
 				$(this).closest('.ct-repItem').remove();
 			} else {
@@ -1791,15 +2163,15 @@ class contactlistpage {
 		const panes = $content.find('.ct-pane');
 		const nextB = $content.find('#wizNext');
 		const backB = $content.find('#wizBack');
-		const stat  = $content.find('#wizStat');
+		const stat = $content.find('#wizStat');
 
 		function goStep(n) {
 			step = Math.max(0, Math.min(MAX, n));
-			steps.each(function(i) {
+			steps.each(function (i) {
 				$(this).toggleClass('ct-step-active', i === step);
 				$(this).toggleClass('ct-step-done', i < step);
 			});
-			panes.each(function(i) {
+			panes.each(function (i) {
 				$(this).toggleClass('ct-pane-show', i === step);
 			});
 			if (step === 0) {
@@ -1818,7 +2190,7 @@ class contactlistpage {
 			}
 		}
 
-		nextB.on('click', function() {
+		nextB.on('click', function () {
 			if (step === 0) {
 				const fname = document.getElementById('cm-first-name').value.trim();
 				if (!fname) {
@@ -1833,12 +2205,12 @@ class contactlistpage {
 			goStep(step + 1);
 		});
 
-		backB.on('click', function() {
+		backB.on('click', function () {
 			goStep(step - 1);
 		});
 
-		steps.each(function() {
-			$(this).on('click', function() {
+		steps.each(function () {
+			$(this).on('click', function () {
 				const destStep = parseInt($(this).attr('data-i'), 10);
 				if (destStep > step) {
 					const fname = document.getElementById('cm-first-name').value.trim();

@@ -1,0 +1,1378 @@
+/* Approval Dashboard: same layout and styles as the Supplier Quotation Dashboard, scoped with .apprd- */
+
+[data-route^="approval-dashboard"] .sticky-top,
+[data-route^="approval-dashboard"] .page-head,
+[data-route^="approval-dashboard"] .body-sidebar-container {
+	display: none !important;
+}
+
+[data-route^="approval-dashboard"] .layout-main,
+[data-route^="approval-dashboard"] .layout-main-section-wrapper,
+[data-route^="approval-dashboard"] .container,
+[data-route^="approval-dashboard"] .container-fluid,
+[data-route^="approval-dashboard"] .container-lg,
+[data-route^="approval-dashboard"] .container-md,
+[data-route^="approval-dashboard"] .container-sm,
+[data-route^="approval-dashboard"] .container-xl,
+[data-route^="approval-dashboard"] .container-xxl {
+	max-width: 100% !important;
+	padding: 0 !important;
+}
+
+/* ---------- page ---------- */
+.apprd-root {
+	display: flex;
+	min-height: calc(100vh - 60px);
+	background: #f6f8fc;
+	font-family: "DM Sans", system-ui, sans-serif;
+	color: #161a33;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.apprd-main {
+	flex-grow: 1;
+	min-width: 0;
+	padding: 16px 20px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	transition: opacity .15s ease;
+}
+
+.apprd-root.is-loading .apprd-main> :not(.apprd-head):not(.apprd-fbar) {
+	opacity: .55;
+	pointer-events: none;
+}
+
+/* ---------- header ---------- */
+.apprd-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	justify-content: space-between;
+}
+
+.apprd-crumb {
+	font-size: 12px;
+	color: #6b7190;
+}
+
+.apprd-crumb span {
+	margin: 0 6px;
+}
+
+.apprd-title {
+	font-family: "DM Sans", sans-serif;
+	font-size: 20px;
+	font-weight: 700;
+	margin: 2px 0 0;
+	color: #161a33;
+}
+
+.apprd-sub {
+	font-size: 12px;
+	color: #6b7190;
+}
+
+.apprd-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.apprd-btn {
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 8px;
+	border: 1px solid #e6e9f2;
+	background: #fff;
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 600;
+	color: #2a3050;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.apprd-btn:hover:not(:disabled) {
+	border-color: #c7d2fe;
+	color: #2f4de0;
+}
+
+.apprd-btn:disabled {
+	color: #b6bbd0;
+	cursor: default;
+}
+
+.apprd-rf {
+	display: inline-block;
+}
+
+.apprd-refresh.spinning .apprd-rf {
+	animation: apprdSpin .75s linear infinite;
+}
+
+@keyframes apprdSpin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* ---------- filter bar (one row, labelled fields, multi-selects) ---------- */
+.apprd-fbar {
+	background: #fff;
+	border: 1px solid #e6e9f2;
+	border-radius: 12px;
+	padding: 12px 14px;
+	display: grid;
+	gap: 10px;
+	align-items: end;
+	grid-template-columns: 180px repeat(4, minmax(140px, 1fr)) auto;
+}
+
+.apprd-fbar.custom {
+	grid-template-columns: 160px 140px 140px repeat(4, minmax(130px, 1fr)) auto;
+}
+
+.apprd-f {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	position: relative;
+	z-index: 20;
+}
+
+.apprd-f>label {
+	font-size: 10.5px;
+	font-weight: 600;
+	color: #6b7190;
+	margin: 0;
+}
+
+.apprd-f .frappe-control,
+.apprd-f .form-group {
+	margin: 0;
+}
+
+.apprd-f .control-label {
+	display: none;
+}
+
+.apprd-f .frappe-control input,
+.apprd-date .form-control {
+	height: 32px;
+	border-radius: 8px;
+	font-size: 12px;
+}
+
+.apprd-in {
+	height: 32px;
+	width: 100%;
+	box-sizing: border-box;
+	border: 1px solid #dde2f3;
+	border-radius: 8px;
+	padding: 0 10px;
+	font-family: inherit;
+	font-size: 12px;
+	color: #161a33;
+	background: #fff;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.apprd-in:focus-visible,
+.apprd-in.open {
+	outline: none;
+	border-color: #2f4de0;
+	box-shadow: 0 0 0 3px #eef2ff;
+}
+
+.apprd-in .t {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apprd-in .t.ph {
+	color: #8a90ad;
+}
+
+.apprd-in i {
+	font-style: normal;
+	color: #8a90ad;
+	font-size: 10px;
+	flex-shrink: 0;
+}
+
+.apprd-in .x {
+	font-size: 12px;
+	color: #6b7190;
+	padding: 2px;
+}
+
+.apprd-in .x:hover {
+	color: #161a33;
+}
+
+.apprd-in.set {
+	border-color: #c7d2fe;
+	background: #eef2ff;
+	color: #2f4de0;
+	font-weight: 600;
+}
+
+.apprd-reset {
+	height: 32px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	border: 1px solid #fecaca;
+	border-radius: 8px;
+	background: #fff;
+	color: #dc2626;
+	font-family: inherit;
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 0 12px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.apprd-reset span {
+	font-size: 13px;
+}
+
+.apprd-reset:hover:not(:disabled) {
+	background: #fef2f2;
+}
+
+.apprd-reset:disabled {
+	color: #9aa3b8;
+	border-color: #e6e9f2;
+	cursor: default;
+}
+
+.apprd-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 10;
+}
+
+/* dropdown */
+.apprd-dd {
+	position: absolute;
+	top: 56px;
+	left: 0;
+	min-width: 100%;
+	width: 240px;
+	max-width: calc(100vw - 32px);
+	box-sizing: border-box;
+	background: #fff;
+	border: 1px solid #e6e9f2;
+	border-radius: 10px;
+	box-shadow: 0 12px 30px rgba(22, 26, 51, .14);
+	padding: 6px;
+	z-index: 1030;
+	animation: apprdFadeIn .12s ease-out;
+}
+
+.apprd-dd.wide {
+	width: 300px;
+}
+
+.apprd-dd.right {
+	left: auto;
+	right: 0;
+}
+
+.apprd-dd-q {
+	width: 100%;
+	box-sizing: border-box;
+	height: 30px;
+	border: 1px solid #dde2f3;
+	border-radius: 7px;
+	padding: 0 9px;
+	font-family: inherit;
+	font-size: 12px;
+	margin-bottom: 4px;
+}
+
+.apprd-dd-q:focus {
+	outline: none;
+	border-color: #2f4de0;
+}
+
+.apprd-dd-list {
+	max-height: 260px;
+	overflow-y: auto;
+}
+
+.apprd-dd.tall .apprd-dd-list {
+	max-height: 440px;
+}
+
+.apprd-grp {
+	padding: 8px 8px 3px;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: .5px;
+	color: #8a90ad;
+}
+
+.apprd-sep {
+	border-top: 1px solid #e6e9f2;
+	margin: 4px 0;
+}
+
+.apprd-opt {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 8px;
+	border-radius: 6px;
+	cursor: pointer;
+	color: #161a33;
+}
+
+.apprd-opt:hover {
+	background: #f5f7ff;
+}
+
+.apprd-opt.on {
+	color: #2f4de0;
+	font-weight: 700;
+}
+
+.apprd-opt .lbl {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apprd-opt small {
+	color: #8a90ad;
+	font-size: 10.5px;
+	font-weight: 400;
+	white-space: nowrap;
+}
+
+.apprd-opt .lbl small {
+	display: block;
+	margin-top: 1px;
+	color: #6b7190;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.apprd-ck {
+	width: 14px;
+	height: 14px;
+	border: 1.5px solid #dde2f3;
+	border-radius: 4px;
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10px;
+	color: #fff;
+}
+
+.apprd-opt.sel .apprd-ck {
+	background: #2f4de0;
+	border-color: #2f4de0;
+}
+
+.apprd-hint {
+	padding: 8px;
+	color: #8a90ad;
+	font-size: 11.5px;
+}
+
+.apprd-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 2px 2px 6px;
+}
+
+.apprd-chips:empty {
+	display: none;
+}
+
+.apprd-chips .apprd-chip span {
+	cursor: pointer;
+	opacity: .7;
+}
+
+.apprd-dd-foot {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	border-top: 1px solid #e6e9f2;
+	margin-top: 4px;
+	padding: 6px 4px 0;
+	font-size: 11px;
+	color: #6b7190;
+}
+
+.apprd-dd-foot button {
+	border: none;
+	background: none;
+	color: #2f4de0;
+	font-family: inherit;
+	font-size: 11.5px;
+	font-weight: 700;
+	padding: 4px;
+	cursor: pointer;
+}
+
+@keyframes apprdFadeIn {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* ---------- cards ---------- */
+.apprd-card {
+	background: #fff;
+	border: 1px solid #e6e9f2;
+	border-radius: 12px;
+	padding: 14px 16px;
+	min-width: 0;
+	box-sizing: border-box;
+}
+
+.apprd-card.apprd-flush {
+	padding: 0;
+	overflow: hidden;
+}
+
+.apprd-card-h {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.apprd-card-h b {
+	font-size: 13px;
+}
+
+.apprd-card-h>span {
+	font-size: 11px;
+	color: #6b7190;
+}
+
+.apprd-flush .apprd-card-h {
+	padding: 12px 16px;
+	align-items: center;
+	border-bottom: 1px solid #eef1f6;
+}
+
+.apprd-flush .apprd-hint {
+	margin-left: auto;
+	padding: 0;
+}
+
+.apprd-card-body {
+	margin-top: 10px;
+}
+
+.apprd-flush .apprd-card-body {
+	margin-top: 0;
+}
+
+.apprd-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 12px;
+	align-items: stretch;
+}
+
+/* side-by-side cards share the row height; an empty card centres its message */
+.apprd-row>.apprd-card {
+	display: flex;
+	flex-direction: column;
+}
+
+.apprd-row>.apprd-card>.apprd-card-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.apprd-card-body>.apprd-empty:only-child {
+	margin: auto;
+}
+
+.apprd-row-2 {
+	grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+}
+
+.apprd-empty {
+	padding: 24px;
+	text-align: center;
+	color: #8a90ad;
+}
+
+.apprd-note {
+	font-size: 10.5px;
+	color: #8a90ad;
+	margin-top: 8px;
+}
+
+[data-go] {
+	cursor: pointer;
+}
+
+/* segmented toggles */
+.apprd-segs {
+	margin-left: auto;
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	align-self: center;
+}
+
+.apprd-seg {
+	display: flex;
+	padding: 3px;
+	border-radius: 9px;
+	background: #eef1f6;
+	gap: 2px;
+}
+
+.apprd-seg button {
+	height: 26px;
+	padding: 0 10px;
+	border-radius: 7px;
+	border: none;
+	font-family: inherit;
+	font-size: 11.5px;
+	font-weight: 700;
+	background: transparent;
+	color: #6b7190;
+	cursor: pointer;
+}
+
+.apprd-seg button.on {
+	background: #fff;
+	color: #2f4de0;
+	box-shadow: 0 1px 3px rgba(22, 26, 51, .12);
+}
+
+/* ---------- KPI tiles ---------- */
+.apprd-kpis {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.apprd-kpi-empty {
+	grid-column: 1 / -1;
+}
+
+.apprd-kpi {
+	padding: 12px 14px;
+	transition: box-shadow .15s ease, border-color .15s ease;
+}
+
+.apprd-kpi:hover,
+.apprd-kpi:focus-visible {
+	box-shadow: 0 2px 10px rgba(22, 26, 51, .08);
+	outline: none;
+}
+
+.apprd-kpi.attn {
+	border-color: #f6d58e;
+}
+
+.apprd-kpi-top {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 6px;
+	font-size: 11.5px;
+	color: #4b5270;
+	font-weight: 600;
+}
+
+.apprd-kpi-v {
+	font-size: 22px;
+	font-weight: 700;
+	margin-top: 4px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.apprd-kpi-s {
+	font-size: 10.5px;
+	color: #6b7190;
+	margin-top: 4px;
+}
+
+.apprd-kpi-x {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid #eef1f6;
+}
+
+.apprd-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border-radius: 999px;
+	padding: 1px 8px;
+	font-size: 10.5px;
+	font-weight: 700;
+	white-space: nowrap;
+	background: #eef2ff;
+	color: #2f4de0;
+}
+
+.apprd-chip.info {
+	background: #eef2ff;
+	color: #2f4de0;
+}
+
+.apprd-chip.bad {
+	background: #ffe4e6;
+	color: #9f1239;
+}
+
+.apprd-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border-radius: 6px;
+	padding: 2px 7px;
+	font-size: 10.5px;
+	font-weight: 700;
+	background: #f1f3f9;
+	color: #4b5270;
+}
+
+.apprd-tag.amber {
+	background: #fff4e0;
+	color: #92400e;
+}
+
+.apprd-tag.blue {
+	background: #eef2ff;
+	color: #2f4de0;
+}
+
+.apprd-tag[data-go]:hover {
+	text-decoration: underline;
+}
+
+/* ---------- action needed ---------- */
+.apprd-act {
+	display: grid;
+	grid-template-columns: 28px minmax(0, 1fr) auto;
+	gap: 10px;
+	align-items: center;
+	padding: 8px 0;
+	border-bottom: 1px solid #f1f3f9;
+}
+
+.apprd-act:last-of-type {
+	border-bottom: none;
+}
+
+.apprd-act-i {
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 13px;
+	background: #eef2ff;
+	color: #2f4de0;
+}
+
+.apprd-act.warn .apprd-act-i {
+	background: #fff4e0;
+	color: #92400e;
+}
+
+.apprd-act.muted .apprd-act-i {
+	background: #f1f3f9;
+	color: #8a90ad;
+}
+
+.apprd-act-t {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.apprd-act-t b {
+	font-size: 12.5px;
+}
+
+.apprd-act.warn .apprd-act-t b {
+	color: #92400e;
+}
+
+.apprd-act.muted .apprd-act-t b {
+	color: #6b7190;
+}
+
+.apprd-act-t small {
+	font-size: 10.5px;
+	color: #6b7190;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ---------- brand mix rows ---------- */
+.apprd-br {
+	display: grid;
+	grid-template-columns: 120px 1fr 130px;
+	gap: 10px;
+	align-items: center;
+	padding: 6px 0;
+}
+
+.apprd-br:hover .apprd-bn {
+	color: #2f4de0;
+}
+
+.apprd-bn {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.apprd-bb {
+	display: block;
+	height: 10px;
+	background: #f1f3f9;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.apprd-bb>span {
+	display: block;
+	height: 100%;
+	background: #2f4de0;
+	border-radius: 0 4px 4px 0;
+	min-width: 2px;
+}
+
+.apprd-bb>span.ok {
+	background: #2a78d6;
+}
+
+.apprd-bb>span.warn {
+	background: #eda100;
+}
+
+.apprd-bv {
+	text-align: right;
+	white-space: nowrap;
+}
+
+.apprd-bv em {
+	font-style: normal;
+	margin-left: 6px;
+	color: #6b7190;
+	font-size: 10.5px;
+	font-weight: 700;
+}
+
+/* ---------- chart (gridlines, y-axis labels, hover tooltip) ---------- */
+.apprd-chart {
+	position: relative;
+	margin: 14px 0 26px 58px;
+}
+
+.apprd-gl {
+	position: absolute;
+	left: 0;
+	right: 0;
+	border-top: 1px solid #eef1f6;
+}
+
+.apprd-gl:first-child {
+	border-top-color: #c3c9de;
+}
+
+.apprd-gl span {
+	position: absolute;
+	left: -58px;
+	top: -7px;
+	width: 50px;
+	text-align: right;
+	font-size: 10.5px;
+	color: #8a90ad;
+}
+
+.apprd-cols {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+	padding: 0 4px;
+}
+
+.apprd-chart.dense .apprd-cols {
+	gap: 3px;
+}
+
+.apprd-mc {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	align-items: center;
+	position: relative;
+	border-radius: 6px;
+}
+
+.apprd-mc:hover {
+	background: #f5f7ff;
+}
+
+.apprd-b1 {
+	display: block;
+	width: 60%;
+	max-width: 26px;
+	border-radius: 4px 4px 0 0;
+	background: #2f4de0;
+}
+
+.apprd-mc.click:hover .apprd-b1 {
+	background: #1f3bc2;
+}
+
+.apprd-ml {
+	position: absolute;
+	bottom: -20px;
+	font-size: 10.5px;
+	color: #6b7190;
+	white-space: nowrap;
+}
+
+.apprd-tip {
+	position: absolute;
+	top: -6px;
+	transform: translate(-50%, -100%);
+	background: #161a33;
+	color: #fff;
+	border-radius: 8px;
+	padding: 8px 10px;
+	font-size: 11px;
+	white-space: nowrap;
+	z-index: 5;
+	box-shadow: 0 8px 20px rgba(22, 26, 51, .25);
+	pointer-events: none;
+}
+
+.apprd-tip[hidden] {
+	display: none;
+}
+
+.apprd-tip div {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 4px;
+}
+
+.apprd-tip span {
+	margin-left: auto;
+	padding-left: 14px;
+}
+
+.apprd-tip i {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+}
+
+.apprd-tip .apprd-b1 {
+	background: #7d93ff;
+	max-width: none;
+}
+
+.apprd-tip .apprd-b0 {
+	background: #b9c3ea;
+}
+
+.apprd-chart-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	text-align: center;
+}
+
+.apprd-chart-empty b {
+	font-size: 13px;
+}
+
+.apprd-chart-empty span {
+	color: #6b7190;
+}
+
+/* ---------- status rows (like COF stages) ---------- */
+.apprd-st {
+	display: grid;
+	grid-template-columns: 150px 1fr 120px;
+	gap: 10px;
+	align-items: center;
+	padding: 6px 0;
+}
+
+.apprd-st:hover .apprd-sn {
+	color: #2f4de0;
+}
+
+.apprd-sn {
+	color: #161a33;
+	font-weight: 600;
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: flex;
+	flex-direction: column;
+}
+
+.apprd-sn small {
+	font-size: 10.5px;
+	font-weight: 400;
+	color: #8a90ad;
+}
+
+.apprd-sb {
+	height: 14px;
+	background: #f1f3f9;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.apprd-sb span {
+	display: block;
+	height: 100%;
+	background: #2a78d6;
+	border-radius: 0 4px 4px 0;
+}
+
+.apprd-sb span.act {
+	background: #eda100;
+}
+
+.apprd-sb span.exp {
+	background: #e0a27e;
+}
+
+.apprd-sc {
+	text-align: right;
+	color: #6b7190;
+	white-space: nowrap;
+}
+
+.apprd-sc b {
+	color: #161a33;
+	margin-right: 4px;
+}
+
+.apprd-st-done {
+	border-top: 1px solid #eef1f6;
+	margin-top: 6px;
+	padding-top: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.apprd-kv {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.apprd-kv span {
+	color: #4b5270;
+}
+
+.apprd-kv[data-go]:hover span {
+	color: #2f4de0;
+}
+
+/* ---------- comparison table ---------- */
+.apprd-th,
+.apprd-tr {
+	display: grid;
+	grid-template-columns: minmax(180px, 1.6fr) repeat(2, minmax(0, 1fr)) minmax(160px, 1.2fr) 70px;
+	gap: 12px;
+	align-items: center;
+	padding: 9px 16px;
+}
+
+.apprd-th {
+	background: #f6f8fc;
+	font-size: 10.5px;
+	font-weight: 700;
+	color: #6b7190;
+	letter-spacing: .3px;
+}
+
+.apprd-tr {
+	border-top: 1px solid #f1f3f9;
+}
+
+.apprd-tr:hover {
+	background: #fafbff;
+}
+
+.apprd-tr:hover .apprd-tn {
+	color: #2f4de0;
+}
+
+.apprd-tn {
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apprd-r {
+	text-align: right;
+}
+
+.apprd-tc {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 8px;
+	white-space: nowrap;
+}
+
+.apprd-tshare b {
+	width: 36px;
+	text-align: right;
+}
+
+.apprd-tbar {
+	flex: 1;
+	max-width: 140px;
+	height: 8px;
+	background: #f1f3f9;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.apprd-tbar span {
+	display: block;
+	height: 100%;
+	background: #2f4de0;
+	border-radius: 0 4px 4px 0;
+}
+
+.apprd-tbody {
+	max-height: 440px;
+	overflow-y: auto;
+}
+
+/* ---------- document links (like COF movers) ---------- */
+.apprd-mv {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(120px, 2fr) 80px 70px;
+	gap: 10px;
+	align-items: center;
+	padding: 8px 0;
+	border-bottom: 1px solid #f1f3f9;
+}
+
+.apprd-mv:last-child {
+	border-bottom: none;
+}
+
+.apprd-mv>b {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apprd-mv>span:not(.apprd-bb) {
+	text-align: right;
+}
+
+.apprd-d {
+	font-size: 10.5px;
+	font-weight: 700;
+	color: #6b7190;
+	white-space: nowrap;
+}
+
+.apprd-d.bad {
+	color: #be123c;
+}
+
+/* ---------- responsive ---------- */
+/* Custom adds From / To: 8 fields don't fit one row on a laptop, so they wrap into 4 columns */
+@media (max-width: 1440px) {
+	.apprd-fbar.custom {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 1280px) {
+	.apprd-kpis {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 1100px) {
+
+	.apprd-fbar,
+	.apprd-fbar.custom {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.apprd-row,
+	.apprd-row-2 {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 600px) {
+	.apprd-main {
+		padding: 12px;
+	}
+
+	.apprd-fbar,
+	.apprd-fbar.custom,
+	.apprd-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.apprd-head {
+		flex-direction: column;
+	}
+
+	.apprd-th,
+	.apprd-tr {
+		grid-template-columns: minmax(120px, 1fr) 90px 50px;
+	}
+
+	.apprd-th> :nth-child(4),
+	.apprd-tr> :nth-child(4),
+	.apprd-th> :nth-child(5),
+	.apprd-tr> :nth-child(5) {
+		display: none;
+	}
+}
+
+/* ---------- dropdowns and phones ---------- */
+/* The open field sits above the fields after it, so its list isn't drawn under them */
+.apprd-f.is-open {
+	z-index: 40;
+}
+
+/* A list never runs past the bottom of the screen */
+.apprd-dd-list {
+	max-height: min(260px, 50vh);
+}
+
+.apprd-dd.tall .apprd-dd-list {
+	max-height: min(440px, 60vh);
+}
+
+/* Nothing makes the page wider than the screen */
+.apprd-root {
+	max-width: 100%;
+	overflow-x: clip;
+}
+
+.apprd-card {
+	min-width: 0;
+}
+
+@media (max-width: 600px) {
+
+	/* one filter per row: each list opens as wide as its field */
+	.apprd-fbar,
+	.apprd-fbar.custom {
+		grid-template-columns: minmax(0, 1fr);
+		padding: 10px 12px;
+	}
+
+	.apprd-in {
+		height: 36px;
+	}
+
+	.apprd-dd,
+	.apprd-dd.wide {
+		width: 100%;
+		max-width: 100%;
+	}
+
+	.apprd-dd.right {
+		left: 0;
+		right: auto;
+	}
+
+	.apprd-reset {
+		width: 100%;
+		justify-content: center;
+		height: 36px;
+	}
+
+	.apprd-actions {
+		width: 100%;
+	}
+
+	.apprd-actions .apprd-btn {
+		flex: 1;
+	}
+
+	.apprd-actions {
+		flex-wrap: wrap;
+	}
+
+	.apprd-actions .apprd-seg {
+		flex: 1 0 100%;
+	}
+
+	.apprd-actions .apprd-seg button {
+		flex: 1;
+		height: 32px;
+	}
+
+	/* rows with fixed column widths: let the name column shrink */
+	.apprd-br {
+		grid-template-columns: minmax(70px, 1fr) minmax(0, 1fr) auto;
+	}
+
+	.apprd-st {
+		grid-template-columns: minmax(80px, 1fr) minmax(0, 1fr) auto;
+	}
+
+	.apprd-mv {
+		grid-template-columns: minmax(0, 1fr) minmax(50px, 1fr) auto auto;
+	}
+
+	.apprd-th,
+	.apprd-tr {
+		grid-template-columns: minmax(0, 1fr) 84px 44px;
+		gap: 8px;
+		padding: 9px 12px;
+	}
+
+	.apprd-chart {
+		margin-left: 46px;
+	}
+
+	.apprd-gl span {
+		left: -46px;
+		width: 40px;
+	}
+}
+
+/* ---------- waiting longest ---------- */
+.apprd-wt {
+	display: grid;
+	grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr) minmax(0, 1.2fr) 100px 60px;
+	gap: 12px;
+	align-items: center;
+	padding: 8px 0;
+	border-bottom: 1px solid #f1f3f9;
+}
+
+.apprd-wt:last-child {
+	border-bottom: none;
+}
+
+.apprd-wt:hover b:first-child {
+	color: #2f4de0;
+}
+
+.apprd-wt>* {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apprd-wt .amt,
+.apprd-wt .age {
+	text-align: right;
+}
+
+.apprd-wt .age.late {
+	color: #be123c;
+	font-weight: 700;
+}
+
+@media (max-width: 600px) {
+	.apprd-wt {
+		grid-template-columns: minmax(0, 1fr) 84px 44px;
+		gap: 8px;
+	}
+
+	.apprd-wt> :nth-child(2) {
+		order: 5;
+		grid-column: 1 / -1;
+		color: #6b7190;
+	}
+
+	.apprd-wt> :nth-child(3) {
+		display: none;
+	}
+}
+
+.apprd-br {
+	grid-template-columns: 140px 1fr 130px;
+}
+
+@media (max-width: 600px) {
+	.apprd-br {
+		grid-template-columns: minmax(70px, 1fr) minmax(0, 1fr) auto;
+	}
+
+	.apprd-chart {
+		margin-left: 58px;
+	}
+
+	.apprd-gl span {
+		left: -58px;
+		width: 52px;
+		white-space: nowrap;
+	}
+
+	.apprd-th,
+	.apprd-tr {
+		grid-template-columns: minmax(0, 1fr) 84px 66px;
+	}
+}

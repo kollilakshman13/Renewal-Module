@@ -1,0 +1,293 @@
+<div class="orc-wrap">
+ 
+	<!-- ===================== LIST VIEW ===================== -->
+<div id="orc-view-list" class="orc-view orc-active">
+	<div class="orc-topbar">
+<div class="orc-title">
+<h1>ORC List</h1>
+</div>
+<div style="display:flex;align-items:center;gap:8px;">
+<button type="button" class="orc-btn orc-btn-ghost orc-refresh-btn" id="orc-refresh-list-btn" title="Refresh ORC list"><i class="ti ti-refresh"></i> Refresh</button>
+<button class="orc-btn orc-btn-primary" id="orc-new-btn"><i class="ti ti-plus"></i> New ORC</button>
+</div>
+</div>
+<div class="orc-card orc-list-card">
+<div class="orc-toolbar" data-l="bar">
+	<div class="orc-lgrp orc-lgrp-quick" data-l="grp-quick">
+		<span class="orc-fbtns" data-l="fbtns"></span>
+	</div>
+	<div class="orc-lgrp orc-lgrp-adv" data-l="grp-adv">
+		<span class="orc-fbtns-more" data-l="more"></span>
+		<span class="orc-count" id="orc-count">0 of 0</span>
+	</div>
+</div>
+<div class="orc-chips" id="orc-chips" data-l="chips"></div>
+<div class="orc-table-wrap" data-l="table">
+<table class="orc-table">
+<colgroup>
+	<col class="orc-col-cb" style="width: 44px;">
+	<col class="orc-col-name" style="width: 170px;">
+	<col class="orc-col-cust" style="width: auto; min-width: 180px;">
+	<col class="orc-col-partner" style="width: 170px;">
+	<col class="orc-col-company" style="width: 160px;">
+	<col class="orc-col-status" style="width: 130px;">
+	<col class="orc-col-amt" style="width: 140px;">
+</colgroup>
+<thead>
+<tr>
+<th class="orc-c-cb orc-col-cb"><input type="checkbox" class="orc-cb" id="orc-cb-all"></th>
+<th class="orc-col-name" data-sort="name">ORC</th>
+<th class="orc-col-cust" data-sort="customer_name">Customer</th>
+<th class="orc-col-partner" data-sort="sales_partner">Sales Partner</th>
+<th class="orc-col-company">Company</th>
+<th class="orc-col-status" data-sort="status">Status</th>
+<th class="orc-col-amt" data-sort="grand_total" style="text-align:right;">Grand Total</th>
+</tr>
+</thead>
+<tbody id="orc-table-body"></tbody>
+</table>
+<div id="orc-loading" class="orc-loading">Loading ORC records...</div>
+<div id="orc-empty" class="orc-empty" style="display:none;">
+<h3>No records found</h3>
+<div>Try adjusting your search or filters.</div>
+</div>
+</div>
+<div class="orc-lfoot" data-l="foot"></div>
+</div>
+</div>
+ 
+	<!-- ===================== DETAIL VIEW ===================== -->
+<div id="orc-view-detail" class="orc-view">
+<div class="od-crumb">
+<span class="od-link" id="orc-d-back">ORC List</span>
+<i class="ti ti-chevron-right"></i>
+<span id="orc-d-crumb">—</span>
+</div>
+ 
+		<div class="od-head">
+<div>
+<div class="od-idrow">
+<h2 id="orc-d-id">—</h2>
+<button class="od-copy" id="orc-d-copy" title="Copy ORC ID"><i class="ti ti-copy"></i></button>
+<span id="orc-d-status" class="orc-badge"></span>
+<!-- <span class="od-wf" id="orc-d-wf">—</span> -->
+</div>
+<div class="od-subline" id="orc-d-sub"></div>
+</div>
+<div class="od-actions">
+<button type="button" class="orc-btn orc-btn-ghost orc-refresh-btn" id="orc-refresh-detail-btn" title="Refresh details"><i class="ti ti-refresh"></i> Refresh</button>
+<div class="orc-btn orc-btn-ghost orc-tb-btn" data-pop="conn">
+<i class="ti ti-link"></i> Connections <i class="ti ti-chevron-down"></i>
+<div class="orc-pop od-pop-r" id="orc-pop-conn" style="display:none;"></div>
+</div>
+<div class="orc-btn orc-btn-primary orc-tb-btn" data-pop="wf">
+<i class="ti ti-git-branch"></i> Workflow <i class="ti ti-chevron-down"></i>
+<div class="orc-pop od-pop-r" id="orc-pop-wf" style="display:none;"></div>
+</div>
+</div>
+</div>
+ 
+		<div class="od-layout">
+<div class="od-main">
+<div class="od-pair">
+<div class="od-box">
+<div class="od-box-h"><h3><span class="od-ic"><i class="ti ti-user"></i></span>Party</h3></div>
+<div class="od-kv" id="orc-d-party"></div>
+</div>
+<div class="od-box">
+<div class="od-box-h"><h3><span class="od-ic"><i class="ti ti-link"></i></span>Reference</h3></div>
+<div class="od-kv" id="orc-d-ref"></div>
+</div>
+</div>
+ 
+				<div class="od-box">
+<div class="od-box-h" style="display:flex;justify-content:space-between;align-items:center;">
+<div style="display:flex;align-items:center;gap:6px;">
+<h3><span class="od-ic"><i class="ti ti-list-details"></i></span>Items</h3>
+<span class="od-meta" id="orc-d-itemmeta"></span>
+</div>
+<button class="orc-btn orc-btn-xs orc-btn-primary" id="orc-d-add-item-btn" style="height:26px;font-size:11.5px;padding:0 10px;display:inline-flex;align-items:center;gap:4px;" title="Add new item row">
+<i class="ti ti-plus"></i> Add Item
+</button>
+</div>
+<table class="od-items">
+<thead><tr><th>Item Code</th><th class="orc-num">Qty</th><th class="orc-num">Rate / Value</th><th>Commission Type</th><th class="orc-num">Commission Amount</th><th class="od-item-acts-col" style="width:65px;"></th></tr></thead>
+<tbody id="orc-d-items"></tbody>
+</table>
+</div>
+ 
+				<div class="od-box orc-act" id="orc-activity"></div>
+
+				<div class="od-box od-audit-box">
+					<div class="od-box-h">
+						<h3><span class="od-ic"><i class="ti ti-history"></i></span>Audit Log</h3>
+						<span class="od-meta" id="od-cnt-audit">0</span>
+					</div>
+					<div class="od-pane od-on" id="od-pane-audit" style="padding: 12px 16px;">
+						<div class="od-feed" id="od-audit"></div>
+					</div>
+				</div>
+</div>
+ 
+			<div class="od-side">
+<div class="od-box od-sum" id="orc-d-totals"></div>
+<div class="od-box">
+<div class="od-box-h"><h3>Progress</h3></div>
+<div class="od-steps" id="orc-d-steps"></div>
+</div>
+<div class="od-box od-team-access-box" id="orc-d-team-access"></div>
+<div class="od-box od-attach-box">
+	<div class="od-box-h">
+		<h3><span class="od-ic"><i class="ti ti-paperclip"></i></span>Attachments</h3>
+		<span class="od-meta" id="od-cnt-attachments">0</span>
+	</div>
+	<div class="od-attach-wrap">
+		<div class="od-drop" id="od-attach-btn"><i class="ti ti-upload"></i> Click to attach a file (invoice, PAN copy, payout proof)</div>
+		<div id="od-files"></div>
+	</div>
+</div>
+</div>
+</div>
+</div>
+ 
+	<!-- ===================== NEW / EDIT FORM ===================== -->
+<div id="orc-view-form" class="orc-view">
+<div class="od-crumb">
+<span class="od-link" id="orc-f-back">ORC List</span>
+<i class="ti ti-chevron-right"></i>
+<span id="orc-f-crumb">New ORC</span>
+</div>
+
+		<!-- Wizard Step Bar -->
+		<div class="orc-wizard-bar">
+			<button type="button" class="orc-wizard-step is-active" data-step="1">
+				<div class="orc-wizard-circle">1</div>
+				<div class="orc-wizard-label">Reference &amp; Customer</div>
+			</button>
+			<div class="orc-wizard-connector"></div>
+			<button type="button" class="orc-wizard-step" data-step="2">
+				<div class="orc-wizard-circle">2</div>
+				<div class="orc-wizard-label">Partner &amp; Bank</div>
+			</button>
+			<div class="orc-wizard-connector"></div>
+			<button type="button" class="orc-wizard-step" data-step="3">
+				<div class="orc-wizard-circle">3</div>
+				<div class="orc-wizard-label">Items &amp; Totals</div>
+			</button>
+		</div>
+
+		<!-- Wizard Card Content -->
+		<div class="orc-card orc-wizard-card">
+			<div class="orc-form-head">
+				<div>
+					<h2 id="orc-f-title">New ORC</h2>
+					<div class="orc-wizard-step-desc" id="orc-wizard-step-desc">Step 1 of 3: Source Reference &amp; Customer Details</div>
+				</div>
+				<span class="orc-badge" id="orc-f-badge" style="background:var(--orc-blue-bg);color:var(--orc-blue);">Draft</span>
+			</div>
+
+			<!-- STEP 1: Reference & Customer -->
+			<div class="orc-wizard-panel" data-panel="1">
+				<div class="orc-wizard-hint">
+					<i class="ti ti-info-circle"></i>
+					<span>Selecting an <b>Opportunity ID</b> or <b>COF ID</b> will automatically fetch Customer Name, Company, and Commission Items.</span>
+				</div>
+				<div class="orc-section-label">Source References</div>
+				<div class="orc-form-grid">
+					<div class="orc-f" data-ctrl="opportunity_id"></div>
+					<div class="orc-f" data-ctrl="cof_id"></div>
+					<div class="orc-f" data-ctrl="sales_invoice_id"></div>
+					<div class="orc-f" data-ctrl="status"></div>
+				</div>
+
+				<div class="orc-section-label" style="margin-top:12px;">Customer &amp; Company</div>
+				<div class="orc-form-grid">
+					<div class="orc-f" data-ctrl="customer_name"></div>
+					<div class="orc-f" data-ctrl="company"></div>
+				</div>
+
+				<div class="orc-wizard-footer">
+					<button type="button" class="orc-btn orc-btn-ghost orc-wiz-discard">Cancel</button>
+					<button type="button" class="orc-btn orc-btn-primary orc-wiz-next" data-next="2">
+						Next: Partner &amp; Bank <i class="ti ti-arrow-right"></i>
+					</button>
+				</div>
+			</div>
+
+			<!-- STEP 2: Partner & Bank Details -->
+			<div class="orc-wizard-panel d-none" data-panel="2">
+				<div class="orc-wizard-hint">
+					<i class="ti ti-info-circle"></i>
+					<span>Selecting a <b>Sales Partner</b> automatically retrieves their Contact Person, Account Holder, and PAN Number from registered bank details.</span>
+				</div>
+				<div class="orc-section-label">Sales Partner &amp; Contact</div>
+				<div class="orc-form-grid">
+					<div class="orc-f" data-ctrl="sales_partner"></div>
+					<div class="orc-f" data-ctrl="contact_person"></div>
+				</div>
+
+				<div class="orc-section-label" style="margin-top:12px;">Bank &amp; Tax Information</div>
+				<div class="orc-form-grid">
+					<div class="orc-f" data-ctrl="account_holder"></div>
+					<div class="orc-f" data-ctrl="pan_number"></div>
+					<div class="orc-f" data-ctrl="balance_amount"></div>
+				</div>
+
+				<div class="orc-wizard-footer">
+					<button type="button" class="orc-btn orc-btn-ghost orc-wiz-prev" data-prev="1">
+						<i class="ti ti-arrow-left"></i> Previous
+					</button>
+					<button type="button" class="orc-btn orc-btn-primary orc-wiz-next" data-next="3">
+						Next: Items &amp; Totals <i class="ti ti-arrow-right"></i>
+					</button>
+				</div>
+			</div>
+
+			<!-- STEP 3: Items & Totals -->
+			<div class="orc-wizard-panel d-none" data-panel="3">
+				<div class="orc-section-label" style="display:flex;justify-content:space-between;align-items:center;">
+					<span>Items &amp; Commission</span>
+					<span class="orc-item-count-badge" id="orc-wiz-item-count" style="font-size:11.5px;color:var(--orc-ink-soft);font-weight:600;"></span>
+				</div>
+				<div class="orc-items-editor">
+					<table>
+						<thead>
+							<tr>
+								<th style="width:34%;">Item Code</th>
+								<th class="orc-num" style="width:10%;">Qty</th>
+								<th class="orc-num" style="width:16%;">Rate / Value</th>
+								<th style="width:18%;">Commission Type</th>
+								<th class="orc-num" style="width:18%;">Commission Amount</th>
+								<th style="width:36px;"></th>
+							</tr>
+						</thead>
+						<tbody id="orc-item-rows"></tbody>
+					</table>
+				</div>
+				<div class="orc-add-row" id="orc-add-row"><i class="ti ti-plus"></i> Add Row</div>
+
+				<div class="orc-section-label" style="margin-top:14px;">Summary &amp; Totals</div>
+				<div class="orc-totals-grid">
+					<div class="orc-f"><label>Total Qty</label><input id="f-total_qty" readonly value="0"></div>
+					<div class="orc-f"><label>Sub Total (₹)</label><input id="f-sub_total" readonly value="0.00"></div>
+					<div class="orc-f"><label>(-) TDS @ 2% (₹)</label><input id="f-tds_tax" readonly value="0.00"></div>
+					<div class="orc-f"><label>Grand Total (₹)</label><input id="f-grand_total" readonly value="0.00" class="orc-strong"></div>
+				</div>
+
+				<div class="orc-wizard-footer">
+					<button type="button" class="orc-btn orc-btn-ghost orc-wiz-prev" data-prev="2">
+						<i class="ti ti-arrow-left"></i> Previous
+					</button>
+					<div style="display:flex;gap:8px;">
+						<button type="button" class="orc-btn orc-btn-ghost orc-wiz-discard">Discard</button>
+						<button type="button" class="orc-btn orc-btn-primary" id="orc-f-save">
+							<i class="ti ti-device-floppy"></i> Save ORC
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>
+</div>
+ 
+</div>
+ 

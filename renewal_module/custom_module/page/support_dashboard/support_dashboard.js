@@ -47,95 +47,104 @@ class SupportDashboard {
         window.switchTab = _sdSwitchTab;
 
         this.setActiveSidebar();
+        this._user_manually_selected = false;
 
-        // Check dashboard permissions from backend asynchronously
+        // Initialize visual dashboard elements and charts immediately
+        if (window.buildHeatmap) window.buildHeatmap();
+        if (window.buildWeeklyBar) window.buildWeeklyBar();
+        if (window.buildMonthlyStack) window.buildMonthlyStack();
+        if (window.buildSLABreachBar) window.buildSLABreachBar();
+        if (window.buildTechDailyBar) window.buildTechDailyBar();
+
+        // Set default values for custom date inputs to current month
+        const todayDate = new Date();
+        const firstDay = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
+        const lastDay = new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0);
+        
+        const formatDate = (d) => {
+            const year = d.getFullYear();
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        };
+        
+        const dateFromEl = document.getElementById('date-from');
+        const dateToEl = document.getElementById('date-to');
+        if (dateFromEl) dateFromEl.value = formatDate(firstDay);
+        if (dateToEl) dateToEl.value = formatDate(lastDay);
+
+        // Initialize tab display inline
+        const lastTab = window.lastActiveTab || "overview";
+        ['overview','user', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
+            const panel = document.getElementById('tab-' + t);
+            if (panel) panel.style.display = t === lastTab ? '' : 'none';
+        });
+        document.querySelectorAll('.report-tabs .rtab').forEach(t => t.classList.remove('active'));
+        const activeTabEl = document.querySelector(`.report-tabs .rtab[data-tab-name="${lastTab}"]`);
+        if (activeTabEl) activeTabEl.classList.add('active');
+        if (lastTab === 'tech' || lastTab === 'user') {
+            $(".quick-filters, .date-range, .fb-label-period").hide();
+        } else {
+            $(".quick-filters, .date-range, .fb-label-period").show();
+        }
+        if (lastTab === 'user' && typeof window.updateUserTabKPIs === 'function') {
+            window.updateUserTabKPIs();
+        }
+
+        // Fast initial permission estimation from session roles to prevent layout jump
+        const is_manager_role = frappe.user_roles.includes("System Manager") || frappe.session.user === "Administrator";
+        if (!is_manager_role) {
+            $("#user-filter-container").prev(".fb-label").hide();
+            $("#user-filter-container").hide();
+            $('.report-tabs .rtab[data-tab-name="tech"]').hide();
+            $('#tech-workload-drill').hide();
+        }
+
+        // Immediately fire overview data fetch in parallel without waiting for permission roundtrip
+        const activeFilter = document.querySelector(".quick-filters .qf.active")?.getAttribute("data-filter-period") || "month";
+        window.setFilter(activeFilter);
+
+        // Fetch user permissions concurrently
+        this.fetch_permissions();
+    }
+
+    fetch_permissions() {
         frappe.call({
             method: "renewal_module.custom_module.page.support_dashboard.support_dashboard.get_dashboard_user_permissions",
             callback: (r) => {
-                const permissions = r.message || { is_manager: false, is_team_lead: false, teammates: [] };
-                this.is_manager = permissions.is_manager;
-                this.is_team_lead = permissions.is_team_lead;
-                this.teammates = permissions.teammates || [];
-
-                const can_manage = this.is_manager || this.is_team_lead;
-
-                if (!can_manage) {
-                    this.selected_user = frappe.session.user;
-                } else if (can_manage && (this.selected_user === undefined || this.selected_user === frappe.session.user)) {
-                    // For leads and managers, default to empty to show combined team view on load
-                    this.selected_user = "";
+                if (r.message) {
+                    this.apply_permissions(r.message);
                 }
-
-                if (can_manage) {
-                    // Render User filter dropdown in custom filter bar
-                    $("#user-filter-container").prev(".fb-label").show();
-                    $("#user-filter-container").show();
-                    this.render_user_filter();
-                    
-                    // Show "Technician Performance" tab header & drill-in link
-                    $('.report-tabs .rtab[data-tab-name="tech"]').show();
-                    $('#tech-workload-drill').show();
-                } else {
-                    // Hide User filter label and container
-                    $("#user-filter-container").prev(".fb-label").hide();
-                    $("#user-filter-container").hide();
-                    this.selected_user = frappe.session.user;
-
-                    // Hide "Technician Performance" tab header & drill-in link
-                    $('.report-tabs .rtab[data-tab-name="tech"]').hide();
-                    $('#tech-workload-drill').hide();
-                }
-
-                // Initialize visual dashboard elements and charts
-                if (window.buildHeatmap) window.buildHeatmap();
-                if (window.buildWeeklyBar) window.buildWeeklyBar();
-                if (window.buildMonthlyStack) window.buildMonthlyStack();
-                if (window.buildSLABreachBar) window.buildSLABreachBar();
-                if (window.buildTechDailyBar) window.buildTechDailyBar();
-
-                // Set default values for custom date inputs to current month
-                const todayDate = new Date();
-                const firstDay = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
-                const lastDay = new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0);
-                
-                const formatDate = (d) => {
-                    const year = d.getFullYear();
-                    const month = String(d.getMonth() + 1).padStart(2, '0');
-                    const day = String(d.getDate()).padStart(2, '0');
-                    return `${year}-${month}-${day}`;
-                };
-                
-                const dateFromEl = document.getElementById('date-from');
-                const dateToEl = document.getElementById('date-to');
-                if (dateFromEl) dateFromEl.value = formatDate(firstDay);
-                if (dateToEl) dateToEl.value = formatDate(lastDay);
-
-                // Initialize tab display inline (avoid calling window.switchTab which may be
-                // overwritten by ticket_list.js when navigating back from that page).
-                const lastTab = window.lastActiveTab || "overview";
-                ['overview','user', 'volume', 'sla', 'tech', 'resolution'].forEach(t => {
-                    const panel = document.getElementById('tab-' + t);
-                    if (panel) panel.style.display = t === lastTab ? '' : 'none';
-                });
-                document.querySelectorAll('.report-tabs .rtab').forEach(t => t.classList.remove('active'));
-                const activeTabEl = document.querySelector(`.report-tabs .rtab[data-tab-name="${lastTab}"]`);
-                if (activeTabEl) activeTabEl.classList.add('active');
-                // Show/hide date/period filters based on restored tab
-                if (lastTab === 'tech' || lastTab === 'user') {
-                    $(".quick-filters, .date-range, .fb-label-period").hide();
-                } else {
-                    $(".quick-filters, .date-range, .fb-label-period").show();
-                }
-                // If restoring user tab, refresh its KPIs
-                if (lastTab === 'user' && typeof window.updateUserTabKPIs === 'function') {
-                    window.updateUserTabKPIs();
-                }
-
-                // Load the active filter period dynamically from backend
-                const activeFilter = document.querySelector(".quick-filters .qf.active")?.getAttribute("data-filter-period") || "month";
-                window.setFilter(activeFilter);
             }
         });
+    }
+
+    apply_permissions(permissions) {
+        if (!permissions) return;
+        this.is_manager = permissions.is_manager;
+        this.is_team_lead = permissions.is_team_lead;
+        this.teammates = permissions.teammates || [];
+
+        const can_manage = this.is_manager || this.is_team_lead;
+
+        if (!can_manage) {
+            this.selected_user = frappe.session.user;
+            $("#user-filter-container").prev(".fb-label").hide();
+            $("#user-filter-container").hide();
+            $('.report-tabs .rtab[data-tab-name="tech"]').hide();
+            $('#tech-workload-drill').hide();
+        } else {
+            if (!this._user_manually_selected && (this.selected_user === undefined || this.selected_user === frappe.session.user)) {
+                this.selected_user = "";
+            }
+            $("#user-filter-container").prev(".fb-label").show();
+            $("#user-filter-container").show();
+            if (!this.user_field) {
+                this.render_user_filter();
+            }
+            $('.report-tabs .rtab[data-tab-name="tech"]').show();
+            $('#tech-workload-drill').show();
+        }
     }
 
     render_user_filter() {
@@ -157,6 +166,7 @@ class SupportDashboard {
                     };
                 },
                 change: () => {
+                    this._user_manually_selected = true;
                     this.selected_user = this.user_field.get_value() || "";
                     const activeTab = $(".report-tabs .rtab.active").attr("data-tab-name");
                     if (activeTab === 'user') {
@@ -1027,7 +1037,7 @@ window.updateRecentSLABreaches = function(breachedTickets) {
         
         tbody.innerHTML += `
             <tr>
-                <td><span style="color:var(--ac);font-weight:700;">${issue.name}</span></td>
+                <td><span style="color:var(--ac);font-weight:700;"><a href="/app/ticket-list/${issue.name}">${issue.name}</a></span></td>
                 <td>${issue.customer || ''}</td>
                 <td>${issue.category}</td>
                 <td><span class="bdg ${pColorClass}">${issue.priority}</span></td>
@@ -1311,6 +1321,11 @@ window.updateOverviewDashboard = function (data) {
     
     // Save last received data globally to allow re-drawing on tab switches
     window.lastDashboardData = data;
+
+    // Apply embedded user permissions if present
+    if (data.permissions && frappe.support_dashboard_page) {
+        frappe.support_dashboard_page.apply_permissions(data.permissions);
+    }
     
     const period = $(".quick-filters .qf.active").attr("data-filter-period") || "month";
     const catSub = document.getElementById('category-sub-label');

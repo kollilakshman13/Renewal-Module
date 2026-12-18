@@ -384,33 +384,33 @@ def make_supplier_quotation_from_opportunity(source_name, target_doc=None):
 
 @frappe.whitelist()
 def get_enabled_users():
-	"""
-	Get list of enabled users with their details.
-	This method bypasses direct User doctype access by using the database query.
-	Returns users who are enabled and have valid email addresses.
-	"""
-	try:
-		# Query the database directly to get users, bypassing permission checks
-		users = frappe.db.get_list(
-			"User",
-			filters={"enabled": 1},
-			fields=["name", "email", "full_name"],
-			order_by="full_name asc",
+    """
+    Get list of enabled users with their details.
+    This method bypasses direct User doctype access by using the database query.
+    Returns users who are enabled and have valid email addresses.
+    """
+    try:
+        # Query the database directly to get users, bypassing permission checks
+        users = frappe.db.get_list(
+            "User",
+            filters={"enabled": 1},
+            fields=["name", "email", "full_name"],
+            order_by="full_name asc",
             ignore_permissions=True
-		)
-		
-		# Format the response
-		return [
-			{
-				"name": u.get("full_name") or u.get("name"),
-				"email": u.get("email") or u.get("name"),
-				"user_id": u.get("name")
-			}
-			for u in users
-		]
-	except Exception as e:
-		frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
-		return []
+        )
+        
+        # Format the response
+        return [
+            {
+                "name": u.get("full_name") or u.get("name"),
+                "email": u.get("email") or u.get("name"),
+                "user_id": u.get("name")
+            }
+            for u in users
+        ]
+    except Exception as e:
+        frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
+        return []
 
 
 @frappe.whitelist()

@@ -103,7 +103,7 @@ def get_demo_count(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    #columns = get_columns()	
+    #columns = get_columns()    
     data = get_data(filters_data)
     list_opp = []
     count =0

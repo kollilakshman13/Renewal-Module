@@ -1,0 +1,161 @@
+<div class="oi-page">
+  <div class="oi-header">
+    <div>
+      <h1 id="oi-title">Opportunity Insights</h1>
+      <div class="oi-sub" id="oi-subtitle">Full report</div>
+    </div>
+    <div class="oi-summary" id="oi-summary"></div>
+  </div>
+
+  <div class="oi-filter-bar">
+    <div class="oi-filter-item">
+      <label>Based On</label>
+      <select id="oi-based-on" class="oi-select">
+        <option value="expected">Expected Date</option>
+        <option value="creation">Creation Date</option>
+      </select>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Timespan</label>
+      <select id="oi-timespan" class="oi-select">
+        <option value="">All / As linked</option>
+        <option value="last year">Last Year</option>
+        <option value="last 6 months">Last 6 Months</option>
+        <option value="last quarter">Last Quarter</option>
+        <option value="last month">Last Month</option>
+        <option value="last week">Last Week</option>
+        <option value="this week">This Week</option>
+        <option value="this month" selected>This Month</option>
+        <option value="this quarter">This Quarter</option>
+        <option value="this year">This Year</option>
+        <option value="next week">Next Week</option>
+        <option value="next month">Next Month</option>
+        <option value="next quarter">Next Quarter</option>
+        <option value="next 6 months">Next 6 Months</option>
+        <option value="custom">Custom Range</option>
+      </select>
+    </div>
+
+    <div class="oi-filter-item oi-custom-range" id="oi-custom-range-wrap" style="display:none;">
+      <div class="oi-filter-item">
+        <label>From</label>
+        <input type="date" id="oi-custom-from" class="oi-select">
+      </div>
+      <div class="oi-filter-item">
+        <label>To</label>
+        <input type="date" id="oi-custom-to" class="oi-select">
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Party</label>
+      <div class="omd-multiselect" id="oi-party-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-party-ms-btn">
+          <span class="omd-multiselect-label">All Parties</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-party-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Sales Person</label>
+      <div class="omd-multiselect" id="oi-sp-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-sp-ms-btn">
+          <span class="omd-multiselect-label">All Sales Persons</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-sp-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Brand</label>
+      <div class="omd-multiselect" id="oi-brand-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-brand-ms-btn">
+          <span class="omd-multiselect-label">All Brands</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-brand-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Item Group</label>
+      <div class="omd-multiselect" id="oi-ig-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-ig-ms-btn">
+          <span class="omd-multiselect-label">All Item Groups</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-ig-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Opportunity Type</label>
+      <div class="omd-multiselect" id="oi-ot-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-ot-ms-btn">
+          <span class="omd-multiselect-label">All Types</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-ot-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Sales Stage</label>
+      <div class="omd-multiselect" id="oi-stage-ms">
+        <button type="button" class="omd-multiselect-btn" id="oi-stage-ms-btn">
+          <span class="omd-multiselect-label">All Stages</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="oi-stage-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="oi-filter-item">
+      <label>Forecast</label>
+      <select id="oi-forecast" class="oi-select">
+        <option value="" selected>None</option>
+        <option value="Include">Include</option>
+        <option value="Exclude">Exclude</option>
+      </select>
+    </div>
+
+    <button type="button" class="oi-clear-btn" id="oi-clear-filters" title="Clear all filters"><i class="ti ti-filter-off"></i></button>
+
+  </div>
+
+  <div class="oi-summary-cards" id="oi-summary-cards">
+    <div class="oi-card">
+      <div class="oi-card-label">Selling Amount</div>
+      <div class="oi-card-value oi-card-selling" id="oi-card-selling">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Buying Amount</div>
+      <div class="oi-card-value oi-card-buying" id="oi-card-buying">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">ORC Amount</div>
+      <div class="oi-card-value oi-card-orc" id="oi-card-orc">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Profit</div>
+      <div class="oi-card-value oi-card-margin" id="oi-card-margin">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Net Profit</div>
+      <div class="oi-card-value oi-card-net-profit" id="oi-card-net-profit">₹0</div>
+    </div>
+  </div>
+
+  <div class="oi-tab-bar" id="oi-tab-bar">
+    <button class="oi-tab active" data-group-by="customer">Customer</button>
+    <button class="oi-tab" data-group-by="brand">Brand</button>
+    <button class="oi-tab" data-group-by="sales_stage">Sales Stage</button>
+  </div>
+
+  <div class="oi-groups" id="oi-groups"></div>
+  <div class="oi-pagination" id="oi-pagination"></div>
+</div>

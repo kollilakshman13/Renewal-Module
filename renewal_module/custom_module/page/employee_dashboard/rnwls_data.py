@@ -29,7 +29,7 @@ def get_rnwls_count_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -59,7 +59,7 @@ def get_rnwls_amount_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     sum =0.0
@@ -89,7 +89,7 @@ def get_rnwls_count_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -120,7 +120,7 @@ def get_rnwls_amount_tm(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     sum =0.0

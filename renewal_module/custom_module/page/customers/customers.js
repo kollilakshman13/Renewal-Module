@@ -2504,7 +2504,7 @@ class customersPage {
 		const statusCounts = data.status_counts || {};
 		const expiringSoonCount = data.expiring_soon_count || 0;
 		const totalCount = data.total_count || 0;
-		
+
 		// Update metric counts at the top
 		section.querySelector(".active-renewals-count").textContent = statusCounts["Active"] || 0;
 		section.querySelector(".expiring-soon-count").textContent = expiringSoonCount;
@@ -2516,7 +2516,7 @@ class customersPage {
 
 		// Get all renewals from new data structure
 		const allRenewalsData = data.all_renewals || [];
-		
+
 		// Status configuration with colors and labels
 		const statusConfig = {
 			"New Opp": { label: "New Opportunity", color: "#3498db", bg: "#d1ecf1" },
@@ -2535,13 +2535,13 @@ class customersPage {
 			"Out Of Business": { label: "Out Of Business", color: "#34495e", bg: "#d5d8dc" },
 			"Product Changed": { label: "Product Changed", color: "#e67e22", bg: "#fdebd0" }
 		};
-		
+
 		// Process all renewals with computed status
 		let allRenewals = allRenewalsData.map(r => {
 			const config = statusConfig[r.status] || { label: r.status, color: "#6c757d", bg: "#e9ecef" };
 			let displayStatus = r.status;
 			let statusColor = config.color;
-			
+
 			// Override for computed expiring/expired status
 			if (r.computed_status === "expiring") {
 				displayStatus = "Expiring Soon";
@@ -2550,7 +2550,7 @@ class customersPage {
 				displayStatus = "Expired";
 				statusColor = "#e74c3c";
 			}
-			
+
 			return {
 				...r,
 				status_label: displayStatus,
@@ -2576,13 +2576,13 @@ class customersPage {
 		const newOppRenewals = allRenewals.filter(r => r.status === 'New Opp');
 		const renewedRenewals = allRenewals.filter(r => r.status === 'Renewed');
 		const otherRenewals = allRenewals.filter(r => !['Active', 'New Opp', 'Renewed'].includes(r.status) && r.computed_status !== 'expiring');
-		
+
 		// Build status cards HTML for all statuses with count > 0
 		let statusCardsHtml = '';
 		const activeStatuses = Object.entries(statusCounts)
 			.filter(([status, count]) => count > 0)
 			.sort((a, b) => b[1] - a[1]); // Sort by count descending
-		
+
 		// Create status filter buttons
 		let filterTabsHtml = `
 			<button class="renewal-filter-btn active" data-filter="all" style="padding: 6px 14px; border: 1px solid #e9ecef; background: #667eea; color: white; border-radius: 20px; cursor: pointer; font-size: 12px; font-weight: 500;">
@@ -2604,10 +2604,10 @@ class customersPage {
 				Others (${otherRenewals.length})
 			</button>
 		`;
-		
+
 		// Build the HTML
 		let renewalsHtml = '';
-		
+
 		if (totalCount === 0) {
 			renewalsHtml = `
 				<div class="renewal-empty-state" style="text-align: center; padding: 30px; color: #6c757d;">
@@ -2670,7 +2670,7 @@ class customersPage {
 			{ key: "Others", label: "Others", icon: "fa-ellipsis-h", color: "#6c757d", bg: "#f1f3f5" },
 			{ key: "Expired", label: "Expired", icon: "fa-calendar-times-o", color: "#e74c3c", bg: "#fadbd8" }
 		];
-		
+
 		let metricsCardsHtml = '';
 		keyStatuses.forEach(ks => {
 			const count = ks.key === "Expired" ? expiringRenewals.filter(r => r.computed_status === 'expired').length : ks.key === "Others" ? otherRenewals.length : statusCounts[ks.key] || 0;
@@ -2686,7 +2686,7 @@ class customersPage {
 				`;
 			}
 		});
-		
+
 		// Add expiring soon card
 		metricsCardsHtml += `
 			<div class="renewal-metric-card" style="background: linear-gradient(135deg, #fef3cd 0%, #fff3cd 100%); padding: 15px; border-radius: 10px; border-left: 4px solid #f39c12;">
@@ -2711,7 +2711,7 @@ class customersPage {
 
 		// Add click handlers for filter tabs
 		this.bindRenewalFilterEvents(content, allRenewals, customer_id);
-		
+
 		// Add click handlers for renewal items
 		content.querySelectorAll(".renewal-table-row").forEach(row => {
 			row.addEventListener("click", (e) => {
@@ -2728,18 +2728,18 @@ class customersPage {
 
 	// Helper method for table row HTML
 	getRenewalTableRowHtml(renewal, customer_id) {
-		const daysLeftText = renewal.days_left !== null 
+		const daysLeftText = renewal.days_left !== null
 			? (renewal.days_left <= 0 ? 'Expired' : `${renewal.days_left}`)
 			: '-';
-		
+
 		const daysLeftClass = renewal.days_left !== null
 			? (renewal.days_left <= 0 ? 'text-danger' : renewal.days_left <= 30 ? 'text-warning' : 'text-success')
 			: '';
-		
+
 		const startDate = renewal.start_date ? this.formatDate(renewal.start_date) : '-';
 		const endDate = renewal.end_date ? this.formatDate(renewal.end_date) : '-';
 		const statusText = renewal.status_label || renewal.status || '-';
-		
+
 		return `
 			<div class="renewal-table-row" data-renewal-id="${renewal.renewal_id}" 
 				 style="display: grid; grid-template-columns: minmax(220px, 2.2fr) minmax(140px, 1.1fr) minmax(120px, 1fr) minmax(120px, 1fr) minmax(110px, 0.9fr); gap: 10px; padding: 12px; border-bottom: 1px solid #f0f0f0; align-items: center; transition: background 0.2s;"
@@ -2767,7 +2767,7 @@ class customersPage {
 		if (tableShell) {
 			tableShell.classList.add("renewal-table-scroll");
 		}
-		
+
 		filterBtns.forEach(btn => {
 			btn.addEventListener("click", () => {
 				// Update active state
@@ -2779,11 +2779,11 @@ class customersPage {
 				btn.classList.add("active");
 				btn.style.background = "#667eea";
 				btn.style.color = "white";
-				
+
 				// Filter renewals
 				const filter = btn.dataset.filter;
 				let filteredRenewals = allRenewals;
-				
+
 				if (filter === 'expiring') {
 					filteredRenewals = allRenewals.filter(r => r.computed_status === 'expiring');
 				} else if (filter === 'Active') {
@@ -2800,10 +2800,10 @@ class customersPage {
 					// Filter by other status values
 					filteredRenewals = allRenewals.filter(r => r.status === filter);
 				}
-				
+
 				// Re-render list
 				listContainer.innerHTML = filteredRenewals.map(r => this.getRenewalTableRowHtml(r, customer_id)).join('');
-				
+
 				// Add click handlers to new rows
 				listContainer.querySelectorAll(".renewal-table-row").forEach(row => {
 					row.addEventListener("click", (e) => {
@@ -2959,7 +2959,7 @@ class customersPage {
 			// Determine the correct URL for the doctype
 			let doctypeUrl = doctype.toLowerCase().replace(/ /g, '-');
 			if (doctype === "Opportunity") {
-				doctypeUrl = "opp-list";
+				doctypeUrl = "opportunity-list";
 			}
 			if (doctype === "Quotation") {
 				doctypeUrl = "quote-list";
@@ -3129,7 +3129,7 @@ class customersPage {
 					// 	return;
 					// }
 					const filterConfig = {
-						"Opportunity": { customRoute: "opp-list" },
+						"Opportunity": { customRoute: "opportunity-list" },
 						"Quotation": { customRoute: "quote-list" },
 						// "Opportunity": { customRoute: "opportunity" },
 						// "Quotation": { customRoute: "quotation" },
@@ -3146,7 +3146,7 @@ class customersPage {
 						let url = `/app/${config.customRoute}/new`;
 						// Pass customer context to supported new forms
 						if (["Issue", "Opportunity", "Quotation", "Call List", "Sales Order", "Sales Invoice", "Customer Order Form", "Renewal List"].includes(dataType) && customer_id) {
-						//if (["Issue", "Quotation", "Call List", "Sales Order", "Sales Invoice", "Customer Order Form", "Renewal List"].includes(dataType) && customer_id) {
+							//if (["Issue", "Quotation", "Call List", "Sales Order", "Sales Invoice", "Customer Order Form", "Renewal List"].includes(dataType) && customer_id) {
 							const encodedCustomer = encodeURIComponent(customer_id);
 							const params = [
 								`customer=${encodedCustomer}`,
@@ -4952,7 +4952,7 @@ class customersPage {
 			"Opportunity": {
 				doctype: "Opportunity",
 				fieldname: "party_name",
-				customRoute: "opp-list"
+				customRoute: "opportunity-list"
 				//customRoute: "opportunity"
 			},
 			"Quotation": {

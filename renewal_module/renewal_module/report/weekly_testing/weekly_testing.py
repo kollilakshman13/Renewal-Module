@@ -8,33 +8,33 @@ from frappe import _
 from datetime import datetime
 from dateutil import relativedelta
 from renewal_module.renewal_module.report.overall_sales_report.overall_sales_report import (
-	get_data,
+    get_data,
 )
 from erpnext.accounts.utils import get_fiscal_year
 
 
 def execute(filters=None):
-	data = []
-	session_user = frappe.session.user
-	sales_data = get_data(filters)
-	# if session_user == "Administrator":
+    data = []
+    session_user = frappe.session.user
+    sales_data = get_data(filters)
+    # if session_user == "Administrator":
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(session_user)))
-	columns, rows = get_columns(), get_target_data(filters, sales_data)
-	# frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(rows)))
+    columns, rows = get_columns(), get_target_data(filters, sales_data)
+    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(rows)))
 
-	if not rows:
-		return columns, data
+    if not rows:
+        return columns, data
 
 
-	for key, value in rows.items():
-		# frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(key)))
-		# frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(value)))
-		value.update({"sales_person": key[0], "category_type": key[1], "category":key[2],"target_uom":key[3]})
+    for key, value in rows.items():
+        # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(key)))
+        # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(value)))
+        value.update({"sales_person": key[0], "category_type": key[1], "category":key[2],"target_uom":key[3]})
 
-		data.append(value)
+        data.append(value)
 
-	currency = filters.presentation_currency or frappe.get_cached_value(
-		"Company", filters.company, "default_currency"
+    currency = filters.presentation_currency or frappe.get_cached_value(
+        "Company", filters.company, "default_currency"
     )
 
     # report_summary = get_report_summary(filters,columns, currency, data)
@@ -43,76 +43,76 @@ def execute(filters=None):
     # chart = get_chart_data(filters, columns, data)
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(chart)))
 
-	return columns, data
+    return columns, data
 
 def get_columns():
-	columns = [
-		{
-			"fieldname":"sales_person",
-			"label":_("Sales Person"),
-			"fieldtype":"Link",
-			"options":"Sales Person",
-			"width":180
-		},
-		{
-			"fieldname":"category_type",
-			"label":_("Category Type"),
-			"fieldtype":"Data",
-			"width":130
-		},
-		{
-			"fieldname":"category",
-			"label":_("Category"),
-			"fieldtype":"Data",
-			"width":130
-		},
-        
-		{
-			"label": _("Target UOM"),
-			"fieldname": "target_uom",
-			"fieldtype": "Data",
-			"width": 100,
-		},
+    columns = [
         {
-			"fieldname":"topline_target",
-		    "label":_("Topline Target"),
-		    "fieldtype": "Data",	    
-			"width":180
-		},
+            "fieldname":"sales_person",
+            "label":_("Sales Person"),
+            "fieldtype":"Link",
+            "options":"Sales Person",
+            "width":180
+        },
         {
-			"fieldname":"bottomline_target",
-		    "label":_("Bottomline Target"),
-		    "fieldtype": "Data",	    
-			"width":180
-		},
-		
-		# {
-		# 	"fieldname":"target_value",
-		#     "label":_("Target Value"),
-		#     "fieldtype": "Float",		    
-		# 	"width":180
-		# },
-		
-		
-		{
-			"fieldname":"achieved_value",
-		    "label":_("Achieved Value"),
-		    "fieldtype": "Float",
-			"width":150
-		},
-		
-		
-		{
-			"fieldname":"shortfall",
-		    "label":_("Shortfall"),
-		    "fieldtype": "Float",
-			"width":150
-		},
+            "fieldname":"category_type",
+            "label":_("Category Type"),
+            "fieldtype":"Data",
+            "width":130
+        },
+        {
+            "fieldname":"category",
+            "label":_("Category"),
+            "fieldtype":"Data",
+            "width":130
+        },
         
-		
-		
-	]
-	return columns
+        {
+            "label": _("Target UOM"),
+            "fieldname": "target_uom",
+            "fieldtype": "Data",
+            "width": 100,
+        },
+        {
+            "fieldname":"topline_target",
+            "label":_("Topline Target"),
+            "fieldtype": "Data",        
+            "width":180
+        },
+        {
+            "fieldname":"bottomline_target",
+            "label":_("Bottomline Target"),
+            "fieldtype": "Data",        
+            "width":180
+        },
+        
+        # {
+        #   "fieldname":"target_value",
+        #     "label":_("Target Value"),
+        #     "fieldtype": "Float",         
+        #   "width":180
+        # },
+        
+        
+        {
+            "fieldname":"achieved_value",
+            "label":_("Achieved Value"),
+            "fieldtype": "Float",
+            "width":150
+        },
+        
+        
+        {
+            "fieldname":"shortfall",
+            "label":_("Shortfall"),
+            "fieldtype": "Float",
+            "width":150
+        },
+        
+        
+        
+    ]
+    return columns
 
 def get_target_data(filters, sales_data):
     sales_users_data = get_parents_data(filters, "Sales Person")
@@ -133,9 +133,9 @@ def get_target_data(filters, sales_data):
         if d.category_type == "Item Group" and d.category:
             sales_user_wise_item_groups[d.parent].append(d.category)
             # sales_user_wise_item_groups[d.parent].append(d.custom_brand)
-			
+            
         if d.category_type == "Brand" and d.category:
-            sales_user_wise_brand[d.parent].append(d.category)	
+            sales_user_wise_brand[d.parent].append(d.category)  
 
     date_field = "transaction_date"
 
@@ -177,7 +177,7 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
 
     if datetime.date(datetime.strptime(filters.get("from_date"),"%Y-%m-%d"))>= fiscal_year.year_start_date and datetime.date(datetime.strptime(filters.get("to_date"),"%Y-%m-%d")) <= fiscal_year.year_end_date:
         for d in sales_users_data:
-	        # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_user_wise_item_groups.get(d.parent))))
+            # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_user_wise_item_groups.get(d.parent))))
             key = (d.parent, d.category_type, d.category, d.target_uom)
 
             if key not in rows:
@@ -218,7 +218,7 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
                 elif (
                     r.sales_person == d.parent
                     and (r.brand not in sales_user_wise_brand.get(d.parent))
-				    and (r.item_group not in sales_user_wise_item_groups.get(d.parent))
+                    and (r.item_group not in sales_user_wise_item_groups.get(d.parent))
                     and (d.category_type == "Other" )
                 ):
                     if d.target_uom == "Qty":

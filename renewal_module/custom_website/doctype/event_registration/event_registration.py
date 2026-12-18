@@ -9,14 +9,14 @@ import datetime
 import textwrap
 
 class EventRegistration(Document):
-	pass
+    pass
 
 
 
 def email_on_approval(doc, method):
     frappe.msgprint("approval function trigger")
     frappe.msgprint(f"current workflow state:'{doc.workflow_state}'")
-	
+    
     if doc.workflow_state == "Approved by sales user":
         send_approval_email(doc)
 

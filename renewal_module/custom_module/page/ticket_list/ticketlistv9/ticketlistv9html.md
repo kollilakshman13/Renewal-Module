@@ -142,11 +142,6 @@
                   </div>
                 </div>
 
-                <select id="filterTicketType" class="control-select placeholder" data-table-range-filter="ticket_type">
-                  <option value="">ticket type</option>
-                  <option value="Internal">Internal</option>
-                  <option value="External">External</option>
-                </select>
               </div>
               <div class="right-controls" style="display: flex; align-items: center; gap: 10px;">
                 <div class="dropdown" id="ticket-saved-filters-dropdown" style="display: inline-block;">

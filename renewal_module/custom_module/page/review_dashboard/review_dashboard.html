@@ -1,0 +1,106 @@
+<div class="pg">
+	<div class="crumb">
+		<span>‹ {{ __("Opportunities") }} › <b>{{ __("Review Dashboard") }}</b></span>
+	</div>
+
+	<section class="card head">
+		<div class="who">
+			<span class="mono" id="mono">All</span>
+			<div>
+				<h1 id="hName">{{ __("Whole team") }}</h1>
+				<p id="hSub"></p>
+			</div>
+		</div>
+		<div class="pctrl rf-bar" id="rfBar">
+			<div class="rf-f"><label>{{ __("Period") }}</label>
+				<div class="rf-pnav">
+					<button type="button" class="rf-step" id="pPrev" aria-label="{{ __("Previous period") }}" title="{{ __("Previous period") }}">‹</button>
+					<button type="button" class="rf-in" data-rf="period"></button>
+					<button type="button" class="rf-step" id="pNext" aria-label="{{ __("Next period") }}" title="{{ __("Next period") }}">›</button>
+				</div>
+			</div>
+			<div class="rf-f rf-cdate" style="display:none"><label>{{ __("From") }}</label><div class="rf-date" data-date="s"></div></div>
+			<div class="rf-f rf-cdate" style="display:none"><label>{{ __("To") }}</label><div class="rf-date" data-date="e"></div></div>
+			<div class="rf-f"><label>{{ __("Item group") }}</label><button type="button" class="rf-in" data-rf="group"></button></div>
+			<div class="rf-f"><label>{{ __("Brand") }}</label><button type="button" class="rf-in" data-rf="brand"></button></div>
+			<div class="rf-f"><label>{{ __("Territory") }}</label><button type="button" class="rf-in" data-rf="terr"></button></div>
+			<button type="button" class="rf-reset" id="rfReset" disabled title="{{ __("Back to this week, all item groups, brands and territories") }}">⟲ {{ __("Reset") }}</button>
+		</div>
+	</section>
+
+<!-- CHANGE 1 · In the Team section, add the #people line between </div> of team-h and <div class="prog-top">.
+     The section becomes: -->
+	<section class="card team">
+		<div class="team-h">
+			<h3>{{ __("Team") }}</h3>
+			<p id="teamSub">{{ __("Review one person at a time") }}</p>
+		</div>
+		<div class="people tm" id="people"><div class="empty">{{ __("Loading team…") }}</div></div>
+		<div class="prog-top">
+			<small>{{ __("Meeting progress") }}</small>
+			<b class="num" id="progLbl"></b>
+			<div class="prog"><span id="progBar" style="width:0"></span></div>
+			<span id="nextUp"></span>
+		</div>
+	</section>
+
+<!-- CHANGE 2 · Add this just before the LAST </div> of the file (the one that closes <div class="pg">) -->
+	<div class="tm-ov" id="tmOv">
+		<div class="tm-pn">
+			<div class="tm-ph">
+				<b>{{ __("All people") }}</b>
+				<div class="tm-f" id="tmF"></div>
+				<input type="search" id="tmQ" placeholder="{{ __("Search person") }}">
+				<button type="button" class="tm-x" id="tmX" aria-label="Close">×</button>
+			</div>
+			<div class="tm-pg" id="tmPg"></div>
+		</div>
+	</div>
+
+  	<section class="tiles" id="tiles"></section>
+    	<section class="card clo" id="clo"></section>
+      	<section class="card fun" id="fun"></section>
+  
+  	<div class="dims">
+		<section class="card dim" id="dimBrand"></section>
+		<section class="card dim" id="dimGroup"></section>
+	</div>   
+  
+  	<section class="card perf" id="perf"></section>
+
+
+    	<div class="row2">
+		<section class="card">
+			<div class="ch"><div><h3 id="lwTitle"></h3><p id="lwSub"></p></div></div>
+			<div class="lw-sum" id="lwSum"></div>
+			<div class="lw" id="lw"></div>
+		</section>
+		<section class="card">
+			<div class="ch"><div><h3>{{ __("Why dates moved") }}</h3><p id="rsSub"></p></div></div>
+			<div class="reasons" id="reasons"></div>
+		</section>
+	</div>
+
+    	<section class="card">
+		<div class="ch">
+			<div><h3>{{ __("Slip map") }}</h3><p id="mapSub"></p></div>
+			<div class="legend">
+				<span><i style="background:var(--accent)"></i>{{ __("First commit") }}</span>
+				<span><i style="background:var(--warn)"></i>{{ __("Pushed") }}</span>
+				<span><i style="background:var(--good)"></i>{{ __("Won") }}</span>
+				<span><i style="background:var(--bad)"></i>{{ __("Lost / Dead") }}</span>
+			</div>
+		</div>
+		<div class="map-wrap"><div class="map" id="map"></div></div>
+		<div class="map-note" id="mapNote"></div>
+	</section>
+
+	<!-- Tiles, closures, stage check, brand charts, target, performance and slip map are added in the next parts -->
+	<div class="cols">
+		
+			<section class="card">
+				<div class="empty" id="opdPlaceholder"></div>
+			</section>
+		
+	</div>
+</div>

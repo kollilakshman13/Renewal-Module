@@ -1,0 +1,44 @@
+<!-- renewal_module/custom_module/page/saleiq_people/saleiq_people.html -->
+<!-- Page layout only. The JS fills the tree, the details panel and the popup. Do not use single quotes in this file. -->
+<div class="ppl-wrap">
+    <div class="ppl-head">
+        <div class="ppl-head-text">
+            <div class="ppl-crumb">Settings › People</div>
+            <h2 class="ppl-title">People</h2>
+            <p class="ppl-sub">A page over your existing <b>Employee</b> and <b>Sales Person</b> records. Set each
+                person&#39;s designation and whom they report to.
+
+                For sales staff the Sales Person tree is kept in step. Login roles come from the designation. <span
+                    class="ppl-count-txt">(<span class="ppl-count">0</span> people)</span></p>
+        </div>
+        <button type="button" class="ppl-b ppl-b-blue ppl-b-lg ppl-btn-add">+ Add person</button>
+    </div>
+
+    <div class="ppl-body">
+        <section class="ppl-card ppl-list" aria-label="People">
+            <div class="ppl-tools">
+                <span class="ppl-tools-lb">Category</span>
+                <div class="ppl-filters"></div>
+                <span class="ppl-spacer"></span>
+                <input class="ppl-search" type="search" placeholder="Search name or designation"
+                    aria-label="Search people">
+                <div class="ppl-views" role="group" aria-label="View">
+                    <button type="button" class="ppl-view on" data-view="tree">Tree</button>
+                    <button type="button" class="ppl-view" data-view="table">Table</button>
+                </div>
+            </div>
+            <div class="ppl-drop-top">Drop here: reports to no one</div>
+            <div class="ppl-rows">
+                <div class="ppl-empty">Loading people…</div>
+            </div>
+            <div class="ppl-foot-hint">Drag a person onto someone else to change whom they report to. This updates
+                Employee → Reports to and, for sales staff, Sales Person → Parent.</div>
+        </section>
+
+        <aside class="ppl-card ppl-detail" aria-label="Person details"></aside>
+    </div>
+
+    <div class="ppl-modal-bg">
+        <div class="ppl-modal" role="dialog" aria-modal="true" aria-label="Person form"></div>
+    </div>
+</div>

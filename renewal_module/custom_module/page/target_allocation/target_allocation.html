@@ -1,0 +1,42 @@
+<!-- Target allocation page — layout from the approved prototype. Filled by target_allocation.js -->
+<div class="stg-wrap">
+<nav class="pg-nav"><div class="tgb-in"><b><i class="ti ti-target-arrow"></i>SaleIQ · Sales Targets</b><div class="pg-tabs" id="pg-tabs"><button data-pg="tree" class="on"><i class="ti ti-binary-tree-2"></i>Target tree</button><button data-pg="list"><i class="ti ti-list-details"></i>Target list</button></div></div></nav>
+<header class="tgb-hero"><div class="tgb-in">
+  <div class="tgb-top">
+    <div><h1><i class="ti ti-map-pin-2"></i>Target tree</h1><p>Targets by sales person and brand · <span id="tgb-fylbl"></span> · <span id="tgb-unitlbl">Values in ₹ Lakhs</span></p></div>
+    <div class="tgb-acts">
+      <select class="tgb-sel" id="tgb-fy"></select>
+      <button class="tgb-btn ghost" data-act="org"><i class="ti ti-building"></i>Company target</button><button class="tgb-btn ghost" data-act="addp"><i class="ti ti-user-plus"></i>Add person</button><button class="tgb-btn ghost" data-act="copy"><i class="ti ti-copy"></i>Copy last FY</button>
+      <button class="tgb-btn pri" data-act="new"><i class="ti ti-plus"></i>Assign target</button>
+    </div>
+  </div>
+  <div class="tgb-types" id="tgb-types">
+    <button data-type="top" class="on"><i class="ti ti-currency-rupee"></i><span><b>Topline</b><small>Revenue / order value</small></span></button>
+    <button data-type="bot"><i class="ti ti-chart-pie"></i><span><b>Bottom line</b><small>Gross margin</small></span></button>
+    <button data-type="act"><i class="ti ti-activity"></i><span><b>Activity</b><small>Calls, meetings, demos</small></span></button>
+  </div>
+  <div class="tgb-kpis" id="tgb-kpis"></div>
+</div></header>
+
+<main class="tgb-main">
+  <div class="tgb-panel" id="tgb-terrwrap"><div class="tgb-terrs" id="tgb-terrs"></div></div>
+
+  <div class="tgb-bar">
+    <h3 id="tgb-ttl"></h3>
+    <div class="tgb-seg" id="tgb-view"><button data-v="tree" class="on"><i class="ti ti-binary-tree-2"></i>Tree</button><button data-v="cards"><i class="ti ti-layout-grid"></i>Cards</button><button data-v="matrix"><i class="ti ti-table"></i>Person × Territory</button><button data-v="split"><i class="ti ti-chart-pie-2"></i>Brand split</button><button data-v="summary"><i class="ti ti-chart-dots-3"></i>Summary</button></div>
+    <select class="tgb-sel" id="tgb-tord" style="display:none" title="Tree levels"><option value="team">Team › Person › Brand</option><option value="brand">Brand › Person</option><option value="tp">Team › Person</option></select>
+    <div class="tgb-seg" id="tgb-dim"><button data-v="terr" class="on"><i class="ti ti-map-pin"></i>By territory</button><button data-v="brand"><i class="ti ti-tag"></i>By brand</button><button data-v="bxt"><i class="ti ti-tags"></i>Brand × Territory</button></div>
+    <div class="tgb-seg" id="tgb-per" style="display:none"><button data-v="day">Day</button><button data-v="week">Week</button><button data-v="month" class="on">Month</button><button data-v="year">Year</button></div>
+    <select class="tgb-sel" id="tgb-head"></select>
+    <select class="tgb-sel" id="tgb-sort"><option value="t">Sort: Target</option><option value="p">Sort: Achievement %</option><option value="n">Sort: Name</option></select>
+    <div class="tgb-search"><i class="ti ti-search"></i><input id="tgb-q" placeholder="Search sales person"></div>
+  </div>
+
+  <div id="tgb-body"></div>
+</main>
+
+<div id="tl-root" style="display:none"><div class="tl-hero"><div class="tl-in" id="tl-head"></div></div><div class="tl-in" id="tl-body"></div></div>
+
+<div class="tgb-ov" id="tgb-ov"><div class="tgb-md" id="tgb-md"></div></div>
+<div class="tgb-toast" id="tgb-toast"></div>
+</div>

@@ -7,12 +7,22 @@
  "engine": "InnoDB",
  "field_order": [
   "team_name",
+  "siq_team_type",
   "column_break_ygth",
+  "siq_lead",
+  "team_lead_name",
+  "siq_follow_reporting_line",
   "is_active",
   "section_break_kcdq",
   "description",
   "section_break_krpx",
-  "team_members"
+  "team_members",
+  "lft",
+  "rgt",
+  "is_group",
+  "old_parent",
+  "parent_team",
+  "additional_teams"
  ],
  "fields": [
   {
@@ -51,12 +61,70 @@
   {
    "fieldname": "section_break_kcdq",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "siq_team_type",
+   "fieldtype": "Select",
+   "label": "Team Type",
+   "options": "Sales\nSupport\nHR\nAccounts\nTech Dev\nOther"
+  },
+  {
+   "fieldname": "siq_lead",
+   "fieldtype": "Link",
+   "label": "Team Lead",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "team_lead_name",
+   "fieldtype": "Data",
+   "label": "Team Lead Name"
+  },
+  {
+   "default": "0",
+   "description": "Everyone who reports to the lead is a member automatically.",
+   "fieldname": "siq_follow_reporting_line",
+   "fieldtype": "Check",
+   "label": "Follow the reporting line"
+  },
+  {
+   "fieldname": "lft",
+   "fieldtype": "Int",
+   "label": "Left"
+  },
+  {
+   "fieldname": "rgt",
+   "fieldtype": "Int",
+   "label": "Right"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_group",
+   "fieldtype": "Check",
+   "label": "Is Group"
+  },
+  {
+   "fieldname": "old_parent",
+   "fieldtype": "Link",
+   "label": "Old Parent",
+   "options": "Team"
+  },
+  {
+   "fieldname": "parent_team",
+   "fieldtype": "Link",
+   "label": "Parent Team",
+   "options": "Team"
+  },
+  {
+   "fieldname": "additional_teams",
+   "fieldtype": "Table MultiSelect",
+   "label": "Additional Teams",
+   "options": "Team Multiselect"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-02-24 11:28:10.380181",
+ "modified": "2026-11-04 14:55:40.084110",
  "modified_by": "Administrator",
  "module": "Custom Module",
  "name": "Team",

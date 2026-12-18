@@ -1289,7 +1289,6 @@ body[data-route^="ticket-list"] {
     margin-bottom: 0;
 }
 
-
 /* ═══════════════════════════════════════════
    SCOPE OF WORK STYLING & SCROLL ENHANCEMENTS
 ═══════════════════════════════════════════ */
@@ -1441,6 +1440,7 @@ body[data-route^="ticket-list"] {
 [data-route^="ticket-list"] #d-cancel-scope-btn:hover {
     background: var(--surface-3, #e2e8f0);
 }
+
 
 
 /* Checklist */
@@ -11250,23 +11250,444 @@ body[data-route^="ticket-list"] {
     box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-md) !important;
     transform: translateY(-2px) !important;
 }
+
 [data-route^="ticket-list"] .kpi.kpi-active.k-blue {
     border-color: var(--accent) !important;
     /* background: rgba(47, 77, 224, 0.02) !important; */
 }
+
 [data-route^="ticket-list"] .kpi.kpi-active.k-red {
     border-color: var(--danger) !important;
     /* background: rgba(196, 43, 43, 0.02) !important; */
 }
+
 [data-route^="ticket-list"] .kpi.kpi-active.k-amber {
     border-color: #e0a000 !important;
     /* background: rgba(224, 160, 0, 0.02) !important; */
 }
+
 [data-route^="ticket-list"] .kpi.kpi-active.k-green {
     border-color: var(--success) !important;
     /* background: rgba(26, 143, 92, 0.02) !important; */
 }
+
 [data-route^="ticket-list"] .kpi.kpi-active.k-purple {
     border-color: var(--purple) !important;
     /* background: rgba(124, 58, 237, 0.02) !important; */
+}
+
+/* ─── TICKET TYPE TABS & BADGES ─── */
+[data-route^="ticket-list"] .tt-tabs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 0;
+}
+
+[data-route^="ticket-list"] .tt-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--cust-line-soft, #e5e7eb);
+    background: #ffffff;
+    color: var(--cust-ink-subtle, #4b5563);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease-in-out;
+}
+
+[data-route^="ticket-list"] .tt-tab:hover {
+    background: #f9fafb;
+    color: var(--cust-ink, #111827);
+    border-color: #d1d5db;
+}
+
+[data-route^="ticket-list"] .tt-tab.active {
+    background: var(--brand, #0d6efd);
+    color: #ffffff;
+    border-color: var(--brand, #0d6efd);
+    box-shadow: 0 2px 6px rgba(13, 110, 253, 0.25);
+}
+
+[data-route^="ticket-list"] .tt-tab.active svg {
+    stroke: #ffffff;
+}
+
+[data-route^="ticket-list"] .tt-count {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.08);
+    margin-left: 2px;
+}
+
+[data-route^="ticket-list"] .tt-tab.active .tt-count {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+}
+
+/* Wizard ticket type toggle */
+[data-route^="ticket-list"] .tt-wizard-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+[data-route^="ticket-list"] .tt-wiz-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+[data-route^="ticket-list"] .tt-wiz-btn:hover {
+    background: #f3f4f6;
+}
+
+[data-route^="ticket-list"] .tt-wiz-btn.active {
+    background: #0d6efd;
+    color: #ffffff;
+    border-color: #0d6efd;
+    font-weight: 600;
+}
+
+[data-route^="ticket-list"] .tt-wiz-btn.active svg {
+    stroke: #ffffff;
+}
+
+/* Ticket Type Badges */
+.tkt-type-badge.type-external,
+span.tkt-type-badge.type-external {
+    background: rgba(20, 184, 166, 0.1) !important;
+    color: #0d9488 !important;
+    border: 1px solid rgba(20, 184, 166, 0.2) !important;
+}
+
+.tkt-type-badge.type-internal,
+span.tkt-type-badge.type-internal {
+    background: rgba(124, 58, 237, 0.1) !important;
+    color: #7c3aed !important;
+    border: 1px solid rgba(124, 58, 237, 0.2) !important;
+}
+
+/* ═══════════════════════ INTERNAL TICKET UI (internalticketui.md) ═══════════════════════ */
+:root {
+    --tkt-indigo: #3b7ef8;
+    --tkt-indigo-dark: #2f4de0;
+    --tkt-bg: #f5f7fb;
+    --tkt-border: #e6e9f2;
+    --tkt-text: #1c2333;
+    --tkt-muted: #8a91a3;
+}
+
+.tkt-form-card {
+    background: #fff;
+    border: 1px solid var(--tkt-border);
+    border-radius: 16px;
+    width: 100%;
+    max-width: 820px;
+    box-shadow: 0 4px 16px rgba(30, 40, 70, 0.06);
+    overflow: hidden;
+    margin: 0 auto;
+}
+
+.tkt-form-header {
+    padding: 24px 28px;
+    background: linear-gradient(135deg, var(--tkt-indigo), var(--tkt-indigo-dark));
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.tkt-form-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.tkt-form-header .ti {
+    font-size: 22px;
+}
+
+.tkt-form-header h1 {
+    font-family: 'Syne', sans-serif, 'DM Sans', system-ui;
+    font-size: 19px;
+    font-weight: 700;
+    color: #ffffff;
+    margin: 0;
+}
+
+.tkt-form-header p {
+    font-size: 12.5px;
+    opacity: 0.85;
+    margin-top: 2px;
+    color: #ffffff;
+}
+
+.tkt-ticket-id {
+    font-family: 'Syne', sans-serif, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.16);
+    padding: 6px 12px;
+    border-radius: 7px;
+    letter-spacing: 0.03em;
+    color: #ffffff;
+}
+
+.tkt-section {
+    padding: 22px 28px;
+    border-bottom: 1px solid var(--tkt-border);
+}
+
+.tkt-section:last-of-type {
+    border-bottom: none;
+}
+
+.tkt-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.tkt-section-title .ti {
+    font-size: 15px;
+    color: var(--tkt-indigo);
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: rgba(59, 126, 248, 0.1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tkt-section-title h2 {
+    font-family: 'Syne', sans-serif, 'DM Sans', system-ui;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--tkt-text);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    margin: 0;
+}
+
+.tkt-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 16px;
+}
+
+.tkt-grid-3 {
+    grid-template-columns: 1fr 1fr 1fr;
+}
+
+.tkt-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.tkt-field.tkt-full {
+    grid-column: 1 / -1;
+}
+
+.tkt-field label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--tkt-text);
+    margin-bottom: 0;
+}
+
+.tkt-field label .tkt-req {
+    color: var(--tkt-indigo-dark);
+    font-weight: bold;
+}
+
+.tkt-field input,
+.tkt-field select,
+.tkt-field textarea {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13.5px;
+    color: var(--tkt-text);
+    border: 1px solid var(--tkt-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: #fbfcfe;
+    outline: none;
+    transition: border-color .15s;
+    width: 100%;
+}
+
+.tkt-field input:disabled {
+    color: var(--tkt-muted);
+    background: #f1f3f8;
+}
+
+.tkt-field input:focus,
+.tkt-field select:focus,
+.tkt-field textarea:focus {
+    border-color: var(--tkt-indigo);
+    background: #fff;
+}
+
+.tkt-field textarea {
+    resize: vertical;
+    min-height: 70px;
+}
+
+.tkt-tagrow {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.tkt-tagrow span {
+    flex: 1;
+    min-width: 80px;
+    text-align: center;
+    padding: 8px 0;
+    border: 1px solid var(--tkt-border);
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--tkt-muted);
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.15s ease;
+}
+
+.tkt-priority .tkt-active-low {
+    border-color: #4caf50 !important;
+    color: #4caf50 !important;
+    background: rgba(76, 175, 80, 0.08) !important;
+}
+
+.tkt-priority .tkt-active-med {
+    border-color: #f5a623 !important;
+    color: #f5a623 !important;
+    background: rgba(245, 166, 35, 0.08) !important;
+}
+
+.tkt-priority .tkt-active-high {
+    border-color: #e5484d !important;
+    color: #e5484d !important;
+    background: rgba(229, 72, 77, 0.08) !important;
+}
+
+.tkt-priority .tkt-active-crit {
+    border-color: #9c1c22 !important;
+    color: #9c1c22 !important;
+    background: rgba(156, 28, 34, 0.08) !important;
+}
+
+.tkt-status-track {
+    display: flex;
+    align-items: center;
+    gap: 0;
+}
+
+.tkt-status-step {
+    flex: 1;
+    text-align: center;
+    padding: 9px 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--tkt-muted);
+    background: #f1f3f8;
+    position: relative;
+}
+
+.tkt-status-step:first-child {
+    border-radius: 8px 0 0 8px;
+}
+
+.tkt-status-step:last-child {
+    border-radius: 0 8px 8px 0;
+}
+
+.tkt-status-step.tkt-status-active {
+    background: var(--tkt-indigo);
+    color: #fff;
+}
+
+.tkt-dropzone {
+    border: 1.5px dashed var(--tkt-border);
+    border-radius: 10px;
+    padding: 26px;
+    text-align: center;
+    color: var(--tkt-muted);
+    font-size: 13px;
+    background: #fbfcfe;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.tkt-dropzone:hover {
+    border-color: var(--tkt-indigo);
+    background: rgba(59, 126, 248, 0.02);
+}
+
+.tkt-dropzone .ti {
+    font-size: 24px;
+    color: var(--tkt-indigo);
+    display: block;
+    margin-bottom: 8px;
+}
+
+.tkt-dropzone strong {
+    color: var(--tkt-text);
+}
+
+.tkt-form-footer {
+    padding: 20px 28px 26px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.tkt-btn {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 10px 20px;
+    border-radius: 8px;
+    cursor: pointer;
+    border: 1px solid var(--tkt-border);
+    transition: all 0.15s ease;
+}
+
+.tkt-btn-cancel {
+    background: #fff;
+    color: var(--tkt-muted);
+}
+
+.tkt-btn-cancel:hover {
+    background: #f3f4f6;
+    color: var(--tkt-text);
+}
+
+.tkt-btn-submit {
+    background: var(--tkt-indigo);
+    border: 1px solid var(--tkt-indigo);
+    color: #fff;
+}
+
+.tkt-btn-submit:hover {
+    background: var(--tkt-indigo-dark);
+    border-color: var(--tkt-indigo-dark);
 }

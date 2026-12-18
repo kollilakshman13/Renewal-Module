@@ -8,7 +8,7 @@ from datetime import timedelta
 from frappe.utils import now_datetime
 
 class CustomCalendar(Document):
-	pass
+    pass
 
 
 

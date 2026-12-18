@@ -1583,168 +1583,168 @@ def get_issue_activity(name):
 
 @frappe.whitelist()
 def get_connection_count(doctype, customer_id, customer_field="customer"):
-	"""
-	Get count of documents linked to a customer.
-	Handles different field names for different doctypes.
-	"""
-	try:
-		if not doctype or not customer_id:
-			return 0
-		
-		# Build filters dynamically based on the customer_field
-		filters = {customer_field: customer_id}
-		
-		count = frappe.db.count(doctype, filters)
-		return count
-	except Exception as e:
-		frappe.log_error(f"Error in get_connection_count: {str(e)}")
-		return 0
+    """
+    Get count of documents linked to a customer.
+    Handles different field names for different doctypes.
+    """
+    try:
+        if not doctype or not customer_id:
+            return 0
+        
+        # Build filters dynamically based on the customer_field
+        filters = {customer_field: customer_id}
+        
+        count = frappe.db.count(doctype, filters)
+        return count
+    except Exception as e:
+        frappe.log_error(f"Error in get_connection_count: {str(e)}")
+        return 0
 
 
 @frappe.whitelist()
 def get_connection_data(doctype, customer_id, customer_field="customer"):
-	"""
-	Get all documents linked to a customer with doctype-specific fields.
-	"""
-	try:
-		if not doctype or not customer_id:
-			return []
-		
-		# Build filters dynamically
-		filters = {customer_field: customer_id}
-		
-		# Define doctype-specific fields
-		doctype_fields = {
-			"Opportunity": ["name", "creation", "status", "opportunity_type", "lead_name", "total"],
-			"Quotation": ["name", "creation", "status", "quote_date", "grand_total", "total"],
-			"Customer Order Form": ["name", "creation", "status", "total"],
-			"Sales Order": ["name", "creation", "status", "delivery_date", "grand_total", "total"],
-			"Sales Invoice": ["name", "creation", "status", "posting_date", "grand_total", "total", "outstanding_amount"],
-			"Renewal List": ["name", "creation", "status", "start_date", "end_date", "total_amount"],
-			"Issue": ["name", "creation", "status", "priority", "subject", "assigned_to"],
-			"Call List": ["name", "creation", "status", "start_date","start_timing", "end_date","end_timing", "subject"],
+    """
+    Get all documents linked to a customer with doctype-specific fields.
+    """
+    try:
+        if not doctype or not customer_id:
+            return []
+        
+        # Build filters dynamically
+        filters = {customer_field: customer_id}
+        
+        # Define doctype-specific fields
+        doctype_fields = {
+            "Opportunity": ["name", "creation", "status", "opportunity_type", "lead_name", "total"],
+            "Quotation": ["name", "creation", "status", "quote_date", "grand_total", "total"],
+            "Customer Order Form": ["name", "creation", "status", "total"],
+            "Sales Order": ["name", "creation", "status", "delivery_date", "grand_total", "total"],
+            "Sales Invoice": ["name", "creation", "status", "posting_date", "grand_total", "total", "outstanding_amount"],
+            "Renewal List": ["name", "creation", "status", "start_date", "end_date", "total_amount"],
+            "Issue": ["name", "creation", "status", "priority", "subject", "assigned_to"],
+            "Call List": ["name", "creation", "status", "start_date","start_timing", "end_date","end_timing", "subject"],
             "Payment Entry": ["name", "creation", "status", "posting_date", "total_allocated_amount","paid_amount"]
-		}
-		
-		# Get appropriate fields for this doctype
-		available_fields = doctype_fields.get(doctype, ["name", "creation", "modified", "status"])
-		
-		# Fetch the documents
-		documents = frappe.get_list(
-			doctype,
-			filters=filters,
-			fields=available_fields,
-			order_by="creation desc",
-			limit_page_length=None
-		)
-		
-		# Map doctypes to their child table names and item fields
-		child_table_map = {
-			"Opportunity": {
-				"child_doctype": "Opportunity Item",
-				"fields": ["item_code", "item_name", "qty", "rate", "sales_stage", "amount"]
-			},
-			"Quotation": {
-				"child_doctype": "Quotation Item",
-				"fields": ["item_code", "item_name", "qty", "rate", "amount"]
-			},
-			"Sales Order": {
-				"child_doctype": "Sales Order Item",
-				"fields": ["item_code", "item_name", "delivery_date", "qty", "rate", "amount"]
-			},
-			"Sales Invoice": {
-				"child_doctype": "Sales Invoice Item",
-				"fields": ["item_code", "item_name", "qty", "rate", "amount"]
-			},
-			"Customer Order Form": {
-				"child_doctype": "Customer Order Form Item",
-				"fields": ["item_code", "item_name", "qty", "rate", "amount", "purchase_rate", "purchase_amount", "margin_amount"]
-			},
-			"Renewal List": {
-				"child_doctype": "Renewal Item",
-				"fields": ["item_name", "qty", "rate", "amount", "start_date", "end_date", "invoice_no"]
-			},
+        }
+        
+        # Get appropriate fields for this doctype
+        available_fields = doctype_fields.get(doctype, ["name", "creation", "modified", "status"])
+        
+        # Fetch the documents
+        documents = frappe.get_list(
+            doctype,
+            filters=filters,
+            fields=available_fields,
+            order_by="creation desc",
+            limit_page_length=None
+        )
+        
+        # Map doctypes to their child table names and item fields
+        child_table_map = {
+            "Opportunity": {
+                "child_doctype": "Opportunity Item",
+                "fields": ["item_code", "item_name", "qty", "rate", "sales_stage", "amount"]
+            },
+            "Quotation": {
+                "child_doctype": "Quotation Item",
+                "fields": ["item_code", "item_name", "qty", "rate", "amount"]
+            },
+            "Sales Order": {
+                "child_doctype": "Sales Order Item",
+                "fields": ["item_code", "item_name", "delivery_date", "qty", "rate", "amount"]
+            },
+            "Sales Invoice": {
+                "child_doctype": "Sales Invoice Item",
+                "fields": ["item_code", "item_name", "qty", "rate", "amount"]
+            },
+            "Customer Order Form": {
+                "child_doctype": "Customer Order Form Item",
+                "fields": ["item_code", "item_name", "qty", "rate", "amount", "purchase_rate", "purchase_amount", "margin_amount"]
+            },
+            "Renewal List": {
+                "child_doctype": "Renewal Item",
+                "fields": ["item_name", "qty", "rate", "amount", "start_date", "end_date", "invoice_no"]
+            },
             "Payment Entry": {
                 "child_doctype": "Payment Entry Reference",
                 "fields": ["reference_name", "allocated_amount","reference_doctype","total_amount","outstanding_amount","due_date"]
             }
-		}
-		
-		# Fetch item details for each document
-		for doc in documents:
-			doc["items"] = []
-			
-			if doctype == "Renewal List":
-				# For Renewal List, fetch items from child table
-				try:
-					item_config = child_table_map.get(doctype)
-					if item_config:
-						items = frappe.get_all(
-							item_config["child_doctype"],
-							filters={"parent": doc.name},
-							fields=item_config["fields"],
-							order_by="idx asc",
-							limit_page_length=None
-						)
-						
-						if items:
-							for item in items:
-								doc["items"].append({
-									"item_name": item.get("item_name") or "N/A",
-									"qty": flt(item.get("qty", 0)),
-									"rate": flt(item.get("rate", 0)),
-									"amount": flt(item.get("amount", 0)),
-									"start_date": item.get("start_date"),
-									"end_date": item.get("end_date"),
-									"invoice_no": item.get("invoice_no", "")
-								})
-				except Exception as e:
-					frappe.log_error(f"Error fetching Renewal List items for {doc.name}: {str(e)}")
-			elif doctype in child_table_map:
-				item_config = child_table_map[doctype]
-				child_doctype = item_config["child_doctype"]
-				fields = item_config["fields"]
-				
-				try:
-					# Fetch items from child table
-					items = frappe.get_all(
-						child_doctype,
-						filters={"parent": doc.name},
-						fields=fields,
-						order_by="idx asc",
-						limit_page_length=None
-					)
-					
-					if items:
-						if items:
-							for item in items:
-								item_data = {
-									"item_name": item.get("item_name") or item.get("item_code") or "N/A",
-									"qty": flt(item.get("qty", 0)),
-									"rate": flt(item.get("rate", 0)),
-									"amount": flt(item.get("amount", 0))
-								}
-								
-								# Add doctype-specific fields
-								if doctype == "Opportunity":
-									item_data["sales_stage"] = item.get("sales_stage", "")
-								elif doctype == "Sales Order":
-									item_data["delivery_date"] = item.get("delivery_date")
-								elif doctype == "Customer Order Form":
-									item_data["purchase_rate"] = flt(item.get("purchase_rate", 0))
-									item_data["purchase_amount"] = flt(item.get("purchase_amount", 0))
-									item_data["margin_amount"] = flt(item.get("margin_amount", 0))
-								
-								doc["items"].append(item_data)
-					else:
-						frappe.log_error(f"No items found for {doctype} - {doc.name} using child doctype: {child_doctype}")
-				except Exception as e:
-					frappe.log_error(f"Error fetching items for {doctype} (child: {child_doctype}), doc {doc.name}: {str(e)}")
-		
-		return documents
-	except Exception as e:
-		frappe.log_error(f"Error in get_connection_data: {str(e)}")
-		return []
+        }
+        
+        # Fetch item details for each document
+        for doc in documents:
+            doc["items"] = []
+            
+            if doctype == "Renewal List":
+                # For Renewal List, fetch items from child table
+                try:
+                    item_config = child_table_map.get(doctype)
+                    if item_config:
+                        items = frappe.get_all(
+                            item_config["child_doctype"],
+                            filters={"parent": doc.name},
+                            fields=item_config["fields"],
+                            order_by="idx asc",
+                            limit_page_length=None
+                        )
+                        
+                        if items:
+                            for item in items:
+                                doc["items"].append({
+                                    "item_name": item.get("item_name") or "N/A",
+                                    "qty": flt(item.get("qty", 0)),
+                                    "rate": flt(item.get("rate", 0)),
+                                    "amount": flt(item.get("amount", 0)),
+                                    "start_date": item.get("start_date"),
+                                    "end_date": item.get("end_date"),
+                                    "invoice_no": item.get("invoice_no", "")
+                                })
+                except Exception as e:
+                    frappe.log_error(f"Error fetching Renewal List items for {doc.name}: {str(e)}")
+            elif doctype in child_table_map:
+                item_config = child_table_map[doctype]
+                child_doctype = item_config["child_doctype"]
+                fields = item_config["fields"]
+                
+                try:
+                    # Fetch items from child table
+                    items = frappe.get_all(
+                        child_doctype,
+                        filters={"parent": doc.name},
+                        fields=fields,
+                        order_by="idx asc",
+                        limit_page_length=None
+                    )
+                    
+                    if items:
+                        if items:
+                            for item in items:
+                                item_data = {
+                                    "item_name": item.get("item_name") or item.get("item_code") or "N/A",
+                                    "qty": flt(item.get("qty", 0)),
+                                    "rate": flt(item.get("rate", 0)),
+                                    "amount": flt(item.get("amount", 0))
+                                }
+                                
+                                # Add doctype-specific fields
+                                if doctype == "Opportunity":
+                                    item_data["sales_stage"] = item.get("sales_stage", "")
+                                elif doctype == "Sales Order":
+                                    item_data["delivery_date"] = item.get("delivery_date")
+                                elif doctype == "Customer Order Form":
+                                    item_data["purchase_rate"] = flt(item.get("purchase_rate", 0))
+                                    item_data["purchase_amount"] = flt(item.get("purchase_amount", 0))
+                                    item_data["margin_amount"] = flt(item.get("margin_amount", 0))
+                                
+                                doc["items"].append(item_data)
+                    else:
+                        frappe.log_error(f"No items found for {doctype} - {doc.name} using child doctype: {child_doctype}")
+                except Exception as e:
+                    frappe.log_error(f"Error fetching items for {doctype} (child: {child_doctype}), doc {doc.name}: {str(e)}")
+        
+        return documents
+    except Exception as e:
+        frappe.log_error(f"Error in get_connection_data: {str(e)}")
+        return []
 
 
 @frappe.whitelist()
@@ -1946,78 +1946,78 @@ def get_customer_fiscal_year_financials(customer_id):
 
 # @frappe.whitelist()
 # def get_recent_activities(customer_id):
-# 	"""
-# 	Fetch the most recent activities across all customer-related doctypes
-# 	Returns activities created within the last month from Opportunity, Quotation, Customer Order Form,
-# 	Sales Order, Sales Invoice, Renewal List, Issue, and Call List
-# 	"""
-# 	try:
-# 		from datetime import timedelta
-		
-# 		activities = []
-		
-# 		# Calculate date range: 1 month back from today
-# 		today = now_datetime()
-# 		one_month_ago = today - timedelta(days=30)
-		
-# 		# Define doctypes and their specific fields
-# 		doctypes_config = [
-# 			{
-# 				"doctype": "Opportunity",
-# 				"customer_field": "party_name",
-# 				"fields": ["name", "creation", "modified", "status", "opportunity_type", "transaction_date","total"],
-# 				"icon": "fa-handshake-o",
-# 				"color": "#667eea"
-# 			},
-# 			{
-# 				"doctype": "Quotation",
-# 				"customer_field": "party_name",
-# 				"fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
-# 				"icon": "fa-file-text-o",
-# 				"color": "#f093fb"
-# 			},
-# 			{
-# 				"doctype": "Customer Order Form",
-# 				"customer_field": "customer",
-# 				"fields": ["name", "creation", "modified", "status", "total","grand_total","rounded_total"],
-# 				"icon": "fa-wpforms",
-# 				"color": "#4facfe"
-# 			},
-# 			{
-# 				"doctype": "Sales Order",
-# 				"customer_field": "customer",
-# 				"fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
-# 				"icon": "fa-shopping-cart",
-# 				"color": "#43e97b"
-# 			},
-# 			{
-# 				"doctype": "Sales Invoice",
-# 				"customer_field": "customer",
-# 				"fields": ["name", "creation", "modified", "status", "posting_date", "grand_total", "outstanding_amount"],
-# 				"icon": "fa-file-invoice",
-# 				"color": "#fa709a"
-# 			},
-# 			{
-# 				"doctype": "Renewal List",
-# 				"customer_field": "customer_name",
-# 				"fields": ["name", "creation", "modified", "status", "start_date", "end_date","total_amount"],
-# 				"icon": "fa-refresh",
-# 				"color": "#a8edea"
-# 			},
-# 			{
-# 				"doctype": "Issue",
-# 				"customer_field": "customer",
-# 				"fields": ["name", "creation", "modified", "status", "priority", "subject"],
-# 				"icon": "fa-exclamation-circle",
-# 				"color": "#ff6b6b"
-# 			},
-# 			{
-# 				"doctype": "Call List",
-# 				"customer_field": "name1",
-# 				"fields": ["name", "creation", "modified", "status", "start_date", "subject"],
-# 				"icon": "fa-phone",
-# 				"color": "#48c6ef"
-# 			},
+#   """
+#   Fetch the most recent activities across all customer-related doctypes
+#   Returns activities created within the last month from Opportunity, Quotation, Customer Order Form,
+#   Sales Order, Sales Invoice, Renewal List, Issue, and Call List
+#   """
+#   try:
+#       from datetime import timedelta
+        
+#       activities = []
+        
+#       # Calculate date range: 1 month back from today
+#       today = now_datetime()
+#       one_month_ago = today - timedelta(days=30)
+        
+#       # Define doctypes and their specific fields
+#       doctypes_config = [
+#           {
+#               "doctype": "Opportunity",
+#               "customer_field": "party_name",
+#               "fields": ["name", "creation", "modified", "status", "opportunity_type", "transaction_date","total"],
+#               "icon": "fa-handshake-o",
+#               "color": "#667eea"
+#           },
+#           {
+#               "doctype": "Quotation",
+#               "customer_field": "party_name",
+#               "fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
+#               "icon": "fa-file-text-o",
+#               "color": "#f093fb"
+#           },
+#           {
+#               "doctype": "Customer Order Form",
+#               "customer_field": "customer",
+#               "fields": ["name", "creation", "modified", "status", "total","grand_total","rounded_total"],
+#               "icon": "fa-wpforms",
+#               "color": "#4facfe"
+#           },
+#           {
+#               "doctype": "Sales Order",
+#               "customer_field": "customer",
+#               "fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
+#               "icon": "fa-shopping-cart",
+#               "color": "#43e97b"
+#           },
+#           {
+#               "doctype": "Sales Invoice",
+#               "customer_field": "customer",
+#               "fields": ["name", "creation", "modified", "status", "posting_date", "grand_total", "outstanding_amount"],
+#               "icon": "fa-file-invoice",
+#               "color": "#fa709a"
+#           },
+#           {
+#               "doctype": "Renewal List",
+#               "customer_field": "customer_name",
+#               "fields": ["name", "creation", "modified", "status", "start_date", "end_date","total_amount"],
+#               "icon": "fa-refresh",
+#               "color": "#a8edea"
+#           },
+#           {
+#               "doctype": "Issue",
+#               "customer_field": "customer",
+#               "fields": ["name", "creation", "modified", "status", "priority", "subject"],
+#               "icon": "fa-exclamation-circle",
+#               "color": "#ff6b6b"
+#           },
+#           {
+#               "doctype": "Call List",
+#               "customer_field": "name1",
+#               "fields": ["name", "creation", "modified", "status", "start_date", "subject"],
+#               "icon": "fa-phone",
+#               "color": "#48c6ef"
+#           },
 #             {
 #                  "doctype": "Payment Entry",
 #                  "customer_field": "party",
@@ -2025,113 +2025,113 @@ def get_customer_fiscal_year_financials(customer_id):
 #                  "icon": "fa-credit-card",
 #                  "color": "#f7971e"
 #             }
-# 		]
-		
-# 		# Fetch records from each doctype created within the last month
-# 		for config in doctypes_config:
-# 			try:
-# 				filters = {
-# 					config["customer_field"]: customer_id,
-# 					"creation": ["between", [one_month_ago, today]]
-# 				}
-# 				records = frappe.get_all(
-# 					config["doctype"],
-# 					filters=filters,
-# 					fields=config["fields"],
-# 					order_by="creation desc"
-# 				)
-				
-# 				for record in records:
-# 					activities.append({
-# 						"doctype": config["doctype"],
-# 						"name": record.name,
-# 						"creation": record.creation,
-# 						"modified": record.modified,
-# 						"status": record.get("status"),
-# 						"icon": config["icon"],
-# 						"color": config["color"],
-# 						"details": record
-# 					})
-# 			except Exception as e:
-# 				frappe.log_error(f"Error fetching {config['doctype']}: {str(e)}")
-# 				continue
-		
-# 		# Sort by creation date (most recent first) and return all
-# 		activities.sort(key=lambda x: x["creation"], reverse=True)
-# 		return activities
-		
-# 	except Exception as e:
-# 		frappe.log_error(f"Error fetching recent activities for {customer_id}: {str(e)}", "Recent Activities Error")
-# 		return []
+#       ]
+        
+#       # Fetch records from each doctype created within the last month
+#       for config in doctypes_config:
+#           try:
+#               filters = {
+#                   config["customer_field"]: customer_id,
+#                   "creation": ["between", [one_month_ago, today]]
+#               }
+#               records = frappe.get_all(
+#                   config["doctype"],
+#                   filters=filters,
+#                   fields=config["fields"],
+#                   order_by="creation desc"
+#               )
+                
+#               for record in records:
+#                   activities.append({
+#                       "doctype": config["doctype"],
+#                       "name": record.name,
+#                       "creation": record.creation,
+#                       "modified": record.modified,
+#                       "status": record.get("status"),
+#                       "icon": config["icon"],
+#                       "color": config["color"],
+#                       "details": record
+#                   })
+#           except Exception as e:
+#               frappe.log_error(f"Error fetching {config['doctype']}: {str(e)}")
+#               continue
+        
+#       # Sort by creation date (most recent first) and return all
+#       activities.sort(key=lambda x: x["creation"], reverse=True)
+#       return activities
+        
+#   except Exception as e:
+#       frappe.log_error(f"Error fetching recent activities for {customer_id}: {str(e)}", "Recent Activities Error")
+#       return []
 
 @frappe.whitelist()
 def get_recent_activities(customer_id):
-	"""
-	Fetch the most recent activities across all customer-related doctypes
-	Returns the latest 5 activities from Opportunity, Quotation, Customer Order Form,
-	Sales Order, Sales Invoice, Renewal List, Issue, and Call List
-	"""
-	try:
-		activities = []
-		
-		# Define doctypes and their specific fields
-		doctypes_config = [
-			{
-				"doctype": "Opportunity",
-				"customer_field": "party_name",
-				"fields": ["name", "creation", "modified", "status", "opportunity_type", "transaction_date","total"],
-				"icon": "fa-handshake-o",
-				"color": "#667eea"
-			},
-			{
-				"doctype": "Quotation",
-				"customer_field": "party_name",
-				"fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
-				"icon": "fa-file-text-o",
-				"color": "#f093fb"
-			},
-			{
-				"doctype": "Customer Order Form",
-				"customer_field": "customer",
-				"fields": ["name", "creation", "modified", "status", "total"],
-				"icon": "fa-wpforms",
-				"color": "#4facfe"
-			},
-			{
-				"doctype": "Sales Order",
-				"customer_field": "customer",
-				"fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
-				"icon": "fa-shopping-cart",
-				"color": "#43e97b"
-			},
-			{
-				"doctype": "Sales Invoice",
-				"customer_field": "customer",
-				"fields": ["name", "creation", "modified", "status", "posting_date", "grand_total", "outstanding_amount"],
-				"icon": "fa-file-invoice",
-				"color": "#fa709a"
-			},
-			{
-				"doctype": "Renewal List",
-				"customer_field": "customer_name",
-				"fields": ["name", "creation", "modified", "status", "start_date", "end_date","total_amount"],
-				"icon": "fa-refresh",
-				"color": "#a8edea"
-			},
-			{
-				"doctype": "Issue",
-				"customer_field": "customer",
-				"fields": ["name", "creation", "modified", "status", "priority", "subject"],
-				"icon": "fa-exclamation-circle",
-				"color": "#ff6b6b"
-			},
-			{
-				"doctype": "Call List",
-				"customer_field": "name1",
-				"fields": ["name", "creation", "modified", "status", "start_date", "subject"],
-				"icon": "fa-phone",
-				"color": "#48c6ef"
-			},
+    """
+    Fetch the most recent activities across all customer-related doctypes
+    Returns the latest 5 activities from Opportunity, Quotation, Customer Order Form,
+    Sales Order, Sales Invoice, Renewal List, Issue, and Call List
+    """
+    try:
+        activities = []
+        
+        # Define doctypes and their specific fields
+        doctypes_config = [
+            {
+                "doctype": "Opportunity",
+                "customer_field": "party_name",
+                "fields": ["name", "creation", "modified", "status", "opportunity_type", "transaction_date","total"],
+                "icon": "fa-handshake-o",
+                "color": "#667eea"
+            },
+            {
+                "doctype": "Quotation",
+                "customer_field": "party_name",
+                "fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
+                "icon": "fa-file-text-o",
+                "color": "#f093fb"
+            },
+            {
+                "doctype": "Customer Order Form",
+                "customer_field": "customer",
+                "fields": ["name", "creation", "modified", "status", "total"],
+                "icon": "fa-wpforms",
+                "color": "#4facfe"
+            },
+            {
+                "doctype": "Sales Order",
+                "customer_field": "customer",
+                "fields": ["name", "creation", "modified", "status", "transaction_date", "grand_total"],
+                "icon": "fa-shopping-cart",
+                "color": "#43e97b"
+            },
+            {
+                "doctype": "Sales Invoice",
+                "customer_field": "customer",
+                "fields": ["name", "creation", "modified", "status", "posting_date", "grand_total", "outstanding_amount"],
+                "icon": "fa-file-invoice",
+                "color": "#fa709a"
+            },
+            {
+                "doctype": "Renewal List",
+                "customer_field": "customer_name",
+                "fields": ["name", "creation", "modified", "status", "start_date", "end_date","total_amount"],
+                "icon": "fa-refresh",
+                "color": "#a8edea"
+            },
+            {
+                "doctype": "Issue",
+                "customer_field": "customer",
+                "fields": ["name", "creation", "modified", "status", "priority", "subject"],
+                "icon": "fa-exclamation-circle",
+                "color": "#ff6b6b"
+            },
+            {
+                "doctype": "Call List",
+                "customer_field": "name1",
+                "fields": ["name", "creation", "modified", "status", "start_date", "subject"],
+                "icon": "fa-phone",
+                "color": "#48c6ef"
+            },
             {
                  "doctype": "Payment Entry",
                  "customer_field": "party",
@@ -2139,43 +2139,43 @@ def get_recent_activities(customer_id):
                  "icon": "fa-credit-card",
                  "color": "#f7971e"
             }
-		]
-		
-		# Fetch latest 5 records from each doctype
-		for config in doctypes_config:
-			try:
-				filters = {config["customer_field"]: customer_id}
-				records = frappe.get_all(
-					config["doctype"],
-					filters=filters,
-					fields=config["fields"],
-					order_by="creation desc",
-					limit=5
-				)
-				
-				# Add all records (up to 5) from this doctype
-				for record in records:
-					activities.append({
-						"doctype": config["doctype"],
-						"name": record.name,
-						"creation": record.creation,
-						"modified": record.modified,
-						"status": record.get("status"),
-						"icon": config["icon"],
-						"color": config["color"],
-						"details": record
-					})
-			except Exception as e:
-				frappe.log_error(f"Error fetching {config['doctype']}: {str(e)}")
-				continue
-		
-		# Sort by creation date and return all (up to 5 from each doctype)
-		activities.sort(key=lambda x: x["creation"], reverse=True)
-		return activities
-		
-	except Exception as e:
-		frappe.log_error(f"Error fetching recent activities for {customer_id}: {str(e)}", "Recent Activities Error")
-		return []
+        ]
+        
+        # Fetch latest 5 records from each doctype
+        for config in doctypes_config:
+            try:
+                filters = {config["customer_field"]: customer_id}
+                records = frappe.get_all(
+                    config["doctype"],
+                    filters=filters,
+                    fields=config["fields"],
+                    order_by="creation desc",
+                    limit=5
+                )
+                
+                # Add all records (up to 5) from this doctype
+                for record in records:
+                    activities.append({
+                        "doctype": config["doctype"],
+                        "name": record.name,
+                        "creation": record.creation,
+                        "modified": record.modified,
+                        "status": record.get("status"),
+                        "icon": config["icon"],
+                        "color": config["color"],
+                        "details": record
+                    })
+            except Exception as e:
+                frappe.log_error(f"Error fetching {config['doctype']}: {str(e)}")
+                continue
+        
+        # Sort by creation date and return all (up to 5 from each doctype)
+        activities.sort(key=lambda x: x["creation"], reverse=True)
+        return activities
+        
+    except Exception as e:
+        frappe.log_error(f"Error fetching recent activities for {customer_id}: {str(e)}", "Recent Activities Error")
+        return []
 
 
 def _get_sales_fiscal_year_dates(fiscal_year=None):
@@ -2191,7 +2191,7 @@ def _get_sales_fiscal_year_dates(fiscal_year=None):
 
 # @frappe.whitelist()
 # def get_sales_by_item_group(customer_id, fiscal_year=None):
-# 	"""
+#   """
 #     Get sales data grouped by Item Group for a customer Based on Sales Invoice Items 
 #     """
 #     try:
@@ -2221,7 +2221,7 @@ def _get_sales_fiscal_year_dates(fiscal_year=None):
 #             as_dict=True
 #         )
 #         return result
-		
+        
 #     except Exception as e:
 #         frappe.log_error(f"Error fetching sales by item group for {customer_id}: {str(e)}", "Sales by Item Group Error")
 #         return []
@@ -2229,10 +2229,10 @@ def _get_sales_fiscal_year_dates(fiscal_year=None):
 
 # @frappe.whitelist()
 # def get_sales_by_brand(customer_id, fiscal_year=None):
-# 	"""
-# 	Get sales data grouped by Brand for a customer
-# 	Based on Sales Invoice Items
-# 	"""
+#   """
+#   Get sales data grouped by Brand for a customer
+#   Based on Sales Invoice Items
+#   """
 #     try:
 #         fiscal = _get_sales_fiscal_year_dates(fiscal_year)
 #         query = """
@@ -2259,7 +2259,7 @@ def _get_sales_fiscal_year_dates(fiscal_year=None):
 #             as_dict=True
 #         )
 #         return result
-		
+        
 #     except Exception as e:
 #         frappe.log_error(f"Error fetching sales by brand for {customer_id}: {str(e)}", "Sales by Brand Error")
 #         return []

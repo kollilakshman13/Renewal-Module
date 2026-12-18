@@ -648,7 +648,7 @@
    "name": "Customer Order Form Item-opportunity_type",
    "no_copy": 0,
    "non_negative": 0,
-   "options": "New\nRenewal\nAdditional\nAdd-on\nMonthly Usage",
+   "options": "New\nRenewal\nAdditional\nAdd-on\nupgrade\nMonthly Usage",
    "owner": "Administrator",
    "parent": null,
    "parentfield": null,

@@ -1,0 +1,190 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "format:PTA-{quotation}-{#####}",
+ "creation": "2026-09-02 16:17:52.937749",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "quotation",
+  "status",
+  "requested_by_sales_section",
+  "requested_by",
+  "requested_on",
+  "custom_payment_terms_reason",
+  "column_break_rdbu",
+  "requested_advance_pct",
+  "requested_on_delivery_pct",
+  "requested_after_delivery_pct",
+  "requested_after_delivery_days",
+  "requested_on_delivery_days",
+  "approved_by_head_section",
+  "approved_by",
+  "approved_on",
+  "column_break_toun",
+  "approved_advance_pct",
+  "approved_on_delivery_pct",
+  "approved_after_delivery_pct",
+  "approved_on_delivery_days",
+  "approved_after_delivery_days",
+  "section_break_pniw",
+  "remarks",
+  "grand_total_at_request"
+ ],
+ "fields": [
+  {
+   "fieldname": "quotation",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Quotation",
+   "options": "Quotation",
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "\nPending\nApproved\nRejected\nWithdrawn\nSuperseded"
+  },
+  {
+   "fieldname": "requested_by_sales_section",
+   "fieldtype": "Section Break",
+   "label": "Requested by Sales"
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Requested By",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "requested_on",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Requested On",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_rdbu",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "requested_advance_pct",
+   "fieldtype": "Percent",
+   "label": "Advance%"
+  },
+  {
+   "fieldname": "requested_on_delivery_pct",
+   "fieldtype": "Percent",
+   "label": "On Delivery%"
+  },
+  {
+   "fieldname": "requested_after_delivery_pct",
+   "fieldtype": "Percent",
+   "label": "After Delivery %"
+  },
+  {
+   "fieldname": "requested_after_delivery_days",
+   "fieldtype": "Int",
+   "label": "After Delivery Days"
+  },
+  {
+   "fieldname": "requested_on_delivery_days",
+   "fieldtype": "Int",
+   "label": "On Delivery Days"
+  },
+  {
+   "fieldname": "approved_by_head_section",
+   "fieldtype": "Section Break",
+   "label": "Approved by Head"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On"
+  },
+  {
+   "fieldname": "column_break_toun",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approved_advance_pct",
+   "fieldtype": "Percent",
+   "label": "Advance %"
+  },
+  {
+   "fieldname": "approved_on_delivery_pct",
+   "fieldtype": "Percent",
+   "label": "On Delivery %"
+  },
+  {
+   "fieldname": "approved_after_delivery_pct",
+   "fieldtype": "Percent",
+   "label": "After Delivery %"
+  },
+  {
+   "fieldname": "approved_on_delivery_days",
+   "fieldtype": "Int",
+   "label": "On Delivery days"
+  },
+  {
+   "fieldname": "approved_after_delivery_days",
+   "fieldtype": "Int",
+   "label": "After Delivery"
+  },
+  {
+   "fieldname": "section_break_pniw",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Approver Remarks"
+  },
+  {
+   "fieldname": "grand_total_at_request",
+   "fieldtype": "Currency",
+   "label": "Grand Total at Request"
+  },
+  {
+   "fieldname": "custom_payment_terms_reason",
+   "fieldtype": "Small Text",
+   "label": "Custom Payment Terms Reason"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-18 10:48:51.872924",
+ "modified_by": "Administrator",
+ "module": "Renewal Module",
+ "name": "Payment Terms Approval",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

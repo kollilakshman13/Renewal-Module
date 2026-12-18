@@ -5,4 +5,4 @@
 from frappe.website.website_generator import WebsiteGenerator
 
 class Solutions(WebsiteGenerator):
-	pass
+    pass

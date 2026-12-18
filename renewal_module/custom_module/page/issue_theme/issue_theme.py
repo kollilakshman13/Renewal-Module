@@ -317,7 +317,18 @@ def get_user_notifications(offset=0, limit=10):
     notifications = frappe.get_all(
         "Notification Log",
         filters={"for_user": user},
-        fields=["name", "subject", "email_content", "creation", "read"],
+        fields=[
+            "name",
+            "subject",
+            "email_content",
+            "document_type",
+            "document_name",
+            "link",
+            "type",
+            "from_user",
+            "creation",
+            "read",
+        ],
         order_by="creation desc",
         limit_start=int(offset),
         limit_page_length=int(limit)

@@ -34,7 +34,7 @@
     if (isAdmin) {
         try {
             localStorage.removeItem("session_last_route");
-        } catch (e) { }
+        } catch (e) {}
         return;
     }
 
@@ -56,6 +56,15 @@
         frappe.re_route[""] = targetRoute;
     }
 })();
+
+if (window.frappe) {
+    window.frappe.re_route = window.frappe.re_route || {};
+    window.frappe.re_route["designations"] = "saleiq-designations";
+    window.frappe.re_route["people"] = "saleiq-people";
+    window.frappe.re_route["teams"] = "saleiq-team";
+    window.frappe.re_route["role-permission"] = "saleiq-role-permissi";
+    window.frappe.re_route["role-permissions"] = "saleiq-role-permissi";
+}
 
 $(function () {
 
@@ -92,7 +101,7 @@ $(function () {
         if (user === "Administrator" || roles.includes("Administrator") || roles.includes("System Manager")) {
             try {
                 localStorage.removeItem("session_last_route");
-            } catch (e) { }
+            } catch (e) {}
             return "/app";
         }
 
@@ -156,7 +165,7 @@ $(function () {
         if (isAdmin) {
             try {
                 localStorage.removeItem("session_last_route");
-            } catch (e) { }
+            } catch (e) {}
             return;
         }
 
@@ -223,7 +232,7 @@ $(function () {
         if (isAdmin) {
             try {
                 localStorage.removeItem("session_last_route");
-            } catch (e) { }
+            } catch (e) {}
             return;
         }
 
@@ -285,4 +294,11 @@ $(function () {
         }
     })(0);
 
+    if (window.frappe) {
+        frappe.re_route = frappe.re_route || {};
+        frappe.re_route["designations"] = "saleiq-designations";
+        frappe.re_route["people"] = "saleiq-people";
+        frappe.re_route["teams"] = "saleiq-team";
+        frappe.re_route["role-permission"] = "saleiq-role-permissi";
+    }
 });

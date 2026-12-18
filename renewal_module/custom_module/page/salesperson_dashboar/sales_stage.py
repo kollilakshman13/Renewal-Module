@@ -35,7 +35,7 @@ def get_filtered_opportunities( time_filter,from_date=None, to_date=None,sales_p
             #     filters_data["sales_person"] = [sales_person]
             if sales_person:
                 filters_data["sales_person"]=[sales_person]
-            columns = get_columns()	
+            columns = get_columns() 
             data = get_data(filters_data)
             
         else:
@@ -56,7 +56,7 @@ def get_filtered_opportunities( time_filter,from_date=None, to_date=None,sales_p
             else:
                 filters_data["sales_person"] = [sales_person]
             # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_data)))    
-            columns = get_columns()	
+            columns = get_columns() 
             # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(columns)))
             data = get_data(filters_data)
         # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(data)))

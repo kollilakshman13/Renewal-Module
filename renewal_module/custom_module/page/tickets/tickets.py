@@ -776,33 +776,33 @@ def update_issue_note(issue_name, idx, note_text):
 
 @frappe.whitelist()
 def get_enabled_users():
-	"""
-	Get list of enabled users with their details.
-	This method bypasses direct User doctype access by using the database query.
-	Returns users who are enabled and have valid email addresses.
-	"""
-	try:
-		# Query the database directly to get users, bypassing permission checks
-		users = frappe.db.get_list(
-			"User",
-			filters={"enabled": 1},
-			fields=["name", "email", "full_name"],
-			order_by="full_name asc",
+    """
+    Get list of enabled users with their details.
+    This method bypasses direct User doctype access by using the database query.
+    Returns users who are enabled and have valid email addresses.
+    """
+    try:
+        # Query the database directly to get users, bypassing permission checks
+        users = frappe.db.get_list(
+            "User",
+            filters={"enabled": 1},
+            fields=["name", "email", "full_name"],
+            order_by="full_name asc",
             ignore_permissions=True
-		)
-		
-		# Format the response
-		return [
-			{
-				"name": u.get("full_name") or u.get("name"),
-				"email": u.get("email") or u.get("name"),
-				"user_id": u.get("name")
-			}
-			for u in users
-		]
-	except Exception as e:
-		frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
-		return []
+        )
+        
+        # Format the response
+        return [
+            {
+                "name": u.get("full_name") or u.get("name"),
+                "email": u.get("email") or u.get("name"),
+                "user_id": u.get("name")
+            }
+            for u in users
+        ]
+    except Exception as e:
+        frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
+        return []
 
 @frappe.whitelist()
 def delete_issue_note(issue_name, idx):
@@ -1047,45 +1047,45 @@ def get_contact_emails(customer=None):
 
 @frappe.whitelist()
 def get_closed_by_for_issue(issue_name):
-	"""Return full name of the user who closed the given Issue."""
-	if not issue_name:
-		return {}
+    """Return full name of the user who closed the given Issue."""
+    if not issue_name:
+        return {}
 
-	closed_by = None
+    closed_by = None
 
-	# Try to get from Communication
-	comm = frappe.db.get_value(
-		"Communication",
-		{
-			"reference_doctype": "Issue",
-			"reference_name": issue_name,
-			"content": ["like", "%<p>Status: <b>Closed</b></p>%"]
-		},
-		["owner"],
-		order_by="creation desc"
-	)
+    # Try to get from Communication
+    comm = frappe.db.get_value(
+        "Communication",
+        {
+            "reference_doctype": "Issue",
+            "reference_name": issue_name,
+            "content": ["like", "%<p>Status: <b>Closed</b></p>%"]
+        },
+        ["owner"],
+        order_by="creation desc"
+    )
 
-	if comm:
-		user_fullname = frappe.db.get_value("User", comm, "full_name")
-		closed_by = user_fullname or comm
+    if comm:
+        user_fullname = frappe.db.get_value("User", comm, "full_name")
+        closed_by = user_fullname or comm
 
-	# If still not found, fallback to Comment (System Log)
-	if not closed_by:
-		comment_owner = frappe.db.get_value(
-			"Comment",
-			{
-				"reference_doctype": "Issue",
-				"reference_name": issue_name,
-				"content": ["like", "%Status changed to Closed%"]
-			},
-			["owner"],
-			order_by="creation desc"
-		)
-		if comment_owner:
-			user_fullname = frappe.db.get_value("User", comment_owner, "full_name")
-			closed_by = user_fullname or comment_owner
+    # If still not found, fallback to Comment (System Log)
+    if not closed_by:
+        comment_owner = frappe.db.get_value(
+            "Comment",
+            {
+                "reference_doctype": "Issue",
+                "reference_name": issue_name,
+                "content": ["like", "%Status changed to Closed%"]
+            },
+            ["owner"],
+            order_by="creation desc"
+        )
+        if comment_owner:
+            user_fullname = frappe.db.get_value("User", comment_owner, "full_name")
+            closed_by = user_fullname or comment_owner
 
-	return {"closed_by": closed_by or ""}
+    return {"closed_by": closed_by or ""}
 
 
 def _normalize_comment_mentions(content: str) -> str:

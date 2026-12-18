@@ -1,0 +1,145 @@
+<!--
+	Tasks page layout (Frappe microtemplate, rendered by tasks.js with frappe.render_template("tasks", {...})).
+	One block per screen, picked by `view`:
+	  list    - task list: header, summary tiles, filter bar, table frame, footer
+	  loading - "Loading…" placeholder while a task or the form loads
+	  detail  - task detail page: hero, main column, side column
+	  wizard  - new / edit task form: header, step bar, form card, summary card
+	The JS fills the data-el="..." placeholders. Values passed in are already HTML-escaped by tasks.js.
+	Keep attributes in double quotes: Frappe templates do not handle single quotes.
+-->
+{% if (view === "list") { %}
+<div class="tq-head">
+	<div class="tq-head-l">
+		<span class="tq-h-t">Tasks</span>
+		<span class="tq-h-c">Follow-ups, demos and actions from requirements, leads, opportunities and visits</span>
+	</div>
+	<div class="tq-head-r">
+		<button type="button" class="tq-refresh" data-act="refresh" title="Refresh tasks">
+			<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+			<span>Refresh</span>
+		</button>
+		<div class="tq-seg" data-el="scopes">
+			{% for (var i = 0; i < scopes.length; i++) { %}
+			<button type="button" data-scope="{%= scopes[i][0] %}" class="{%= scopes[i][0] === scope ? "on" : "" %}">{%= scopes[i][1] %}</button>
+			{% } %}
+		</div>
+		<button type="button" class="tq-btn-primary" data-act="new">{%= icons.plus %}New Task</button>
+	</div>
+</div>
+
+<!-- summary tiles (drawKpis) -->
+<div class="tq-kpis" data-el="kpis"></div>
+
+<div class="tq-card tq-ltbl">
+	<!-- filter bar: quick filters (drawFilterBar), advanced + saved filters, total -->
+	<div class="tq-lbar">
+		<div class="tq-lgrp">
+			<span class="tq-fbtns" data-el="fbtns"></span>
+		</div>
+		<div class="tq-lgrp tq-lgrp-adv">
+			<span class="tq-fbtns" data-el="more"></span>
+			<span class="tq-rc" data-el="total"></span>
+		</div>
+	</div>
+	<!-- active filter chips (drawChips) -->
+	<div data-el="chips"></div>
+	<!-- table: rows come from drawRows -->
+	<div class="tq-table-wrap">
+		<table class="tq-table">
+			<thead>
+				<tr>
+					<th scope="col" style="width:26%">Task</th>
+					<th scope="col" style="width:9%">Type</th>
+					<th scope="col" style="width:11%">Status</th>
+					<th scope="col" style="width:13%">Start → Due</th>
+					<th scope="col" style="width:8%">Priority</th>
+					<th scope="col" style="width:20%">Linked to</th>
+					<th scope="col" style="width:13%">Assigned to</th>
+				</tr>
+			</thead>
+			<tbody data-el="rows">
+				<tr><td colspan="7"><div class="tq-loading"><div class="tq-spinner"></div><span>Loading tasks…</span></div></td></tr>
+			</tbody>
+		</table>
+	</div>
+	<!-- pagination (drawFooter) -->
+	<div class="tq-lfoot" data-el="footer"></div>
+</div>
+
+{% } else if (view === "loading") { %}
+<a class="tq-back" data-act="back">{%= icons.back %}Tasks</a>
+<div class="tq-card tq-loading">{%= message %}</div>
+
+{% } else if (view === "detail") { %}
+<a class="tq-back" data-act="back">{%= icons.back %}Tasks</a>
+
+<!-- hero: ID / type / priority pills, subject, "For ..." line, status button, delete -->
+<div class="tq-card tq-hero">
+	<div class="tq-hero-top">
+		<div style="min-width:0;flex:1 1 360px">
+			<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px">{%= pills %}</div>
+			<div data-el="title-wrap">
+				<div class="tq-title-row">
+					<h1 class="tq-title{%= title_class %}"{%= title_attrs %}>{%= title %}</h1>{%= title_pen %}
+				</div>
+			</div>
+			<div style="margin-top:6px;color:#4b5270">{%= for_line %}created by {%= owner %} on {%= created_on %}</div>
+		</div>
+		<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+			{%= status_ctl %}
+			{% if (can_delete) { %}
+			<button type="button" class="tq-btn ghost tq-del" data-act="delete" title="Delete task" aria-label="Delete task">{%= icons.trash %}</button>
+			{% } %}
+		</div>
+	</div>
+</div>
+
+<div class="tq-cols">
+	<!-- main column: description, requirements & products, activity -->
+	<div class="tq-main">
+		<div class="tq-card">
+			<div class="tq-card-h"><span class="tq-card-t">{%= description_label %}</span>{%= description_pen %}</div>
+			<div data-el="desc"><div class="tq-desc">{%= description %}</div></div>
+		</div>
+		{%= products_card %}
+		<div class="tq-card tqa-card" data-el="activity"></div>
+	</div>
+	<!-- side column: when, assigned to, linked to, details -->
+	<div class="tq-side">
+		{%= when_card %}
+		{%= assignee_card %}
+		{%= linked_card %}
+		{%= details_card %}
+	</div>
+</div>
+
+{% } else if (view === "wizard") { %}
+<div class="tq-head">
+	<div>
+		<a class="tq-back" data-act="cancel" style="margin:0">{%= icons.back %}Tasks</a>
+		<h1 style="margin-top:4px">{%= heading %}</h1>
+	</div>
+	{% if (from_chip) { %}<span class="tq-from" data-el="from">{%= from_chip %}</span>{% } %}
+</div>
+
+<!-- step bar (drawWizardStep) -->
+<div class="tq-wsteps" data-el="wsteps"></div>
+
+<div class="tq-cols">
+	<!-- current step's fields + Back / Next -->
+	<div class="tq-card" style="flex:999 1 560px;min-width:0">
+		<div data-el="wbody"></div>
+		<div class="tq-wfoot">
+			<button type="button" class="tq-btn ghost" data-act="wback"></button>
+			<button type="button" class="tq-btn-primary" data-act="wnext"></button>
+		</div>
+	</div>
+	<!-- live summary (drawSummary) -->
+	<div class="tq-card" style="flex:1 1 300px;min-width:0;padding:14px 16px">
+		<div class="tq-card-t" style="margin-bottom:6px">Summary</div>
+		<div data-el="summary"></div>
+		<div class="tq-note">Each person assigned sees the task in their list. Team tasks show the team name in the list.</div>
+	</div>
+</div>
+{% } %}

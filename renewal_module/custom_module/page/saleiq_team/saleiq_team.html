@@ -1,0 +1,37 @@
+<!-- renewal_module/custom_module/page/saleiq_team/saleiq_team.html -->
+<!-- Page layout only. The JS fills the team list, the details panel and the popups. Do not use single quotes in this file. -->
+<div class="tm-wrap">
+<div class="tm-head">
+<div class="tm-head-text">
+<div class="tm-crumb">Settings › Teams</div>
+<h2 class="tm-title">Teams</h2>
+<p class="tm-sub">Named groups of people. A record set to <b>Team</b> is seen by everyone in its team. Name teams by purpose, not by person: the lead can change, the name stays.
+
+                A team can be part of a bigger team, and that team&#39;s lead sees the sub-team&#39;s records. <span class="tm-count-txt">(<span class="tm-count">0</span> teams)</span></p>
+</div>
+<button type="button" class="tm-b tm-b-blue tm-b-lg tm-btn-new">+ New team</button>
+</div>
+ 
+    <div class="tm-body">
+<section class="tm-card" aria-label="Teams">
+<div class="tm-tools">
+<div class="tm-views" role="tablist" aria-label="View"><button type="button" class="tm-view on" data-view="teams">Teams</button><button type="button" class="tm-view" data-view="people">People</button></div>
+<span class="tm-tools-lb">Type</span>
+<div class="tm-filters"></div>
+<label class="tm-inact"><input type="checkbox" class="tm-show-off"> Show inactive</label>
+<span class="tm-spacer"></span>
+<input class="tm-search" type="search" placeholder="Search team or person" aria-label="Search teams">
+</div>
+<div class="tm-list">
+<div class="tm-empty">Loading teams…</div>
+</div>
+</section>
+ 
+        <aside class="tm-card tm-detail" aria-label="Details"></aside>
+</div>
+ 
+    <div class="tm-modal-bg">
+<div class="tm-modal" role="dialog" aria-modal="true" aria-label="Team form"></div>
+</div>
+</div>
+ 

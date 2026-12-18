@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2026-12-14 10:31:23.660164",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-14 10:31:23.660164",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "opportunity-profit-report",
+ "owner": "Administrator",
+ "page_name": "opportunity-profit-report",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Opportunity Profit Report"
+}

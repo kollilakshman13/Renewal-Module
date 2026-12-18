@@ -1,0 +1,158 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "OLA-26-.####",
+ "creation": "2026-10-16 10:53:48.481172",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "opportunity",
+  "event_type",
+  "scope",
+  "item_row",
+  "item_row_id",
+  "item_name",
+  "from_value",
+  "to_value",
+  "old_date",
+  "new_date",
+  "days_shifted",
+  "value_delta",
+  "extended_stage",
+  "extended_days",
+  "reason_category",
+  "reason",
+  "changed_by",
+  "changed_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "opportunity",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Opportunity ",
+   "options": "Opportunity",
+   "reqd": 1
+  },
+  {
+   "fieldname": "event_type",
+   "fieldtype": "Select",
+   "label": "Event Type",
+   "options": "Created\nDate Change\nStage Change\nValue Change\nProbability Change\nItem Added\nItem Removed\nOwner Change\nStatus Change\nDays Extended\nClosed Won\nClosed Lost\nDead"
+  },
+  {
+   "default": "Opportunity",
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "label": "Scope",
+   "options": "\nOpportunity\nItem"
+  },
+  {
+   "fieldname": "item_row",
+   "fieldtype": "Data",
+   "label": "Item Row"
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name"
+  },
+  {
+   "fieldname": "from_value",
+   "fieldtype": "Data",
+   "label": "From Value"
+  },
+  {
+   "fieldname": "to_value",
+   "fieldtype": "Data",
+   "label": "To Value"
+  },
+  {
+   "fieldname": "old_date",
+   "fieldtype": "Date",
+   "label": "Old Date"
+  },
+  {
+   "fieldname": "new_date",
+   "fieldtype": "Date",
+   "label": "New Date"
+  },
+  {
+   "fieldname": "days_shifted",
+   "fieldtype": "Int",
+   "label": "Days Shifted"
+  },
+  {
+   "fieldname": "value_delta",
+   "fieldtype": "Currency",
+   "label": "Value Delta"
+  },
+  {
+   "fieldname": "extended_stage",
+   "fieldtype": "Data",
+   "label": "Extended Stage"
+  },
+  {
+   "fieldname": "extended_days",
+   "fieldtype": "Int",
+   "label": "Extended days"
+  },
+  {
+   "fieldname": "reason_category",
+   "fieldtype": "Select",
+   "label": "Reason Category",
+   "options": "\nCustomer budget pending\nApproval pending at customer\nTechnical evaluation\nDecision maker unavailable\nLegal / agreement review\nCompetitor comparison\nSite survey pending\nPO process delay\nOther"
+  },
+  {
+   "depends_on": "eval:doc.reason_category == \"Other\"",
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason"
+  },
+  {
+   "fieldname": "changed_by",
+   "fieldtype": "Link",
+   "label": "Changed By",
+   "options": "User"
+  },
+  {
+   "fieldname": "changed_on",
+   "fieldtype": "Datetime",
+   "label": "Changed On"
+  },
+  {
+   "fieldname": "item_row_id",
+   "fieldtype": "Link",
+   "label": "Item Row ID",
+   "options": "Opportunity Item",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-11-20 15:29:43.199365",
+ "modified_by": "Administrator",
+ "module": "Renewal Module",
+ "name": "Opportunity Activity Log",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

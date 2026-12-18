@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from frappe import _
 from frappe.utils import cint, cstr
 from frappe.utils import get_datetime, now_datetime
 
@@ -157,38 +158,42 @@ def make_supplier_quotation_from_opportunity(opportunity_name, items_payload=Non
     """
     from erpnext.controllers.accounts_controller import get_default_taxes_and_charges, get_taxes_and_charges
     from frappe.utils import cstr, get_link_to_form
-	
+    
     try:
         # Parse payload
         if isinstance(items_payload, str):
             items_payload = frappe.parse_json(items_payload)
         else:
             items_payload = items_payload or {}
-		
+        
         # Get Opportunity document
         opportunity = frappe.get_doc("Opportunity", opportunity_name)
-		
+        
         # Create new Supplier Quotation
         supplier_quotation = frappe.new_doc("Supplier Quotation")
-		
+        
         # Map supplier from payload (comes from first item's supplier)
         supplier_name = cstr(items_payload.get("supplier") or "").strip()
         supplier_quotation.supplier = supplier_name
         supplier_quotation.supplier_name = supplier_name
         supplier_quotation.opportunity = opportunity_name
-		
+        
         # Set transaction dates
         supplier_quotation.transaction_date = items_payload.get("transaction_date") or frappe.utils.nowdate()
         supplier_quotation.valid_till = items_payload.get("valid_till") or frappe.utils.add_days(frappe.utils.nowdate(), 7)
-		
+        
         # Map company and user info
         supplier_quotation.company = cstr(items_payload.get("company") or frappe.defaults.get_defaults().get("company") or "").strip()
         supplier_quotation.owner = cstr(items_payload.get("owner") or frappe.session.user).strip()
-		
+        
         # Map contact
         if items_payload.get("contact_person"):
             supplier_quotation.contact_person = cstr(items_payload.get("contact_person")).strip()
-		
+
+        # Map supplier attachment
+        if items_payload.get("supplier_attachment"):
+            supplier_quotation.supplier_attachment = cstr(items_payload.get("supplier_attachment")).strip()
+        
         # Map sales team if provided
         if isinstance(items_payload.get("sales_team"), list):
             for team_member in items_payload.get("sales_team"):
@@ -198,15 +203,15 @@ def make_supplier_quotation_from_opportunity(opportunity_name, items_payload=Non
                         "allocated_percentage": team_member.get("allocated_percentage", 0),
                         "commission_rate": team_member.get("commission_rate", 0),
                     })
-		
+        
         # Add items
         selected_row_names = set(items_payload.get("selected_row_names", []))
         items_list = items_payload.get("items", [])
-		
+        
         for item_data in items_list:
             if selected_row_names and str(item_data.get("name") or "").strip() not in selected_row_names:
                 continue
-			
+            
             # Create new item row
             new_item = {
                 "item_code": item_data.get("item_code", ""),
@@ -218,21 +223,21 @@ def make_supplier_quotation_from_opportunity(opportunity_name, items_payload=Non
                 "amount": item_data.get("amount", 0),
                 "supplier": item_data.get("supplier", ""),
             }
-			
+            
             # Map custom fields from original item
             for key in item_data:
                 if key.startswith("custom_") and key not in new_item:
                     new_item[key] = item_data.get(key)
-			
+            
             supplier_quotation.append("items", new_item)
-		
+        
         # Get and set taxes from default template
         try:
             taxes_template = get_default_taxes_and_charges(
                 "Purchase Taxes and Charges Template",
                 company=supplier_quotation.company
             ) or {}
-			
+            
             if isinstance(taxes_template, dict) and taxes_template.get("taxes"):
                 supplier_quotation.update(taxes_template)
             else:
@@ -255,23 +260,23 @@ def make_supplier_quotation_from_opportunity(opportunity_name, items_payload=Non
                             supplier_quotation.append("taxes", tax_row)
         except Exception as tax_error:
             frappe.log_error(f"Error setting taxes: {str(tax_error)}", "make_supplier_quotation_from_opportunity")
-		
+        
         # Run totals calculation directly. Avoid set_missing_values(), which can fail
         # on heavily customized doctypes when expected docfields are absent.
         try:
             supplier_quotation.run_method("calculate_taxes_and_totals")
         except Exception as calc_error:
             frappe.log_error(f"Error calculating totals: {str(calc_error)}", "make_supplier_quotation_from_opportunity")
-		
+        
         # Save the document
         supplier_quotation.insert()
-		
+        
         return {
             "success": True,
             "supplier_quotation_name": supplier_quotation.name,
             "message": f"Supplier Quotation {get_link_to_form('Supplier Quotation', supplier_quotation.name)} created successfully"
         }
-	
+    
     except Exception as e:
         frappe.log_error(frappe.get_traceback(), "make_supplier_quotation_from_opportunity")
         return {
@@ -529,6 +534,7 @@ def get_list_data(start=0, page_length=20, status="", probability="", owners=Non
         "transaction_date",
         "valid_till",
         "currency",
+        "supplier_attachment",
     ]
 
     for fieldname in optional_fields:
@@ -576,33 +582,33 @@ def get_list_data(start=0, page_length=20, status="", probability="", owners=Non
 
 @frappe.whitelist()
 def get_enabled_users():
-	"""
-	Get list of enabled users with their details.
-	This method bypasses direct User doctype access by using the database query.
-	Returns users who are enabled and have valid email addresses.
-	"""
-	try:
-		# Query the database directly to get users, bypassing permission checks
-		users = frappe.db.get_list(
-			"User",
-			filters={"enabled": 1},
-			fields=["name", "email", "full_name"],
-			order_by="full_name asc",
+    """
+    Get list of enabled users with their details.
+    This method bypasses direct User doctype access by using the database query.
+    Returns users who are enabled and have valid email addresses.
+    """
+    try:
+        # Query the database directly to get users, bypassing permission checks
+        users = frappe.db.get_list(
+            "User",
+            filters={"enabled": 1},
+            fields=["name", "email", "full_name"],
+            order_by="full_name asc",
             ignore_permissions=True
-		)
-		
-		# Format the response
-		return [
-			{
-				"name": u.get("full_name") or u.get("name"),
-				"email": u.get("email") or u.get("name"),
-				"user_id": u.get("name")
-			}
-			for u in users
-		]
-	except Exception as e:
-		frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
-		return []
+        )
+        
+        # Format the response
+        return [
+            {
+                "name": u.get("full_name") or u.get("name"),
+                "email": u.get("email") or u.get("name"),
+                "user_id": u.get("name")
+            }
+            for u in users
+        ]
+    except Exception as e:
+        frappe.log_error(frappe.get_traceback(), "get_enabled_users error")
+        return []
 
 def update_opportunity_notes_html(opportunity):
     """Update notes_html field with a rendered list of notes"""
@@ -931,3 +937,42 @@ def get_opportunity_activity(doctype, name, start=0, limit=20):
     except Exception as e:
         frappe.log_error(frappe.get_traceback(), "get_opportunity_activity Failed")
         return []
+
+
+@frappe.whitelist()
+def update_supplier_attachment(docname, file_url):
+    if not docname or not file_url:
+        frappe.throw(_("Document name and File URL are required"))
+    frappe.has_permission("Supplier Quotation", "write", doc=docname, throw=True)
+    frappe.db.set_value("Supplier Quotation", docname, "supplier_attachment", file_url)
+    file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
+    if file_name:
+        frappe.db.set_value("File", file_name, {
+            "attached_to_doctype": "Supplier Quotation",
+            "attached_to_name": docname,
+            "attached_to_field": "supplier_attachment"
+        })
+    return {"status": "success", "file_url": file_url}
+
+
+@frappe.whitelist()
+def delete_supplier_attachment(docname):
+    if not docname:
+        frappe.throw(_("Document name is required"))
+    frappe.has_permission("Supplier Quotation", "write", doc=docname, throw=True)
+    file_url = frappe.db.get_value("Supplier Quotation", docname, "supplier_attachment")
+    frappe.db.set_value("Supplier Quotation", docname, "supplier_attachment", None)
+    if file_url:
+        file_name = frappe.db.get_value(
+            "File",
+            {"file_url": file_url, "attached_to_doctype": "Supplier Quotation", "attached_to_name": docname},
+            "name"
+        )
+        if not file_name:
+            file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
+        if file_name:
+            try:
+                frappe.delete_doc("File", file_name, ignore_permissions=True)
+            except Exception:
+                pass
+    return {"status": "success"}

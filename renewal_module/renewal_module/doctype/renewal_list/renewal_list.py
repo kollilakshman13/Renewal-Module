@@ -5,7 +5,7 @@
 from frappe.model.document import Document
 
 class RenewalList(Document):
-	pass
+    pass
 
 import frappe
 from frappe import _

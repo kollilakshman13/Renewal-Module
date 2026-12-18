@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2026-12-18 12:02:05.288449",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-18 12:02:05.288449",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "approval-dashboard",
+ "owner": "Administrator",
+ "page_name": "approval-dashboard",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Approval Dashboard"
+}

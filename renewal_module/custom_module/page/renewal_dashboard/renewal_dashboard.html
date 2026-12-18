@@ -1,0 +1,73 @@
+<!-- Renewal Dashboard: same layout model as COF Summary (cof_summary.html) -->
+<div id="renewal-dashboard-root" class="rnd-root">
+	<main class="rnd-main">
+		<div class="rnd-head">
+			<div>
+				<div class="rnd-crumb">Renewals <span>›</span> Dashboard</div>
+				<h2 class="rnd-title">Renewal Dashboard</h2>
+				<div class="rnd-sub" data-ref="subtitle">Loading…</div>
+			</div>
+			<div class="rnd-actions">
+				<button type="button" class="rnd-btn" data-act="report">↗ Open report</button>
+				<button type="button" class="rnd-btn" data-act="list">Open renewal list</button>
+				<button type="button" class="rnd-btn rnd-refresh" data-act="refresh"><span class="rnd-rf">↻</span>
+					Refresh</button>
+			</div>
+		</div>
+
+		<div class="rnd-fbar" data-ref="fbar"></div>
+
+		<div class="rnd-kpis" data-ref="kpis"></div>
+
+		<div class="rnd-row">
+			<section class="rnd-card" data-ref="actions">
+				<div class="rnd-card-h"><b>Action needed</b><span data-ref="actions-sub">as of today</span></div>
+				<div class="rnd-card-body">
+					<div class="rnd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="rnd-card" data-ref="mix">
+				<div class="rnd-card-h"><b>Brand mix</b><span>renewals due in period, by item brand</span></div>
+				<div class="rnd-card-body">
+					<div class="rnd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<div class="rnd-row rnd-row-2">
+			<section class="rnd-card" data-ref="chart">
+				<div class="rnd-card-h"><b data-ref="chart-title">Renewals due</b><span data-ref="chart-sub">by end
+						date</span>
+					<div class="rnd-segs" data-ref="chart-segs"></div>
+				</div>
+				<div class="rnd-card-body">
+					<div class="rnd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="rnd-card" data-ref="stages">
+				<div class="rnd-card-h"><b>Renewals by status</b><span>where renewals due in this period are now</span>
+				</div>
+				<div class="rnd-card-body">
+					<div class="rnd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<section class="rnd-card rnd-flush" data-ref="table">
+			<div class="rnd-card-h"><b>Comparison by</b>
+				<div class="rnd-seg" data-ref="groups"></div><span class="rnd-hint" data-ref="table-hint"></span>
+			</div>
+			<div class="rnd-card-body">
+				<div class="rnd-empty">Loading…</div>
+			</div>
+		</section>
+
+		<section class="rnd-card" data-ref="upcoming">
+			<div class="rnd-card-h"><b>Coming up</b><span data-ref="upcoming-sub">open renewals due soon · as of
+					today</span></div>
+			<div class="rnd-card-body">
+				<div class="rnd-empty">Loading…</div>
+			</div>
+		</section>
+	</main>
+</div>

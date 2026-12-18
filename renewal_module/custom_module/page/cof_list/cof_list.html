@@ -1,14 +1,13 @@
 <div class="cof-page">
 	<div class="page-wrap">
 		<div class="doctype-band"
-			style="position:sticky;top:0;z-index:50;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#8b5cf6 0%,#6d28d9 100%);box-shadow:0 4px 14px rgba(109,40,217,0.43);">
+			style="position:sticky;top:0;z-index:1000;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#8b5cf6 0%,#6d28d9 100%);box-shadow:0 4px 14px rgba(109,40,217,0.43);">
 			<div
 				style="width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,0.18);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
 				<i class="ti ti-clipboard-check" style="font-size:22px;color:#fff;"></i>
 			</div>
 			<div style="flex:1;min-width:0;">
-				<div
-					style="font-family:Syne,sans-serif;font-size:18px;font-weight:700;color:#fff;letter-spacing:-.01em;">
+				<div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-.01em;">
 					Customer Order Form
 				</div>
 				<ol class="breadcrumb"
@@ -59,10 +58,6 @@
 
 			<div class="top-right1">
 				<div class="top-actions-row">
-					<div class="header-title">Opportunity Detail</div>
-					<button class="icon-btn" title="Edit"><i class="ti ti-edit"></i></button>
-					<button class="icon-btn" title="More options"><i class="ti ti-dots"></i></button>
-					<div class="vdivider"></div>
 					<div class="wf-wrap" id="wfWrap">
 						<button class="btn wf-btn" id="wfBtn" type="button" data-action="toggle-workflow">
 							<i class="ti ti-git-branch"></i>
@@ -75,13 +70,14 @@
 							<div class="wf-actions" id="wfActions"></div>
 						</div>
 					</div>
-					<button class="btn btn-with-badge" title="Connections">
+					<button class="btn btn-with-badge" id="cofBtnConnections" title="Connections">
 						<i class="ti ti-link"></i> Connections
-						<span class="btn-counter">5</span>
+						<span class="btn-counter" id="cofConnCount" style="display:none;"></span>
 					</button>
 					<div class="vdivider"></div>
 					<button class="btn"><i class="ti ti-phone-call"></i> Follow-up</button>
-					<button class="btn btn-primary"><i class="ti ti-send"></i> Send Quote</button>
+					<button class="btn btn-primary" id="cofBtnCreateSO" type="button"><i
+							class="ti ti-shopping-cart"></i> Create Sales Order</button>
 				</div>
 
 				<div class="opp-grid">
@@ -90,8 +86,8 @@
 						<span class="detail-val" id="cofQuotationId">-</span>
 					</div>
 					<div class="detail-row detail-col-left">
-						<span class="detail-label"><i class="ti ti-id"></i> COF ID</span>
-						<span class="detail-val" id="cofRecordId">-</span>
+						<span class="detail-label"><i class="ti ti-paperclip"></i> PO Attachment</span>
+						<span class="detail-val" id="cofPoAttachment">-</span>
 					</div>
 					<div class="detail-row detail-col-right detail-row-noborder">
 						<span class="detail-label"><i class="ti ti-user-check"></i> Salesperson</span>
@@ -107,42 +103,16 @@
 
 		<div class="card">
 			<div class="section-head">
-				<div class="section-title">Opportunity Items</div>
+				<div class="section-title">Items</div>
 				<button class="btn"><i class="ti ti-plus"></i> Add Item</button>
 			</div>
-			<div class="table-wrap table-wrap-wide">
-				<table class="table-fixed-head">
-					<thead>
-						<tr>
-							<th class="w-42">ID</th>
-							<th class="w-200">Item</th>
-							<th class="w-90">Brand</th>
-							<th class="w-52 th-right">Qty</th>
-							<th class="w-110 th-right">SP (₹)</th>
-							<th class="w-130 th-right">Sell Amt</th>
-							<th class="w-110 th-right">BP (₹)</th>
-							<th class="w-130 th-right">Buy Amt</th>
-						</tr>
-					</thead>
-				</table>
-				<div class="table-body-scroll">
-					<table class="table-fixed-body">
-						<colgroup>
-							<col class="w-42">
-							<col class="w-200">
-							<col class="w-90">
-							<col class="w-52">
-							<col class="w-110">
-							<col class="w-130">
-							<col class="w-110">
-							<col class="w-130">
-						</colgroup>
-						<tbody id="cofItemsTableBody">
-							<tr>
-								<td colspan="8" class="td-muted" style="text-align:center;">No items available</td>
-							</tr>
-						</tbody>
-					</table>
+			<div style="border:1px solid rgba(0,0,0,0.08);border-radius:10px;background:#f8fafc;">
+				<div id="cofItemsTableBody"
+					style="max-height:460px;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:10px;">
+					<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;">
+						<i class="ti ti-inbox" style="font-size:26px;display:block;margin-bottom:8px;"></i>No items
+						available
+					</div>
 				</div>
 			</div>
 			<div class="items-summary">
@@ -168,81 +138,79 @@
 		</div>
 
 		<div class="card">
-			<div class="activity-header">
-				<div class="section-title">Activity</div>
-				<div class="activity-toolbar">
-					<div class="tabs-row" id="actTabs">
-						<div class="tab active" data-tab="notes">Notes</div>
-						<div class="tab" data-tab="calls">Calls</div>
-						<div class="tab" data-tab="appointments">Appointments</div>
-						<div class="tab" data-tab="comments">Comments</div>
-						<div class="tab" data-tab="attachments">Attachments</div>
-					</div>
-					<div class="vdivider" id="filterDivider"></div>
-					<div class="tabs-row" id="actFilter">
-						<div class="tab active" data-filter="all">All</div>
-						<div class="tab" data-filter="completed">Completed</div>
-						<div class="tab" data-filter="scheduled">Scheduled</div>
-					</div>
+			<div id="cofMarginTableWrap"></div>
+		</div>
+
+		<div class="card">
+			<div id="cofPayTermsWrap"></div>
+		</div>
+
+		<div class="card">
+			<div
+				style="display:flex;align-items:center;gap:0;border-bottom:2px solid rgba(0,0,0,0.07);padding:0 16px;margin:0 -16px 0;">
+				<div class="act-tab active" data-tab="activity"
+					style="font-size:14px;font-weight:700;padding:12px 16px 12px 0;white-space:nowrap;flex-shrink:0;cursor:pointer;border-right:1px solid rgba(0,0,0,0.08);margin-right:4px;margin-bottom:-2px;transition:all .15s;">
+					Activity
 				</div>
+				<div id="actTabs" style="display:flex;gap:0;flex-wrap:wrap;flex:1;">
+					<div class="act-tab" data-tab="notes"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Notes</div>
+					<div class="act-tab" data-tab="calls"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Calls</div>
+					<div class="act-tab" data-tab="appointments"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Appointments</div>
+					<div class="act-tab" data-tab="comments"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Comments</div>
+					<div class="act-tab" data-tab="tasks"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Tasks</div>
+					<div class="act-tab" data-tab="attachments"
+						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">
+						Attachments</div>
+				</div>
+			</div>
+
+			<div id="actFilter" style="display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid rgba(0,0,0,0.05);">
+				<div class="act-filter active" data-filter="scheduled"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:rgba(59,126,248,0.1);color:#3b7ef8;cursor:pointer;border:1px solid rgba(59,126,248,0.2);">
+					Scheduled</div>
+				<div class="act-filter" data-filter="completed"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:#f1f5f9;color:#6b7280;cursor:pointer;border:1px solid rgba(0,0,0,0.08);">
+					Completed</div>
+				<div class="act-filter" data-filter="all"
+					style="padding:3px 12px;font-size:11px;font-weight:600;border-radius:20px;background:#f1f5f9;color:#6b7280;cursor:pointer;border:1px solid rgba(0,0,0,0.08);">
+					All</div>
 			</div>
 
 			<div id="activityList">
-				<div class="act-item" data-tab="notes" data-status="completed">
-					<div class="act-icon note"><i class="ti ti-notes"></i></div>
-					<div class="act-body">
-						<div class="act-title">Follow-up on product demo - client requested revised pricing</div>
-						<div class="act-meta">Added by Divya Nair · 08 May 2025</div>
-					</div>
-					<span class="act-type">Note</span>
-				</div>
-				<div class="act-item" data-tab="calls" data-status="completed">
-					<div class="act-icon call"><i class="ti ti-phone"></i></div>
-					<div class="act-body">
-						<div class="act-title">Initial discovery call - 18 min, discussed requirements</div>
-						<div class="act-meta">Rajan Mehta · 05 May 2025</div>
-					</div>
-					<span class="act-type">Call</span>
-				</div>
-				<div class="act-item" data-tab="appointments" data-status="scheduled">
-					<div class="act-icon appt"><i class="ti ti-calendar-event"></i></div>
-					<div class="act-body">
-						<div class="act-title">Product presentation with Kiran Kumar</div>
-						<div class="act-meta">15 May 2025 · 11:00 AM · Conference Room B</div>
-					</div>
-					<span class="act-type act-type-warning">Scheduled</span>
-				</div>
-				<div class="act-item" data-tab="comments" data-status="completed">
-					<div class="act-icon note"><i class="ti ti-message-circle"></i></div>
-					<div class="act-body">
-						<div class="act-title">Client confirmed delivery timeline - end of June acceptable</div>
-						<div class="act-meta">Divya Nair · 06 May 2025</div>
-					</div>
-					<span class="act-type">Comment</span>
-				</div>
+				<div style="padding:20px;text-align:center;color:#9ca3af;font-size:12px;">No activities yet</div>
 			</div>
 
 			<div id="attachmentsPanel" class="attachments-panel hidden">
-				<div class="att-grid">
-					<div class="att-card">
-						<div class="att-card-icon att-pdf"><i class="ti ti-file-type-pdf"></i></div>
-						<div class="att-card-body">
-							<div class="att-card-title">Purchase Invoice</div>
-							<div class="att-card-file">INV-2024-0031.pdf</div>
-							<div class="att-card-meta">124 KB · May 2025</div>
-						</div>
-						<div class="att-card-actions">
-							<a href="#" class="att-card-btn" title="Download"><i class="ti ti-download"></i></a>
-							<a href="#" class="att-card-btn danger" title="Delete"><i class="ti ti-trash"></i></a>
-						</div>
+				<div style="padding:12px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+					<div id="cofAttUploadZone"
+						style="border:2px dashed rgba(0,0,0,0.12);border-radius:10px;padding:20px;text-align:center;cursor:pointer;transition:all .15s;background:#fafafa;">
+						<i class="ti ti-cloud-upload"
+							style="font-size:26px;color:#9ca3af;display:block;margin-bottom:5px;"></i>
+						<div style="font-size:13px;font-weight:600;color:#374151;">Click to upload (you can select
+							multiple)</div>
+						<div style="font-size:11px;color:#9ca3af;margin-top:2px;">PDF, DOCX, XLSX, PNG, JPG</div>
 					</div>
+					<input type="file" id="cofAttFileInput" multiple style="display:none;">
+				</div>
+				<div id="cofAttPendingList" style="padding:0 16px;display:flex;flex-direction:column;gap:8px;"></div>
+				<div id="cofAttFileList" style="padding:8px 16px 12px;display:flex;flex-direction:column;gap:6px;">
 				</div>
 			</div>
 
 			<div id="actBottom" class="act-bottom"></div>
 
 			<div id="inputNotes" class="act-input-area hidden">
-				<textarea id="noteText" class="act-textarea" placeholder="Write a note..."></textarea>
+				<textarea id="noteText" class="act-textarea" placeholder="Write a note…"></textarea>
 				<div class="act-input-actions">
 					<button class="btn btn-primary" type="button" data-action="save-note"><i class="ti ti-check"></i>
 						Save Note</button>
@@ -251,54 +219,151 @@
 			</div>
 
 			<div id="inputCalls" class="act-input-area hidden">
-				<div class="act-form-grid">
-					<div class="act-field">
-						<label class="act-field-label">Call With</label>
-						<input type="text" class="act-input" placeholder="Contact name">
+				<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+					<div class="act-field" style="margin-bottom:12px;">
+						<label class="act-field-label">Subject</label>
+						<input id="callSubject" type="text" class="act-input"
+							placeholder="e.g. Follow-up call regarding order">
 					</div>
-					<div class="act-field">
-						<label class="act-field-label">Duration (min)</label>
-						<input type="number" class="act-input" placeholder="e.g. 20">
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+						<div class="act-field"><label class="act-field-label">Start Date</label><input
+								id="callStartDate" type="date" class="act-input"></div>
+						<div class="act-field"><label class="act-field-label">Start Time</label><input
+								id="callStartTime" type="time" class="act-input"></div>
+						<div class="act-field"><label class="act-field-label">End Date</label><input id="callEndDate"
+								type="date" class="act-input"></div>
+						<div class="act-field"><label class="act-field-label">End Time</label><input id="callEndTime"
+								type="time" class="act-input"></div>
+					</div>
+					<div class="act-field" style="margin-top:10px;">
+						<label class="act-field-label">Status</label>
+						<select class="act-input" id="callStatus">
+							<option value="Scheduled">Scheduled</option>
+							<option value="Held">Held</option>
+							<option value="Not Responding">Not Responding</option>
+							<option value="Cancelled">Cancelled</option>
+						</select>
+					</div>
+					<div class="act-field" style="margin-top:10px;">
+						<label class="act-field-label">Description</label>
+						<textarea class="act-input" id="callDescription" rows="3" placeholder="Call notes / summary…"
+							style="resize:vertical;"></textarea>
+					</div>
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+						<div class="act-field">
+							<label class="act-field-label">Related To (Customer)</label>
+							<input id="callRelatedTo" type="text" class="act-input" readonly
+								style="background:#f8fafc;color:#6b7280;cursor:default;">
+						</div>
+						<div class="act-field">
+							<label class="act-field-label">Sales Team</label>
+							<input id="callSalesTeam" type="text" class="act-input" readonly
+								style="background:#f8fafc;color:#6b7280;cursor:default;">
+						</div>
 					</div>
 				</div>
 				<div class="act-input-actions">
-					<button class="btn btn-primary" type="button" data-close-tab="calls"><i class="ti ti-check"></i> Log
-						Call</button>
+					<button class="btn btn-primary" type="button" data-action="save-call"><i class="ti ti-check"></i>
+						Log Call</button>
 					<button class="btn" type="button" data-close-tab="calls">Cancel</button>
 				</div>
 			</div>
 
 			<div id="inputAppointments" class="act-input-area hidden">
-				<div class="act-form-grid">
-					<div class="act-field">
-						<label class="act-field-label">Title</label>
-						<input type="text" class="act-input" placeholder="Appointment title">
+				<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+					<div class="act-field" style="margin-bottom:12px;">
+						<label class="act-field-label">Subject <span style="color:#dc2626;">*</span></label>
+						<input id="apptSubject" type="text" class="act-input"
+							placeholder="e.g. Delivery confirmation call">
 					</div>
-					<div class="act-field">
-						<label class="act-field-label">Location</label>
-						<input type="text" class="act-input" placeholder="e.g. Conference Room A">
+					<div class="act-field" style="margin-bottom:12px;">
+						<label class="act-field-label">Scheduled Time <span style="color:#dc2626;">*</span></label>
+						<input id="apptScheduledTime" type="datetime-local" class="act-input">
+					</div>
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+						<div class="act-field"><label class="act-field-label">Customer</label><input
+								id="apptCustomerName" type="text" class="act-input" readonly
+								style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
+						<div class="act-field"><label class="act-field-label">Phone</label><input id="apptCustomerPhone"
+								type="text" class="act-input" placeholder="Phone number"></div>
+						<div class="act-field" style="grid-column:1/-1;"><label
+								class="act-field-label">Email</label><input id="apptCustomerEmail" type="email"
+								class="act-input" placeholder="customer@email.com"></div>
+						<div class="act-field" style="grid-column:1/-1;">
+							<label class="act-field-label">Details</label>
+							<textarea class="act-input" id="apptDetails" rows="3"
+								placeholder="Appointment details / agenda…" style="resize:vertical;"></textarea>
+						</div>
+						<div class="act-field" style="grid-column:1/-1;">
+							<label class="act-field-label">Participants</label>
+							<div id="apptParticipantsSummary" style="font-size:12px;color:#9ca3af;margin-bottom:6px;">No
+								participants selected</div>
+							<div style="position:relative;">
+								<input id="apptParticipantsSearch" type="text" class="act-input"
+									placeholder="Search & select participants…" autocomplete="off">
+								<div id="apptParticipantsDropdown" class="hidden"
+									style="position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);max-height:220px;overflow-y:auto;z-index:200;">
+								</div>
+							</div>
+						</div>
 					</div>
 				</div>
 				<div class="act-input-actions">
-					<button class="btn btn-primary" type="button" data-close-tab="appointments"><i
+					<button class="btn btn-primary" type="button" data-action="save-appointment"><i
 							class="ti ti-check"></i> Schedule</button>
 					<button class="btn" type="button" data-close-tab="appointments">Cancel</button>
+				</div>
+			</div>
+
+			<div id="inputTasks" class="act-input-area hidden">
+				<div style="padding:14px 16px;border-bottom:1px solid rgba(0,0,0,0.06);">
+					<div class="act-field" style="margin-bottom:12px;">
+						<label class="act-field-label">Subject</label>
+						<input id="taskSubject" type="text" class="act-input"
+							placeholder="e.g. Confirm delivery schedule with customer">
+					</div>
+					<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+						<div class="act-field">
+							<label class="act-field-label">Priority</label>
+							<select id="taskPriority" class="act-input">
+								<option value="Low">Low</option>
+								<option value="Medium" selected>Medium</option>
+								<option value="High">High</option>
+							</select>
+						</div>
+						<div class="act-field"><label class="act-field-label">Expected End Date</label><input
+								id="taskEndDate" type="datetime-local" class="act-input"></div>
+					</div>
+					<div class="act-field">
+						<label class="act-field-label">Description</label>
+						<textarea class="act-input" id="taskDescription" rows="3" placeholder="Task details…"
+							style="resize:vertical;"></textarea>
+					</div>
+				</div>
+				<div class="act-field" style="margin-top:12px;">
+					<label class="act-field-label">Assign To</label>
+					<div id="taskAssignSummary" style="font-size:12px;color:#9ca3af;margin-bottom:6px;">No users
+						assigned</div>
+					<div style="position:relative;">
+						<input id="taskAssignSearch" type="text" class="act-input" placeholder="Search & select users…"
+							autocomplete="off">
+						<div id="taskAssignDropdown" class="hidden"
+							style="position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);max-height:220px;overflow-y:auto;z-index:200;">
+						</div>
+					</div>
+				</div>
+				<div class="act-input-actions">
+					<button class="btn btn-primary" type="button" data-action="save-task"><i class="ti ti-check"></i>
+						Save Task</button>
+					<button class="btn" type="button" data-close-tab="tasks">Cancel</button>
 				</div>
 			</div>
 
 			<div id="inputComments" class="act-input-area hidden">
 				<div class="rel-wrap">
 					<textarea id="commentText" class="act-textarea"
-						placeholder="Write a comment... type @ to mention someone"></textarea>
-					<div id="mentionDropdown" class="mention-dropdown hidden">
-						<div class="mention-item" data-mention="Divya Nair">
-							<div class="mention-avatar">DN</div>
-							<div>
-								<div class="mention-name">Divya Nair</div>
-								<div class="mention-role">Salesperson</div>
-							</div>
-						</div>
-					</div>
+						placeholder="Write a comment… type @ to mention someone"></textarea>
+					<div id="mentionDropdown" class="mention-dropdown hidden"></div>
 				</div>
 				<div class="act-input-actions">
 					<button class="btn btn-primary" type="button" data-action="save-comment"><i class="ti ti-check"></i>
@@ -308,26 +373,6 @@
 			</div>
 		</div>
 
-		<div class="card">
-			<div class="section-head">
-				<div class="section-title">Payment Terms</div>
-				<button class="btn"><i class="ti ti-plus"></i> Add Instalment</button>
-			</div>
-			<div class="table-wrap">
-				<table>
-					<thead>
-						<tr>
-							<th class="w-36">#</th>
-							<th>Description</th>
-							<th>Due Date</th>
-							<th class="th-right">%</th>
-							<th class="th-right">Amount (₹)</th>
-							<th>Mode</th>
-							<th>Status</th>
-						</tr>
-					</thead>
-				</table>
-			</div>
-		</div>
+
 	</div>
 </div>

@@ -1,0 +1,39 @@
+<!-- renewal_module/custom_module/page/saleiq_designations/saleiq_designations.html -->
+<!-- Page layout only. The JS fills .dsg-filters, .dsg-rows and .dsg-detail. -->
+<div class="dsg-wrap">
+    <div class="dsg-head">
+        <div class="dsg-head-text">
+            <div class="dsg-crumb">Settings › Designations</div>
+            <h2 class="dsg-title">Designations</h2>
+            <p class="dsg-sub">The company&#39;s levels. Add a designation anywhere: below one, or between two existing
+                levels.
+
+                Each has its roles, default access, approval limit and whom it reports to. <span
+                    class="dsg-count-txt">(<span class="dsg-count">0</span> designations)</span></p>
+        </div>
+        <button type="button" class="dsg-b dsg-b-blue dsg-b-lg dsg-btn-add">+ Add designation</button>
+    </div>
+
+    <div class="dsg-body">
+        <section class="dsg-card dsg-tree" aria-label="Designation tree">
+            <div class="dsg-tools">
+                <span class="dsg-tools-lb">Category</span>
+                <div class="dsg-filters"></div>
+                <span class="dsg-spacer"></span>
+                <input class="dsg-search" type="search" placeholder="Search designation"
+                    aria-label="Search designation">
+                <button type="button" class="dsg-linkbtn dsg-expand">Expand all</button>
+            </div>
+            <div class="dsg-drop-top">Drop here to make it top level</div>
+            <div class="dsg-rows" role="tree">
+                <div class="dsg-empty">Loading designations…</div>
+            </div>
+        </section>
+
+        <aside class="dsg-card dsg-detail" aria-label="Designation details"></aside>
+    </div>
+
+    <div class="dsg-modal-bg">
+        <div class="dsg-modal" role="dialog" aria-modal="true" aria-label="Designation form"></div>
+    </div>
+</div>

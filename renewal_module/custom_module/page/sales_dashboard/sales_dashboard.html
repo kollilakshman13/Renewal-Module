@@ -1,0 +1,887 @@
+<div class="sd-page">
+    <div class="sd-main">
+
+        <!-- ============ HEADER ============ -->
+        <div class="sd-header">
+            <div>
+                <h1>Opportunity Review Dashboard</h1>
+                <div class="sd-sub">Track opportunity performance across stages and time periods</div>
+            </div>
+            <div class="sd-header-controls sdf-bar" id="sd-fbar">
+                <div class="sdf-f"><label>Period</label><button type="button" class="sdf-in" data-sdf="period"></button></div>
+                <div class="sdf-f sdf-cdate" style="display:none"><label>From</label><div class="sdf-date" data-date="from"></div></div>
+                <div class="sdf-f sdf-cdate" style="display:none"><label>To</label><div class="sdf-date" data-date="to"></div></div>
+                <div class="sdf-f"><label>Item group</label><button type="button" class="sdf-in" data-sdf="item_group"></button></div>
+                <div class="sdf-f"><label>Brand</label><button type="button" class="sdf-in" data-sdf="brand"></button></div>
+                <div class="sdf-f"><label>Territory</label><button type="button" class="sdf-in" data-sdf="territory"></button></div>
+                <div class="sdf-f"><label>Sales person</label><button type="button" class="sdf-in" data-sdf="salesperson"></button></div>
+                <div class="sdf-f sdf-f-end"><label>&nbsp;</label>
+                    <button type="button" class="sdf-reset" id="sd-filters-btn" disabled title="Back to This Month with no other filters">⟲ Reset</button>
+                </div>
+                <span class="sd-refresh-status" id="sd-refresh-status" aria-live="polite">Ready</span>
+            </div>
+        </div>
+
+        <!-- ============ TAB BAR ============ -->
+        <div class="sd-tab-bar" id="sd-tab-bar">
+            <button class="sd-tab-btn active" data-tab="overview">Overview</button>
+            <button class="sd-tab-btn" data-tab="renewals">Renewals</button>
+            <button class="sd-tab-btn" data-tab="activity">Activity</button>
+        </div>
+
+        <!-- ============ TAB PANEL: OVERVIEW ============ -->
+        <div class="sd-tab-panel active" data-tab-panel="overview">
+
+            <!-- ============ KPI ROW ============ -->
+            <div class="sd-kpi-row" id="sd-kpi-row">
+
+                <div class="sd-kpi sd-accent-green" data-kpi="pipeline-value">
+                    <div class="sd-kpi-top">
+                        <div class="sd-kpi-icon"><i class="ti ti-moneybag"></i></div>
+                        <div class="sd-kpi-label">Target</div>
+                        <div class="sd-kpi-info"><i class="ti ti-info-circle"></i></div>
+                    </div>
+                    <div class="sd-kpi-value">₹8,56,00,000</div>
+                    <div class="sd-kpi-meta">
+                        <span class="sd-kpi-qty">124 Opportunities</span>
+                        <span class="sd-kpi-badge sd-badge-up"><i class="ti ti-caret-up-filled"></i> 12.6% vs Last
+                            Month</span>
+                    </div>
+                </div>
+
+                <div class="sd-kpi sd-accent-green sd-kpi-clickable" data-kpi="won-this-month">
+                    <div class="sd-kpi-top">
+                        <div class="sd-kpi-icon"><i class="ti ti-trophy"></i></div>
+                        <div class="sd-kpi-label">Achieved</div>
+                        <div class="sd-kpi-info"><i class="ti ti-info-circle"></i></div>
+                    </div>
+                    <div class="sd-kpi-value">₹2,16,00,000</div>
+                    <div class="sd-kpi-meta">
+                        <span class="sd-kpi-qty">2 Opportunities</span>
+                        <span class="sd-kpi-badge sd-kpi-badge-achieved"></span>
+                    </div>
+
+                    <!-- Expand indicator -->
+                    <div class="sd-kpi-expand-hint"><i class="ti ti-chevron-down"></i></div>
+
+                    <!-- Hidden until card is clicked -->
+                    <div class="sd-kpi-newrenewal-panel">
+                        <div class="sd-kpi-nr-row">
+                            <span><i class="sd-dot sd-dot-indigo"></i> New</span>
+                            <b class="sd-kpi-achieved-new">₹1,20,00,000</b>
+                        </div>
+                        <div class="sd-kpi-nr-row">
+                            <span><i class="sd-dot sd-dot-grey"></i> Renewal</span>
+                            <b class="sd-kpi-achieved-renewal">₹96,00,000</b>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sd-kpi sd-accent-indigo sd-kpi-clickable" data-kpi="open-opportunities">
+                    <div class="sd-kpi-top">
+                        <div class="sd-kpi-icon"><i class="ti ti-folder"></i></div>
+                        <div class="sd-kpi-label">Funnel Amount</div>
+                        <div class="sd-kpi-info"><i class="ti ti-info-circle"></i></div>
+                    </div>
+                    <div class="sd-kpi-value">124</div>
+                    <div class="sd-kpi-meta">
+                        <span class="sd-kpi-badge sd-kpi-badge-funnel"></span>
+                    </div>
+                </div>
+
+                <div class="sd-kpi sd-accent-amber" data-kpi="commit-next-month">
+                    <div class="sd-kpi-top">
+                        <div class="sd-kpi-icon"><i class="ti ti-target-arrow"></i></div>
+                        <div class="sd-kpi-label">COMMITTED</div>
+                        <div class="sd-kpi-info"><i class="ti ti-info-circle"></i></div>
+                    </div>
+                    <div class="sd-kpi-value">₹1,60,00,000</div>
+                    <div class="sd-kpi-meta">
+                        <span class="sd-kpi-qty">3 Opportunities</span>
+                        <span class="sd-kpi-badge sd-kpi-badge-committed"></span>
+                    </div>
+                </div>
+
+                <div class="sd-kpi sd-accent-indigo" data-kpi="win-rate">
+                    <div class="sd-kpi-top">
+                        <div class="sd-kpi-icon"><i class="ti ti-trending-up"></i></div>
+                        <div class="sd-kpi-label">WIN RATE</div>
+                        <div class="sd-kpi-info"><i class="ti ti-info-circle"></i></div>
+                    </div>
+                    <div class="sd-kpi-value">34%</div>
+                    <div class="sd-kpi-meta">
+                        <span class="sd-kpi-badge sd-kpi-badge-winrate"></span>
+                    </div>
+                </div>
+
+                <div class="sd-kpi sd-accent-amber sd-kpi-donut-card" data-kpi="target-achievement-performance">
+                    <div class="sd-kpi-donut-content">
+                        <div class="sd-kpi-donut-wrapper">
+                            <svg class="sd-kpi-donut-svg" viewBox="0 0 160 160">
+                                <!-- Background ring -->
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#f0f3f9" stroke-width="20" />
+                                <!-- Good (Green): >90% -->
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#1fb17a" stroke-width="20"
+                                    stroke-dasharray="150.8 226.2" stroke-dashoffset="0" />
+                                <!-- Normal (Blue): 75-90% -->
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#3b66f0" stroke-width="20"
+                                    stroke-dasharray="113.1 263.9" stroke-dashoffset="-150.8" />
+                                <!-- Poor (Amber): 50-74% -->
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#f5a623" stroke-width="20"
+                                    stroke-dasharray="67.8 309.2" stroke-dashoffset="-263.9" />
+                                <!-- Danger (Red): <50% -->
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#e6584f" stroke-width="20"
+                                    stroke-dasharray="45.3 331.7" stroke-dashoffset="-331.7" />
+                            </svg>
+                            <div class="sd-kpi-donut-center">
+                                <span class="sd-kpi-donut-num sd-target-achievement-pct">—</span>
+                                <span class="sd-kpi-donut-text">ACHIEVED</span>
+                            </div>
+                        </div>
+                        <div class="sd-kpi-status-counts">
+                            <div class="sd-status-count-item sd-sc-good">
+                                <span class="sd-sc-dot"></span> Good (&gt;90%)
+                            </div>
+                            <div class="sd-status-count-item sd-sc-normal">
+                                <span class="sd-sc-dot"></span> Normal (75-90%)
+                            </div>
+                            <div class="sd-status-count-item sd-sc-poor">
+                                <span class="sd-sc-dot"></span> Poor (50-74%)
+                            </div>
+                            <div class="sd-status-count-item sd-sc-danger">
+                                <span class="sd-sc-dot"></span> Danger (&lt;50%)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- ============ MIDDLE ROW: Weekly / Monthly Cards & Sales Funnel ============ -->
+            <div class="sd-middle-grid">
+
+                <!-- Left Column: Period Cards -->
+                <div class="sd-weekly-cards-grid">
+
+                    <!-- LAST WEEK (Weekly Group) -->
+                    <!-- ACHIEVED (New vs Renewal split) -->
+                    <div class="sd-panel" data-panel="achieved" data-period-group="weekly">
+                        <div class="sd-panel-head">
+                            <div class="sd-panel-title">ACHIEVED</div>
+                            <div class="sd-panel-icon-badge sd-badge-green"><i class="ti ti-trophy"></i></div>
+                        </div>
+                        <div class="sd-split-bars">
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">New</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-new sd-achieved-new-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-achieved-new-val">₹0</span>
+                            </div>
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">Renewal</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-renewal sd-achieved-renewal-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-achieved-renewal-val">₹0</span>
+                            </div>
+                        </div>
+                        <div class="sd-panel-note sd-achieved-note">Total Achieved: ₹0 • 0 Opportunities</div>
+                    </div>
+
+                    <!-- THIS WEEK (Weekly Group) -->
+                    <!-- COMMITTED (New vs Renewal split) -->
+                    <div class="sd-panel" data-panel="committed-split" data-period-group="weekly">
+                        <div class="sd-panel-head">
+                            <div class="sd-panel-title">COMMITTED</div>
+                            <div class="sd-panel-icon-badge sd-badge-amber"><i class="ti ti-target-arrow"></i></div>
+                        </div>
+                        <div class="sd-split-bars">
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">New</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-new sd-committed-new-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-committed-new-val">₹0</span>
+                            </div>
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">Renewal</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-renewal sd-committed-renewal-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-committed-renewal-val">₹0</span>
+                            </div>
+                        </div>
+                        <div class="sd-panel-note sd-committed-note">Total Committed: ₹0 • 0 Opportunities</div>
+                    </div>
+
+
+                    <!-- FUNNEL (New vs Renewal split) -->
+                    <div class="sd-panel" data-panel="funnel-split" data-period-group="weekly">
+                        <div class="sd-panel-head">
+                            <div class="sd-panel-title">FUNNEL</div>
+                            <div class="sd-panel-icon-badge sd-badge-indigo"><i class="ti ti-folder"></i></div>
+                        </div>
+                        <div class="sd-split-bars">
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">New</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-new sd-funnel-new-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-funnel-new-val">₹0</span>
+                            </div>
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">Renewal</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-renewal sd-funnel-renewal-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-funnel-renewal-val">₹0</span>
+                            </div>
+                        </div>
+                        <div class="sd-panel-note sd-funnel-split-note">Total Funnel: ₹0 • 0 Opportunities</div>
+                    </div>
+
+                    <!-- NEXT WEEK COMMITTED (Weekly Group) -->
+                    <div class="sd-panel sd-panel-donut" data-panel="next-week-committed" data-period-group="weekly">
+                        <div class="sd-panel-head">
+                            <div class="sd-panel-title sd-next-period-title">NEXT WEEK COMMITTED</div>
+                            <div class="sd-panel-icon-badge sd-badge-amber"><i class="ti ti-calendar"></i></div>
+                        </div>
+                        <div class="sd-nextperiod-summary">
+                            <div class="sd-nextperiod-ring-wrap">
+                                <svg class="sd-nextperiod-ring-svg" viewBox="0 0 56 56">
+                                    <circle cx="28" cy="28" r="21" fill="none" stroke="#eef1f8" stroke-width="9" />
+                                    <circle cx="28" cy="28" r="21" fill="none" stroke="var(--sd-amber)" stroke-width="9"
+                                        stroke-dasharray="132 0" transform="rotate(-90 28 28)" />
+                                </svg>
+                            </div>
+                            <div class="sd-nextperiod-val sd-donut-val">₹0</div>
+                        </div>
+                        <div class="sd-split-bars">
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">New</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-new sd-nextperiod-new-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-nextperiod-new-val">₹0</span>
+                            </div>
+                            <div class="sd-split-bar-row">
+                                <span class="sd-split-bar-label">Renewal</span>
+                                <div class="sd-split-bar-track">
+                                    <div class="sd-split-bar-fill sd-split-bar-renewal sd-nextperiod-renewal-bar"
+                                        style="width: 0%;"></div>
+                                </div>
+                                <span class="sd-split-bar-value sd-nextperiod-renewal-val">₹0</span>
+                            </div>
+                        </div>
+                        <div class="sd-panel-note sd-nextperiod-note">No committed opportunities for next period yet
+                        </div>
+                    </div>
+
+
+
+                </div>
+
+                <!-- Right Column: Sales Funnel by Stage -->
+                <div class="sd-panel sd-panel-funnel">
+                    <div class="sd-panel-head">
+                        <div class="sd-panel-title">SALES FUNNEL BY STAGE <i
+                                class="ti ti-info-circle sd-info-inline"></i>
+                        </div>
+                    </div>
+
+                    <div class="sd-funnel-container">
+                        <div class="sd-funnel-header">
+                            <span class="sd-fh-stage">STAGE</span>
+                            <div class="sd-fh-metrics">
+                                <span>VALUE (₹)</span>
+                                <span>OPPS</span>
+                            </div>
+                        </div>
+
+                        <div class="sd-funnel-body">
+                            <!-- Stage 1 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-1">
+                                        <span>Closed Won</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹2,16,635</span>
+                                    <span class="sd-fm-opp">2</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 2 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-2">
+                                        <span>Initial Analysis</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop sd-drop-red"><i class="ti ti-caret-down-filled"></i>
+                                        100%</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 3 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-3">
+                                        <span>POC/Demos/Webinars</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 4 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-4">
+                                        <span>Prospecting</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 5 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-5">
+                                        <span>Proposal</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 6 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-6">
+                                        <span>Negotiation</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 7 -->
+                            <div class="sd-funnel-row">
+                                <div class="sd-funnel-bar-wrap">
+                                    <div class="sd-funnel-bar f-stage-7">
+                                        <span>Order Committed</span>
+                                    </div>
+                                </div>
+                                <div class="sd-funnel-metrics">
+                                    <span class="sd-fm-val">₹0</span>
+                                    <span class="sd-fm-opp">0</span>
+                                    <span class="sd-fm-drop">–</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="sd-funnel-foot">
+                        <span>Overall Conversion (Closed Won)</span>
+                        <b>100%</b>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- ============ BRAND-WISE SPLIT — full-width row ============ -->
+            <!-- ============ BRAND-WISE SPLIT + OPPORTUNITY AGING — side by side ============ -->
+            <div class="sd-brand-aging-row">
+
+                <!-- Brand-Wise Split (Value) -->
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">BRAND-WISE SPLIT <span class="sd-title-sub">(Value)</span></div>
+                    </div>
+                    <div class="sd-brand-split-grid">
+                        <div class="sd-brand-card sd-brand-bars-card">
+                            <div class="sd-brand-donut-header">
+                                <span class="sd-bc-lbl">WON</span>
+                                <span class="sd-bc-val sd-bws-won-val sd-bc-val-green">₹0</span>
+                            </div>
+                            <div class="sd-brand-bars-wrap">
+                                <div class="sd-brand-bars-scroll" id="sd-won-brand-bars"></div>
+                                <div class="sd-brand-bars-fade"></div>
+                            </div>
+                        </div>
+
+                        <div class="sd-brand-card sd-brand-bars-card">
+                            <div class="sd-brand-donut-header">
+                                <span class="sd-bc-lbl">COMMITTED</span>
+                                <span class="sd-bc-val sd-bws-committed-val sd-bc-val-amber">₹0</span>
+                            </div>
+                            <div class="sd-brand-bars-wrap">
+                                <div class="sd-brand-bars-scroll" id="sd-committed-brand-bars"></div>
+                                <div class="sd-brand-bars-fade"></div>
+                            </div>
+                        </div>
+
+                        <div class="sd-brand-card sd-brand-bars-card">
+                            <div class="sd-brand-donut-header">
+                                <span class="sd-bc-lbl">NEXT MONTH COMMITTED</span>
+                                <span class="sd-bc-val sd-bws-nextmonth-val sd-bc-val-blue">₹0</span>
+                            </div>
+                            <div class="sd-brand-bars-wrap">
+                                <div class="sd-brand-bars-scroll" id="sd-nextmonth-brand-bars"></div>
+                                <div class="sd-brand-bars-fade"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Opportunity Aging (Open Opportunities) -->
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">OPPORTUNITY AGING <span class="sd-title-sub">(Open
+                                Opportunities)</span>
+                        </div>
+                    </div>
+                    <div class="sd-aging-grid">
+                        <div class="sd-aging-card sd-aging-green">
+                            <div class="sd-aging-range">0 – 30 Days</div>
+                            <div class="sd-aging-count sd-aging-0-30-count">34</div>
+                            <div class="sd-aging-pct sd-aging-0-30-pct">27%</div>
+                        </div>
+                        <div class="sd-aging-card sd-aging-blue">
+                            <div class="sd-aging-range">31 – 60 Days</div>
+                            <div class="sd-aging-count sd-aging-31-60-count">27</div>
+                            <div class="sd-aging-pct sd-aging-31-60-pct">22%</div>
+                        </div>
+                        <div class="sd-aging-card sd-aging-orange">
+                            <div class="sd-aging-range">61 – 90 Days</div>
+                            <div class="sd-aging-count sd-aging-61-90-count">15</div>
+                            <div class="sd-aging-pct sd-aging-61-90-pct">12%</div>
+                        </div>
+                        <div class="sd-aging-card sd-aging-red">
+                            <div class="sd-aging-range">90+ Days</div>
+                            <div class="sd-aging-count sd-aging-90-plus-count">8</div>
+                            <div class="sd-aging-pct sd-aging-90-plus-pct">6%</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- ============ TABLES ROW: Risk & Salesperson Performance + Brand Split ============ -->
+            <div class="sd-tables-row">
+
+                <!-- Top 10 Revenue Customers -->
+                <div class="sd-panel sd-panel-nopad sd-panel-flex">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">TOP 10 REVENUE CUSTOMERS</div>
+                    </div>
+                    <div class="sd-table-wrap">
+                        <table class="sd-data-table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>Customer</th>
+                                    <th>Total Revenue (₹)</th>
+                                    <th>Orders</th>
+                                    <th>Last Order</th>
+                                    <th>Growth</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sd-top-customers-body">
+                                <tr>
+                                    <td colspan="6" class="sd-panel-note">Loading...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="sd-drill-anywhere-foot">
+                        Click on any customer to view their full order history and account details.
+                    </div>
+                </div>
+
+                <!-- Right Column: Salesperson Performance & Brand-Wise Split -->
+                <div class="sd-right-tables-col">
+
+                    <!-- Salesperson Performance -->
+                    <div class="sd-panel sd-panel-nopad">
+                        <div class="sd-panel-head sd-panel-head-pad">
+                            <div class="sd-panel-title">SALESPERSON PERFORMANCE</div>
+                        </div>
+                        <div class="sd-table-wrap">
+                            <table class="sd-data-table sd-sp-table">
+                                <thead>
+                                    <tr>
+                                        <th>Sales Person</th>
+                                        <th>Open Opps</th>
+                                        <th>Won</th>
+                                        <th>Commit</th>
+                                        <th>Win Rate</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="sd-salesperson-body">
+                                    <tr>
+                                        <td colspan="6" class="sd-panel-note">Loading...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+
+
+                </div>
+
+            </div>
+
+        </div>
+        <!-- ============ END TAB PANEL: OVERVIEW ============ -->
+
+        <!-- ============ TAB PANEL: RENEWALS ============ -->
+        <div class="sd-tab-panel" data-tab-panel="renewals">
+            <!-- Renewal Health (This Month) -->
+            <div class="sd-panel sd-panel-nopad">
+                <div class="sd-panel-head sd-panel-head-pad">
+                    <div class="sd-panel-title">RENEWAL HEALTH</div>
+                </div>
+                <div class="sd-renewal-grid">
+                    <div class="sd-renewal-card sd-rh-green sd-renewal-due-card">
+                        <div class="sd-renewal-due-header">
+                            <div class="sd-renewal-due-icon"><i class="ti ti-refresh"></i></div>
+                            <div>
+                                <div class="sd-rh-label">RENEWALS DUE THIS PERIOD</div>
+                                <div class="sd-renewal-due-value">
+                                    <span class="sd-rh-due-val">0</span>
+                                    <span class="sd-renewal-due-sep">&middot;</span>
+                                    <span class="sd-rh-due-qty">₹0</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="sd-renewal-due-strip">
+                            <div class="sd-renewal-due-segment sd-renewal-due-got-order" style="width: 0%;"></div>
+                            <div class="sd-renewal-due-segment sd-renewal-due-active" style="width: 0%;"></div>
+                            <div class="sd-renewal-due-segment sd-renewal-due-draft" style="width: 0%;"></div>
+                            <div class="sd-renewal-due-segment sd-renewal-due-lost" style="width: 0%;"></div>
+                        </div>
+                        <div class="sd-renewal-due-legend">
+                            <span><i class="sd-renewal-due-dot sd-renewal-due-dot-green"></i>Got Order <b
+                                    class="sd-rh-got-order-count">0</b></span>
+                            <span><i class="sd-renewal-due-dot sd-renewal-due-dot-indigo"></i>Active <b
+                                    class="sd-rh-active-count">0</b></span>
+                            <span><i class="sd-renewal-due-dot sd-renewal-due-dot-amber"></i>Draft <b
+                                    class="sd-rh-draft-count">0</b></span>
+                            <span><i class="sd-renewal-due-dot sd-renewal-due-dot-red"></i>Lost <b
+                                    class="sd-rh-lost-count">0</b></span>
+                            <span class="sd-renewal-due-newopp"><i
+                                    class="sd-renewal-due-dot sd-renewal-due-dot-grey"></i>New Opp <b
+                                    class="sd-rh-newopp-count">0</b> <em>(not in total)</em></span>
+                        </div>
+                    </div>
+                    <div class="sd-renewal-card sd-renewal-icon-card">
+                        <div class="sd-renewal-icon-header">
+                            <div class="sd-renewal-icon sd-renewal-icon-accent"><i class="ti ti-plus"></i></div>
+                            <div>
+                                <div class="sd-rh-label">NEW RENEWAL CREATED</div>
+                                <div class="sd-renewal-icon-value">
+                                    <span class="sd-rh-created-val">0</span>
+                                    <span class="sd-renewal-icon-sep">&middot;</span>
+                                    <span class="sd-rh-created-qty">₹0</span>
+                                </div>
+                            </div>
+                        </div>
+                        <span class="sd-kpi-badge sd-rh-created-badge"></span>
+                    </div>
+
+                    <div class="sd-renewal-card sd-renewal-icon-card sd-rh-red">
+                        <div class="sd-renewal-icon-header">
+                            <div class="sd-renewal-icon sd-renewal-icon-red"><i class="ti ti-alert-triangle"></i></div>
+                            <div>
+                                <div class="sd-rh-label">OVERDUE RENEWALS</div>
+                                <div class="sd-renewal-icon-value">
+                                    <span class="sd-rh-overdue-val">0</span>
+                                    <span class="sd-renewal-icon-sep">&middot;</span>
+                                    <span class="sd-rh-overdue-qty">₹0</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+
+            <!-- ============ RENEWAL CHARTS ROW ============ -->
+            <div class="sd-renewals-charts-row">
+
+                <!-- Renewal Trend -->
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">RENEWAL TREND <span
+                                class="sd-title-sub sd-renewal-trend-fy-label"></span></div>
+                    </div>
+                    <div class="sd-trend-chart">
+                        <div class="sd-trend-bars" id="sd-renewal-trend-bars"></div>
+                    </div>
+                </div>
+
+                <!-- Renewal Status Breakdown -->
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">RENEWAL STATUS BREAKDOWN</div>
+                    </div>
+                    <div class="sd-renewal-status-content">
+                        <div class="sd-renewal-status-donut-wrap">
+                            <svg viewBox="0 0 160 160" id="sd-renewal-status-donut">
+                                <circle cx="80" cy="80" r="60" fill="none" stroke="#f0f3f9" stroke-width="20" />
+                            </svg>
+                            <div class="sd-kpi-donut-center">
+                                <span class="sd-kpi-donut-num sd-renewal-status-total">0</span>
+                                <span class="sd-kpi-donut-text">TOTAL</span>
+                            </div>
+                        </div>
+                        <div class="sd-renewal-status-legend" id="sd-renewal-status-legend"></div>
+                    </div>
+                </div>
+
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">UPCOMING RENEWALS</div>
+                    </div>
+                    <div class="sd-upcoming-buckets">
+                        <div class="sd-upcoming-bucket-card sd-upcoming-bucket-active" data-bucket="30">
+                            <div class="sd-upcoming-bucket-count sd-bucket-30-count">0</div>
+                            <div class="sd-upcoming-bucket-label">Next 30 Days</div>
+                        </div>
+                        <div class="sd-upcoming-bucket-card" data-bucket="60">
+                            <div class="sd-upcoming-bucket-count sd-bucket-60-count">0</div>
+                            <div class="sd-upcoming-bucket-label">Next 60 Days</div>
+                        </div>
+                        <div class="sd-upcoming-bucket-card" data-bucket="90">
+                            <div class="sd-upcoming-bucket-count sd-bucket-90-count">0</div>
+                            <div class="sd-upcoming-bucket-label">Next 90 Days</div>
+                        </div>
+                    </div>
+                    <div class="sd-table-wrap sd-upcoming-scroll-wrap">
+                        <table class="sd-data-table">
+                            <thead>
+                                <tr>
+                                    <th>Renewal ID</th>
+                                    <th>Customer</th>
+                                    <th>End Date</th>
+                                    <th>Qty</th>
+                                    <th>Amount (₹)</th>
+                                    <th>Due In</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sd-upcoming-renewals-body">
+                                <tr>
+                                    <td colspan="4" class="sd-panel-note">Loading...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="sd-panel sd-panel-nopad">
+                    <div class="sd-panel-head sd-panel-head-pad">
+                        <div class="sd-panel-title">RENEWALS BY BRAND</div>
+                    </div>
+                    <div class="sd-renewals-brand-bars" id="sd-renewals-brand-bars"></div>
+                </div>
+
+            </div>
+
+
+
+        </div>
+        <!-- ============ END TAB PANEL: RENEWALS ============ -->
+
+        <!-- ============ TAB PANEL: ACTIVITY ============ -->
+        <!-- ============ TAB PANEL: ACTIVITY ============ -->
+        <div class="sd-tab-panel" data-tab-panel="activity">
+
+            <!-- ============ ACTIVITY SUMMARY (This Month) ============ -->
+            <!-- ============ ACTIVITY SUMMARY (This Month) ============ -->
+            <div class="sd-activity-summary-row">
+                <div class="sd-act-summary-card sd-as-indigo">
+                    <div class="sd-as-top">
+                        <div class="sd-as-icon"><i class="ti ti-phone-call"></i></div>
+                        <div class="sd-as-label">Calls</div>
+                    </div>
+                    <div class="sd-as-value">8 <span class="sd-as-target">/ 10</span></div>
+                    <div class="sd-as-progress-track">
+                        <div class="sd-as-progress-fill" style="width: 80%;"></div>
+                    </div>
+                    <div class="sd-as-pct">80% of target</div>
+                </div>
+
+                <div class="sd-act-summary-card sd-as-violet">
+                    <div class="sd-as-top">
+                        <div class="sd-as-icon"><i class="ti ti-calendar-time"></i></div>
+                        <div class="sd-as-label">Appointments</div>
+                    </div>
+                    <div class="sd-as-value">8 <span class="sd-as-target">/ 10</span></div>
+                    <div class="sd-as-progress-track">
+                        <div class="sd-as-progress-fill" style="width: 80%;"></div>
+                    </div>
+                    <div class="sd-as-pct">80% of target</div>
+                </div>
+
+                <div class="sd-act-summary-card sd-as-amber">
+                    <div class="sd-as-top">
+                        <div class="sd-as-icon"><i class="ti ti-presentation"></i></div>
+                        <div class="sd-as-label">Demos</div>
+                    </div>
+                    <div class="sd-as-value">3 <span class="sd-as-target">/ 5</span></div>
+                    <div class="sd-as-progress-track">
+                        <div class="sd-as-progress-fill sd-as-progress-amber" style="width: 60%;"></div>
+                    </div>
+                    <div class="sd-as-pct">60% of target</div>
+                </div>
+
+                <div class="sd-act-summary-card sd-as-green">
+                    <div class="sd-as-top">
+                        <div class="sd-as-icon"><i class="ti ti-user-plus"></i></div>
+                        <div class="sd-as-label">New Customers</div>
+                    </div>
+                    <div class="sd-as-value">5 <span class="sd-as-target">/ 8</span></div>
+                    <div class="sd-as-progress-track">
+                        <div class="sd-as-progress-fill sd-as-progress-amber" style="width: 63%;"></div>
+                    </div>
+                    <div class="sd-as-pct">63% of target</div>
+                </div>
+
+                <div class="sd-act-summary-card sd-as-teal">
+                    <div class="sd-as-top">
+                        <div class="sd-as-icon"><i class="ti ti-broadcast"></i></div>
+                        <div class="sd-as-label">Webinars</div>
+                    </div>
+                    <div class="sd-as-value">2 <span class="sd-as-target">/ 3</span></div>
+                    <div class="sd-as-progress-track">
+                        <div class="sd-as-progress-fill sd-as-progress-amber" style="width: 67%;"></div>
+                    </div>
+                    <div class="sd-as-pct">67% of target</div>
+                </div>
+            </div>
+
+            <!-- NEW CUSTOMERS (This Week) (Weekly Group) -->
+            <div class="sd-panel sd-panel-newcust" data-panel="new-customers" data-period-group="weekly">
+                <div class="sd-panel-head">
+                    <div class="sd-panel-title">NEW CUSTOMERS <span class="sd-title-sub">(This Week)</span></div>
+                    <div class="sd-panel-icon-badge sd-badge-violet"><i class="ti ti-user-plus"></i></div>
+                </div>
+                <div class="sd-newcust-summary">
+                    <div class="sd-newcust-period">
+                        <span>Previous period</span>
+                        <strong class="sd-newcust-prev-value">0</strong>
+                        <small>New records</small>
+                    </div>
+                    <div class="sd-newcust-arrow"><i class="ti ti-arrow-right"></i></div>
+                    <div class="sd-newcust-period sd-newcust-period-current">
+                        <span>Current period</span>
+                        <strong class="sd-newcust-current-value">0</strong>
+                        <small>New records</small>
+                    </div>
+                </div>
+                <div class="sd-newcust-legend">
+                    <span><i class="sd-dot sd-dot-amber"></i> New Records <b>0</b></span>
+                    <span><i class="sd-dot sd-dot-green"></i> First-Time Buyers <b
+                            class="sd-first-time-buyers">0</b></span>
+                </div>
+                <div class="sd-panel-note">This Week: New Records 0 • First-Time Buyers 0</div>
+            </div>
+
+            <!-- ============ ACTIVITY BREAKDOWN BY PERIOD ============ -->
+            <div class="sd-panel sd-panel-nopad">
+                <div class="sd-panel-head sd-panel-head-pad">
+                    <div class="sd-panel-title">ACTIVITY BREAKDOWN <span class="sd-title-sub">(By Period)</span></div>
+                </div>
+                <div class="sd-table-wrap">
+                    <table class="sd-data-table sd-activity-table">
+                        <thead>
+                            <tr>
+                                <th>Period</th>
+                                <th><i class="ti ti-phone-call"></i> Calls</th>
+                                <th><i class="ti ti-calendar-time"></i> Appointments</th>
+                                <th><i class="ti ti-presentation"></i> Demos</th>
+                                <th><i class="ti ti-user-plus"></i> New Customers</th>
+                                <th><i class="ti ti-broadcast"></i> Webinars</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="sd-td-bold">Last Week</td>
+                                <td>5</td>
+                                <td>4</td>
+                                <td>1</td>
+                                <td>2</td>
+                                <td>0</td>
+                            </tr>
+                            <tr>
+                                <td class="sd-td-bold">This Week</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                            </tr>
+                            <tr>
+                                <td class="sd-td-bold">Next Week</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>1</td>
+                                <td>0</td>
+                                <td>1</td>
+                            </tr>
+                            <tr class="sd-activity-row-highlight">
+                                <td class="sd-td-bold">This Month</td>
+                                <td>8</td>
+                                <td>8</td>
+                                <td>3</td>
+                                <td>5</td>
+                                <td>2</td>
+                            </tr>
+                            <tr>
+                                <td class="sd-td-bold">Next Month</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                                <td>0</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+        <!-- ============ END TAB PANEL: ACTIVITY ============ -->
+        <!-- ============ END TAB PANEL: ACTIVITY ============ -->
+
+    </div>
+</div>

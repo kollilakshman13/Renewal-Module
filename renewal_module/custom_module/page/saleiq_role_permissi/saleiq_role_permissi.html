@@ -1,0 +1,34 @@
+<!-- renewal_module/custom_module/page/saleiq_role_permissi/saleiq_role_permissi.html -->
+<!-- Page layout only. The JS fills the role list, the permission grid, the changes bar and the popups. Do not use single quotes in this file. -->
+<div class="rp-wrap">
+    <div class="rp-head">
+        <div class="rp-head-text">
+            <div class="rp-crumb">Settings › Role permissions</div>
+            <h2 class="rp-title">Role permissions</h2>
+            <p class="rp-sub">People get a <b>Role profile</b>; a profile is a group of roles, and permissions are set
+                on each role inside it. <b>Records</b> sets how far the role reaches: <b>All</b> (then the record&#39;s
+                Private / Team / Global and the reporting line decide),
+                <b>Own</b> (only records the user created) or <b>None</b>. The ticks set the actions.
+            </p>
+        </div>
+        <button type="button" class="rp-b rp-b-blue rp-b-lg rp-btn-new">+ New role profile</button>
+    </div>
+
+    <div class="rp-body">
+        <aside class="rp-card rp-roles">
+            <input class="rp-role-q" type="search" placeholder="Search role profiles" aria-label="Search role profiles">
+            <div class="rp-role-list">
+                <div class="rp-empty">Loading role profiles…</div>
+            </div>
+        </aside>
+        <section class="rp-card rp-grid-card">
+            <div class="rp-empty">Select a role.</div>
+        </section>
+    </div>
+
+    <div class="rp-bar"></div>
+
+    <div class="rp-modal-bg">
+        <div class="rp-modal" role="dialog" aria-modal="true" aria-label="Role permissions"></div>
+    </div>
+</div>

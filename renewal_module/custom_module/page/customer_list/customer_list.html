@@ -190,10 +190,18 @@
 
       <div class="cust-pane is-on" data-pane="overview">
         <!-- 5-Year Billing Trend -->
-        <div class="cust-section-header" style="margin-top: 24px;">
-          <i class="ti ti-chart-bar"></i> 5-Year Billing Trend
-        </div>
-        <div class="cust-five-year-card" id="cd-five-year-billing-block" style="margin-top: 16px;margin-bottom: 16px;">
+        <div class="cust-five-year-card" id="cd-five-year-billing-block" style="margin-top: 24px; margin-bottom: 20px;">
+          <div class="cust-five-year-card-header">
+            <div class="cust-five-year-header-left">
+              <div class="cust-five-year-header-title">
+                <span class="cust-five-year-icon-wrap"><i class="ti ti-chart-bar"></i></span>
+                <div>
+                  <h3 class="cust-five-year-title">5-Year Revenue &amp; Billing Trend</h3>
+                  <p class="cust-five-year-subtitle">5-year stacked trend of Paid &amp; Outstanding with Billing Amount trajectory</p>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="cust-five-year-layout">
             <!-- Left Side: Stats Summary -->
             <div class="cust-five-year-stats" id="cd-five-year-stats">
@@ -256,6 +264,11 @@
         <div class="cust-block" id="cd-monthly-block" style="margin-top: 16px;">
           <div class="cust-block-head">
             <h3><i class="ti ti-chart-bar"></i>Month-wise Billing</h3>
+            <div class="cust-monthly-toggle-group" id="cd-monthly-toggle-group">
+              <button type="button" class="cust-monthly-toggle-btn active" data-mode="net" title="Show Net Amount (Base revenue without tax)">Net</button>
+              <button type="button" class="cust-monthly-toggle-btn" data-mode="total" title="Show Total Amount (With tax)">Total</button>
+              <button type="button" class="cust-monthly-toggle-btn" data-mode="stacked" title="Show Stacked Net &amp; Tax">Stacked</button>
+            </div>
           </div>
           <div id="cd-monthly-chart" class="cust-monthly-chart-wrap"></div>
         </div>

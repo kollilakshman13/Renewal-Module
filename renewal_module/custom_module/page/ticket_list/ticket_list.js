@@ -1021,7 +1021,7 @@ function bindFilterEvents() {
 				} else {
 					localStorage.removeItem("ticket_list_active_tab");
 				}
-			} catch (e) {}
+			} catch (e) { }
 			clearKpiHighlights();
 			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
 			updateUrlWithFilters(saved_filters);
@@ -1366,7 +1366,7 @@ function bindFilterEvents() {
 			active_priority = "";
 			active_working_agent = [];
 			activeTicketType = "";
-			try { localStorage.removeItem("ticket_list_active_tab"); } catch (e) {}
+			try { localStorage.removeItem("ticket_list_active_tab"); } catch (e) { }
 
 			if (priorityFilter) syncPlaceholder(priorityFilter);
 
@@ -3768,10 +3768,10 @@ async function initTicketListPage() {
 			console.error("Error initializing filters in initTicketListPage:", err);
 			await loadIssueDashboardData();
 		}
-
-		await loadKpiCounts();
 	}
 }
+
+let _kpi_fetch_in_progress = false;
 
 /**
  * Fetches KPI summary counts (open tickets, overdue, resolved today, etc.)
@@ -3779,6 +3779,8 @@ async function initTicketListPage() {
  * Called on page init so the dashboard metrics cards can be populated.
  */
 async function loadKpiCounts() {
+	if (_kpi_fetch_in_progress) return;
+	_kpi_fetch_in_progress = true;
 	// Fetch accurate server-side KPI counts (not limited by page size)
 	try {
 		const ticketTypeEl = document.getElementById("filterTicketType");
@@ -3824,6 +3826,8 @@ async function loadKpiCounts() {
 		}
 	} catch (err) {
 		console.warn("get_kpi_counts failed, falling back to QUEUE-based estimates:", err);
+	} finally {
+		_kpi_fetch_in_progress = false;
 	}
 }
 
@@ -4169,6 +4173,9 @@ function setDetailLoadingState(issueId) {
 	setText("d-customer-meta", "Loading...");
 	setText("d-location-meta", "-");
 	setText("d-activity-count", "Loading...");
+	setText("d-raised-by", "Loading...");
+	setText("d-assigned-to", "Loading...");
+	setText("d-raised-via-channel", "Loading...");
 
 	const waAvatar = document.getElementById("d-working-agent-avatar");
 	const rbAvatar = document.getElementById("d-raised-by-avatar");
@@ -4648,9 +4655,47 @@ function renderDetailData(detail) {
 	const raisedByName = (detail.raised_by_details && detail.raised_by_details.full_name) || raisedBy;
 	const salesPersonName = (detail.sales_person_details && detail.sales_person_details.full_name) || salesPerson;
 
-	setText("d-working-agent-meta", workingAgentName || "-");
+	const waMeta = document.getElementById("d-working-agent-meta");
+	if (waMeta) {
+		if (workingAgentName && workingAgentName !== "-") {
+			waMeta.textContent = workingAgentName;
+			waMeta.style.color = "";
+			waMeta.style.cursor = "default";
+		} else {
+			waMeta.textContent = "Unassigned (Click to Assign)";
+			waMeta.style.color = "var(--brand, #2b6cb0)";
+			waMeta.style.cursor = "pointer";
+		}
+	}
 	setText("d-raised-by-meta", raisedByName || "-");
 	setText("d-salesperson-meta", salesPersonName || "-");
+
+	// ── Origin & Assignment Card ──
+	const displayRaisedBy = (detail.raised_by_details && detail.raised_by_details.full_name)
+		|| (detail.person_name ? `${detail.person_name}${detail.employee_id ? ' (' + detail.employee_id + ')' : ''}` : "")
+		|| detail.raised_by
+		|| detail.owner
+		|| "-";
+	setText("d-raised-by", displayRaisedBy);
+
+	const displayAssignedTo = workingAgentName
+		|| (detail.assignees && detail.assignees.length ? detail.assignees.join(", ") : "")
+		|| "Unassigned";
+	setText("d-assigned-to", displayAssignedTo);
+
+	const presentAgentRow = document.getElementById("d-present-agent-row");
+	if (presentAgentRow) {
+		presentAgentRow.style.cursor = "pointer";
+		presentAgentRow.title = "Click to set or change working agent";
+		$(presentAgentRow).off("click.assignAgent").on("click.assignAgent", () => {
+			const btn = document.getElementById("d-reassign-ticket-btn");
+			if (btn) btn.click();
+		});
+	}
+
+	let displayChannel = detail.raised_via_channel
+		|| "";
+	setText("d-raised-via-channel", displayChannel);
 
 	const spWrapper = document.getElementById("d-salesperson-wrapper");
 	if (spWrapper) {
@@ -7097,73 +7142,148 @@ function renderDetailSLA(detail) {
 			let s1StatusText = "Pending", s2StatusText = "Pending", s3StatusText = "Pending";
 			let s1StatusColor = "var(--muted)", s2StatusColor = "var(--muted)", s3StatusColor = "var(--muted)";
 
-			if (isResolvedOrClosed) {
-				const resTime = parseDateTime(detail.modified) || now;
-				if (resTime <= t1) {
-					s1BgColor = "rgba(16, 185, 129, 0.12)";
-					s1BorderColor = "#10b981";
-					s1TextColor = "#10b981";
-					s1Icon = "✓";
-					s1TitleColor = "#10b981";
-					s1StatusText = "Resolved (On Time)";
-					s1StatusColor = "#10b981";
-					s1LineColor = "#10b981";
+			let l1Assigned = !!detail.has_l1_assigned;
+			let l2Assigned = !!detail.has_l2_assigned;
+			let l3Assigned = !!detail.has_l3_assigned;
 
-					s2StatusText = "N/A";
-					s3StatusText = "N/A";
-				} else if (resTime <= t2) {
-					s1BgColor = "rgba(245, 158, 11, 0.12)";
-					s1BorderColor = "#f59e0b";
-					s1TextColor = "#f59e0b";
-					s1Icon = "✓";
-					s1TitleColor = "var(--text-soft)";
-					s1StatusText = "Escalated";
-					s1StatusColor = "#f59e0b";
-					s1LineColor = "#f59e0b";
+			const effectiveTime = isResolvedOrClosed
+				? (parseDateTime(detail.sla_resolution_date)
+					|| parseDateTime(detail.custom_resolved_date)
+					|| parseDateTime(detail.first_responded_on)
+					|| parseDateTime(detail.modified)
+					|| now)
+				: now;
 
-					s2BgColor = "rgba(16, 185, 129, 0.12)";
-					s2BorderColor = "#10b981";
-					s2TextColor = "#10b981";
-					s2Icon = "✓";
-					s2TitleColor = "#10b981";
-					s2StatusText = "Resolved (On Time)";
-					s2StatusColor = "#10b981";
-					s2LineColor = "#10b981";
-
-					s3StatusText = "N/A";
-				} else if (resTime <= t3) {
-					s1BgColor = "rgba(245, 158, 11, 0.12)";
-					s1BorderColor = "#f59e0b";
-					s1TextColor = "#f59e0b";
-					s1Icon = "✓";
-					s1TitleColor = "var(--text-soft)";
-					s1StatusText = "Escalated";
-					s1StatusColor = "#f59e0b";
-					s1LineColor = "#f59e0b";
-
-					s2BgColor = "rgba(245, 158, 11, 0.12)";
-					s2BorderColor = "#f59e0b";
-					s2TextColor = "#f59e0b";
-					s2Icon = "✓";
-					s2TitleColor = "var(--text-soft)";
-					s2StatusText = "Escalated";
-					s2StatusColor = "#f59e0b";
-					s2LineColor = "#f59e0b";
-
-					s3BgColor = "rgba(16, 185, 129, 0.12)";
-					s3BorderColor = "#10b981";
-					s3TextColor = "#10b981";
-					s3Icon = "✓";
-					s3TitleColor = "#10b981";
-					s3StatusText = "Resolved (On Time)";
-					s3StatusColor = "#10b981";
+			// If an assigned agent has both L2 and L3 roles, determine the active tier by time
+			if (l2Assigned && l3Assigned) {
+				if (effectiveTime <= t2) {
+					// Handled/resolved within L2 window -> L2 is the active assigned tier, L3 was not needed/reached
+					l3Assigned = false;
 				} else {
+					// Exceeded L2 deadline -> escalated to L3
+					l2Assigned = false;
+				}
+			}
+			if (l1Assigned && l2Assigned) {
+				if (effectiveTime <= t1) {
+					l2Assigned = false;
+				} else {
+					l1Assigned = false;
+				}
+			}
+			if (l1Assigned && l3Assigned) {
+				if (effectiveTime <= t1) {
+					l3Assigned = false;
+				} else {
+					l1Assigned = false;
+				}
+			}
+
+			if (isResolvedOrClosed) {
+				const resTime = effectiveTime;
+				const isFailed = detail.agreement_status === "Failed";
+
+				// Determine which tier resolved or handled the issue
+				const role = detail.working_agent_role || "";
+				let resolvedAtTier = 1;
+				if (l3Assigned || (!l2Assigned && (role.includes("L3") || resTime > t2))) {
+					resolvedAtTier = 3;
+				} else if (l2Assigned || role.includes("L2") || resTime > t1) {
+					resolvedAtTier = 2;
+				}
+
+				const isBreached = isFailed || (resolvedAtTier === 1 && resTime > t1) || (resolvedAtTier === 2 && resTime > t2) || (resolvedAtTier === 3 && resTime > t3);
+
+				if (!isBreached) {
+					// Resolved on time
+					if (resolvedAtTier === 1) {
+						s1BgColor = "rgba(16, 185, 129, 0.12)";
+						s1BorderColor = "#10b981";
+						s1TextColor = "#10b981";
+						s1Icon = "✓";
+						s1TitleColor = "#10b981";
+						s1StatusText = "Resolved (On Time)";
+						s1StatusColor = "#10b981";
+						s1LineColor = "var(--border)";
+
+						s2StatusText = "N/A";
+						s2StatusColor = "var(--muted)";
+						s2Icon = "2";
+						s2BgColor = "var(--surface-3)";
+						s2BorderColor = "var(--border)";
+						s2TextColor = "var(--muted-2)";
+						s2TitleColor = "var(--text)";
+						s2LineColor = "var(--border)";
+
+						s3StatusText = "N/A";
+						s3StatusColor = "var(--muted)";
+						s3Icon = "3";
+						s3BgColor = "var(--surface-3)";
+						s3BorderColor = "var(--border)";
+						s3TextColor = "var(--muted-2)";
+						s3TitleColor = "var(--text)";
+					} else if (resolvedAtTier === 2) {
+						s1BgColor = l1Assigned ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)";
+						s1BorderColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1TextColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1Icon = "✓";
+						s1TitleColor = l1Assigned ? "#10b981" : "var(--text-soft)";
+						s1StatusText = l1Assigned ? "Assigned" : "Escalated";
+						s1StatusColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1LineColor = l1Assigned ? "#10b981" : "#f59e0b";
+
+						s2BgColor = "rgba(16, 185, 129, 0.12)";
+						s2BorderColor = "#10b981";
+						s2TextColor = "#10b981";
+						s2Icon = "✓";
+						s2TitleColor = "#10b981";
+						s2StatusText = "Resolved (On Time)";
+						s2StatusColor = "#10b981";
+						s2LineColor = "var(--border)";
+
+						s3StatusText = "N/A";
+						s3StatusColor = "var(--muted)";
+						s3Icon = "3";
+						s3BgColor = "var(--surface-3)";
+						s3BorderColor = "var(--border)";
+						s3TextColor = "var(--muted-2)";
+						s3TitleColor = "var(--text)";
+					} else {
+						// resolvedAtTier === 3
+						s1BgColor = l1Assigned ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)";
+						s1BorderColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1TextColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1Icon = "✓";
+						s1TitleColor = l1Assigned ? "#10b981" : "var(--text-soft)";
+						s1StatusText = l1Assigned ? "Assigned" : "Escalated";
+						s1StatusColor = l1Assigned ? "#10b981" : "#f59e0b";
+						s1LineColor = "#f59e0b";
+
+						s2BgColor = l2Assigned ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)";
+						s2BorderColor = l2Assigned ? "#10b981" : "#f59e0b";
+						s2TextColor = l2Assigned ? "#10b981" : "#f59e0b";
+						s2Icon = "✓";
+						s2TitleColor = l2Assigned ? "#10b981" : "var(--text-soft)";
+						s2StatusText = l2Assigned ? "Assigned" : "Escalated";
+						s2StatusColor = l2Assigned ? "#10b981" : "#f59e0b";
+						s2LineColor = "#f59e0b";
+
+						s3BgColor = "rgba(16, 185, 129, 0.12)";
+						s3BorderColor = "#10b981";
+						s3TextColor = "#10b981";
+						s3Icon = "✓";
+						s3TitleColor = "#10b981";
+						s3StatusText = "Resolved (On Time)";
+						s3StatusColor = "#10b981";
+					}
+				} else {
+					// Breached
 					s1BgColor = "rgba(245, 158, 11, 0.12)";
 					s1BorderColor = "#f59e0b";
 					s1TextColor = "#f59e0b";
 					s1Icon = "✓";
 					s1TitleColor = "var(--text-soft)";
-					s1StatusText = "Escalated";
+					s1StatusText = l1Assigned ? "Assigned" : "Escalated";
 					s1StatusColor = "#f59e0b";
 					s1LineColor = "#f59e0b";
 
@@ -7172,7 +7292,7 @@ function renderDetailSLA(detail) {
 					s2TextColor = "#f59e0b";
 					s2Icon = "✓";
 					s2TitleColor = "var(--text-soft)";
-					s2StatusText = "Escalated";
+					s2StatusText = l2Assigned ? "Assigned" : "Escalated";
 					s2StatusColor = "#f59e0b";
 					s2LineColor = "#f59e0b";
 
@@ -7186,132 +7306,80 @@ function renderDetailSLA(detail) {
 				}
 			} else {
 				let activeStep = 1;
-				if (detail.working_agent) {
-					const role = detail.working_agent_role || "";
-					if (role.includes("L3") || detail.has_l3_assigned) {
-						activeStep = 3;
-					} else if (role.includes("L2") || detail.has_l2_assigned) {
-						activeStep = 2;
-					} else {
-						activeStep = 1;
-					}
+				if (l3Assigned) {
+					activeStep = 3;
+				} else if (l2Assigned) {
+					activeStep = 2;
+				} else if (l1Assigned) {
+					activeStep = 1;
+				} else if (detail.working_agent) {
+					if (now > t2) activeStep = 3;
+					else if (now > t1) activeStep = 2;
+					else activeStep = 1;
+				} else {
+					if (now > t2) activeStep = 3;
+					else if (now > t1) activeStep = 2;
+					else activeStep = 1;
+				}
 
-					// L1 Step styling
-					if (activeStep === 1) {
-						s1BgColor = "rgba(16, 185, 129, 0.12)";
-						s1BorderColor = "#10b981";
-						s1TextColor = "#10b981";
-						s1TitleColor = "#10b981";
-						s1Icon = "✓";
-						s1StatusText = "Claimed";
-						s1StatusColor = "#10b981";
-					} else {
-						s1BgColor = "rgba(245, 158, 11, 0.12)";
-						s1BorderColor = "#f59e0b";
-						s1TextColor = "#f59e0b";
-						s1Icon = "✓";
-						s1LineColor = "#f59e0b";
-						s1TitleColor = "var(--text-soft)";
-						s1StatusText = "Escalated";
-						s1StatusColor = "#f59e0b";
-					}
+				// L1 Step styling
+				if (activeStep === 1) {
+					s1BgColor = "rgba(16, 185, 129, 0.12)";
+					s1BorderColor = "#10b981";
+					s1TextColor = "#10b981";
+					s1TitleColor = "#10b981";
+					s1Icon = "✓";
+					s1StatusText = detail.working_agent ? "Claimed" : `${Math.round(Math.max(0, t1 - now) / (1000 * 60))}m left`;
+					s1StatusColor = "#10b981";
+					s1LineColor = "var(--border)";
+				} else {
+					s1BgColor = l1Assigned ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)";
+					s1BorderColor = l1Assigned ? "#10b981" : "#f59e0b";
+					s1TextColor = l1Assigned ? "#10b981" : "#f59e0b";
+					s1Icon = "✓";
+					s1LineColor = "#f59e0b";
+					s1TitleColor = l1Assigned ? "#10b981" : "var(--text-soft)";
+					s1StatusText = l1Assigned ? "Assigned" : "Escalated";
+					s1StatusColor = l1Assigned ? "#10b981" : "#f59e0b";
+				}
 
-					// L2 Step styling
-					if (activeStep === 2) {
-						s2BgColor = "rgba(16, 185, 129, 0.12)";
-						s2BorderColor = "#10b981";
-						s2TextColor = "#10b981";
-						s2TitleColor = "#10b981";
-						s2Icon = "✓";
-						s2StatusText = "Claimed";
-						s2StatusColor = "#10b981";
-					} else if (activeStep > 2) {
-						s2BgColor = "rgba(245, 158, 11, 0.12)";
-						s2BorderColor = "#f59e0b";
-						s2TextColor = "#f59e0b";
-						s2Icon = "✓";
-						s2LineColor = "#f59e0b";
-						s2TitleColor = "var(--text-soft)";
-						s2StatusText = "Escalated";
-						s2StatusColor = "#f59e0b";
-					} else {
-						// activeStep is 1, so L2 is a future step and escalation is stopped
-						s2StatusText = "N/A (Stopped)";
-						s2StatusColor = "var(--muted)";
-					}
+				// L2 Step styling
+				if (activeStep === 2) {
+					s2BgColor = "rgba(16, 185, 129, 0.12)";
+					s2BorderColor = "#10b981";
+					s2TextColor = "#10b981";
+					s2TitleColor = "#10b981";
+					s2Icon = "✓";
+					s2StatusText = detail.working_agent ? "Claimed" : `${Math.round(Math.max(0, t2 - now) / (1000 * 60))}m left`;
+					s2StatusColor = "#10b981";
+					s2LineColor = "var(--border)";
+				} else if (activeStep > 2) {
+					s2BgColor = l2Assigned ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)";
+					s2BorderColor = l2Assigned ? "#10b981" : "#f59e0b";
+					s2TextColor = l2Assigned ? "#10b981" : "#f59e0b";
+					s2Icon = "✓";
+					s2LineColor = "#f59e0b";
+					s2TitleColor = l2Assigned ? "#10b981" : "var(--text-soft)";
+					s2StatusText = l2Assigned ? "Assigned" : "Escalated";
+					s2StatusColor = l2Assigned ? "#10b981" : "#f59e0b";
+				} else {
+					// activeStep is 1, so L2 is a future step and escalation is stopped
+					s2StatusText = "Pending";
+					s2StatusColor = "var(--muted)";
+					s2LineColor = "var(--border)";
+				}
 
-					// L3 Step styling
-					if (activeStep === 3) {
-						s3BgColor = "rgba(16, 185, 129, 0.12)";
-						s3BorderColor = "#10b981";
-						s3TextColor = "#10b981";
-						s3TitleColor = "#10b981";
-						s3Icon = "✓";
+				// L3 Step styling
+				if (activeStep === 3) {
+					s3BgColor = "rgba(16, 185, 129, 0.12)";
+					s3BorderColor = "#10b981";
+					s3TextColor = "#10b981";
+					s3TitleColor = "#10b981";
+					s3Icon = "✓";
+					if (detail.working_agent) {
 						s3StatusText = "Claimed";
 						s3StatusColor = "#10b981";
 					} else {
-						// activeStep is 1 or 2, so L3 is a future step and escalation is stopped
-						s3StatusText = "N/A (Stopped)";
-						s3StatusColor = "var(--muted)";
-					}
-				} else {
-					// Standard time-based step detection
-					if (now > t2) {
-						activeStep = 3;
-					} else if (now > t1) {
-						activeStep = 2;
-					} else {
-						activeStep = 1;
-					}
-
-					// L1 Support
-					if (activeStep === 1) {
-						s1BgColor = "rgba(16, 185, 129, 0.12)";
-						s1BorderColor = "#10b981";
-						s1TextColor = "#10b981";
-						s1TitleColor = "#10b981";
-						let leftMs = t1 - now;
-						const minsLeft = Math.round(Math.max(0, leftMs) / (1000 * 60));
-						s1StatusText = `${minsLeft}m left`;
-						s1StatusColor = "#10b981";
-					} else {
-						s1BgColor = "rgba(245, 158, 11, 0.12)";
-						s1BorderColor = "#f59e0b";
-						s1TextColor = "#f59e0b";
-						s1Icon = "✓";
-						s1LineColor = "#f59e0b";
-						s1TitleColor = "var(--text-soft)";
-						s1StatusText = "Escalated";
-						s1StatusColor = "#f59e0b";
-					}
-
-					// L2 Support
-					if (activeStep === 2) {
-						s2BgColor = "rgba(245, 158, 11, 0.12)";
-						s2BorderColor = "#f59e0b";
-						s2TextColor = "#f59e0b";
-						s2TitleColor = "#f59e0b";
-						let leftMs = t2 - now;
-						const minsLeft = Math.round(Math.max(0, leftMs) / (1000 * 60));
-						s2StatusText = `${minsLeft}m left`;
-						s2StatusColor = "#f59e0b";
-					} else if (activeStep > 2) {
-						s2BgColor = "rgba(245, 158, 11, 0.12)";
-						s2BorderColor = "#f59e0b";
-						s2TextColor = "#f59e0b";
-						s2Icon = "✓";
-						s2LineColor = "#f59e0b";
-						s2TitleColor = "var(--text-soft)";
-						s2StatusText = "Escalated";
-						s2StatusColor = "#f59e0b";
-					}
-
-					// L3 Support
-					if (activeStep === 3) {
-						s3BgColor = "rgba(239, 68, 68, 0.12)";
-						s3BorderColor = "#ef4444";
-						s3TextColor = "#ef4444";
-						s3TitleColor = "#ef4444";
 						let leftMs = t3 - now;
 						if (leftMs < 0) {
 							const overrunMs = Math.abs(leftMs);
@@ -7330,9 +7398,13 @@ function renderDetailSLA(detail) {
 						} else {
 							const minsLeft = Math.round(leftMs / (1000 * 60));
 							s3StatusText = `${minsLeft}m left`;
-							s3StatusColor = "#ef4444";
+							s3StatusColor = "#10b981";
 						}
 					}
+				} else {
+					// activeStep is 1 or 2, so L3 is a future step and escalation is stopped
+					s3StatusText = "Pending";
+					s3StatusColor = "var(--muted)";
 				}
 			}
 
@@ -7352,9 +7424,9 @@ function renderDetailSLA(detail) {
 						<div style="flex: 1; min-width: 0;">
 							<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
 								<span style="font-size: 12px; font-weight: 600; color: ${s1TitleColor};">L1 Support</span>
-								<span class="badge ${detail.has_l1_assigned ? 'sla-ok' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
-									<i class="fa ${detail.has_l1_assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
-									${detail.has_l1_assigned ? 'Assigned' : 'Unassigned'}
+								<span class="badge ${l1Assigned ? 'sla-ok' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
+									<i class="fa ${l1Assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
+									${l1Assigned ? 'Assigned' : 'Unassigned'}
 								</span>
 							</div>
 							<div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; gap: 8px;">
@@ -7387,9 +7459,9 @@ function renderDetailSLA(detail) {
 						<div style="flex: 1; min-width: 0;">
 							<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
 								<span style="font-size: 12px; font-weight: 600; color: ${s2TitleColor};">L2 Support</span>
-								<span class="badge ${detail.has_l2_assigned ? 'sla-warn' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
-									<i class="fa ${detail.has_l2_assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
-									${detail.has_l2_assigned ? 'Assigned' : 'Unassigned'}
+								<span class="badge ${l2Assigned ? 'sla-warn' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
+									<i class="fa ${l2Assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
+									${l2Assigned ? 'Assigned' : 'Unassigned'}
 								</span>
 							</div>
 							<div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; gap: 8px;">
@@ -7421,9 +7493,9 @@ function renderDetailSLA(detail) {
 						<div style="flex: 1; min-width: 0;">
 							<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
 								<span style="font-size: 12px; font-weight: 600; color: ${s3TitleColor};">L3 Support</span>
-								<span class="badge ${detail.has_l3_assigned ? 'sla-over' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
-									<i class="fa ${detail.has_l3_assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
-									${detail.has_l3_assigned ? 'Assigned' : 'Unassigned'}
+								<span class="badge ${l3Assigned ? 'sla-over' : 'sla-pending'}" style="font-size: 9px; padding: 1.5px 6px; border-radius: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border: none; white-space: nowrap;">
+									<i class="fa ${l3Assigned ? 'fa-user-check' : 'fa-circle-notch'}" style="font-size: 8px;"></i>
+									${l3Assigned ? 'Assigned' : 'Unassigned'}
 								</span>
 							</div>
 							<div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; gap: 8px;">
@@ -8174,14 +8246,23 @@ function _buildTimelineHTML(items) {
 				// Build email metadata header (To, CC, Subject) for Communication items
 				let emailMetaHtml = '';
 				if (t === 'Communication') {
+					let senderStr = row.sender || '';
+					const senderFullName = row.sender_full_name || row.by || '';
+					if (senderStr && senderFullName && senderStr !== senderFullName && !senderStr.includes('<')) {
+						senderStr = `${senderFullName} <${senderStr}>`;
+					} else if (!senderStr && senderFullName) {
+						senderStr = senderFullName;
+					}
+					const fromVal = escapeHtml(senderStr);
 					const toVal = escapeHtml(row.recipients || '');
 					const ccVal = escapeHtml(row.cc || '');
 					const subjVal = escapeHtml(row.subject || '');
+					const fromRow = fromVal ? `<div class="tl-email-meta-row tl-email-meta-from"><span class="tl-email-meta-label">From</span><span class="tl-email-meta-value">${fromVal}</span></div>` : '';
 					const toRows = toVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">To</span><span class="tl-email-meta-value">${toVal}</span></div>` : '';
 					const ccRows = ccVal ? `<div class="tl-email-meta-row"><span class="tl-email-meta-label">CC</span><span class="tl-email-meta-value">${ccVal}</span></div>` : '';
 					const subjRow = subjVal ? `<div class="tl-email-meta-row tl-email-meta-subject"><span class="tl-email-meta-label">Subject</span><span class="tl-email-meta-value">${subjVal}</span></div>` : '';
-					if (toRows || ccRows || subjRow) {
-						emailMetaHtml = `<div class="tl-email-meta">${toRows}${ccRows}${subjRow}</div>`;
+					if (fromRow || toRows || ccRows || subjRow) {
+						emailMetaHtml = `<div class="tl-email-meta">${fromRow}${toRows}${ccRows}${subjRow}</div>`;
 					}
 				}
 
@@ -9002,7 +9083,7 @@ async function handleKpiCardClick(id) {
 		targetPriority = "";
 		targetFilters = [];
 	} else if (id === "kpi-my-open") {
-		targetStatus = ["Open"];
+		targetStatus = ["Open", "Assigned", "Created"];
 		targetWorkingAgent = defaultAgent;
 	} else if (id === "kpi-my-closed") {
 		targetStatus = ["Resolved", "Closed"];
@@ -9157,6 +9238,7 @@ function bindTagEvents(issue) {
 			if (!issue) return frappe.msgprint("No issue selected.");
 
 			const previousAgent = _current_ticket_details?.working_agent || null;
+			const ticketAssignees = _current_ticket_details?.assignees || [];
 
 			window.openReassignAgentModal(previousAgent, function (selectedAgent) {
 				const finalize = () => {
@@ -9207,7 +9289,7 @@ function bindTagEvents(issue) {
 						}
 					}
 				});
-			});
+			}, ticketAssignees);
 		});
 
 	$(document)
@@ -11294,7 +11376,8 @@ function bindIssuesActivitiesEvents(issueName) {
 
 	// ─── Save Handlers ──────────────────────────────────────────
 
-	$(document).off("click.olD").on("click.olD", "[data-toggle-input]", (e) => {
+	$(document).off("click.tlD").on("click.tlD", "[data-toggle-input]", (e) => {
+		e.stopPropagation();
 		const tab = String($(e.currentTarget).data("toggleInput") || "");
 		const cfg = me.tabConfig[tab]; if (!cfg?.inputId) return;
 		const $el = $(`#${cfg.inputId}`);
@@ -13142,6 +13225,56 @@ function bind_overtime_approval_controls(issue) {
 /* ─── NEW TICKET WIZARD ─── */
 
 /**
+ * Ensures the Working Agent dropdown exists in Step 2 of the New Ticket wizard
+ * and is populated with eligible support agents (Tech Support role only).
+ */
+function ensureWizardWorkingAgentField() {
+	const channelFg = document.querySelector("#page-new #f-channel")?.closest(".fg");
+	if (channelFg && !document.getElementById("fg-wizard-working-agent")) {
+		const agentFg = document.createElement("div");
+		agentFg.className = "fg";
+		agentFg.id = "fg-wizard-working-agent";
+		agentFg.innerHTML = `
+			<label class="flabel">Working Agent</label>
+			<div class="sw">
+				<select class="si2" id="f-wizard-working-agent">
+					<option value="">— Select Working Agent (Unassigned) —</option>
+				</select>
+			</div>
+		`;
+		channelFg.parentNode.insertBefore(agentFg, channelFg.nextSibling);
+	}
+
+	const sel = document.getElementById("f-wizard-working-agent");
+	if (sel && sel.options.length <= 1) {
+		frappe.call({
+			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_users_with_role_query",
+			args: {
+				doctype: "User",
+				txt: "",
+				searchfield: "name",
+				start: 0,
+				page_len: 200,
+				filters: {}
+			},
+			callback: function (r) {
+				const currentVal = sel ? sel.value : "";
+				const agents = r.message || [];
+				if (!sel) return;
+				sel.innerHTML = '<option value="">— Select Working Agent (Unassigned) —</option>';
+				agents.forEach((a) => {
+					const opt = document.createElement("option");
+					opt.value = a[0];
+					opt.textContent = a[1] ? `${a[1]} (${a[0]})` : a[0];
+					sel.appendChild(opt);
+				});
+				if (currentVal) sel.value = currentVal;
+			}
+		});
+	}
+}
+
+/**
  * Switches the SPA to the New Ticket multi-step wizard view.
  * Resets the form state back to step 1 before showing the panel.
  */
@@ -13152,6 +13285,7 @@ function showNewView() {
 	initNewTicketOemDescriptionEditor();
 	window.resetWiz();
 	bindPremiumFormEvents();
+	ensureWizardWorkingAgentField();
 
 	const urlParams = new URLSearchParams(window.location.search);
 	const customerParam = urlParams.get('customer') || urlParams.get('customer_name') || urlParams.get('party_name') || urlParams.get('name1');
@@ -13528,6 +13662,7 @@ window.validate = function (s) {
 			clErr(null, 'e-cust-contact');
 		} else {
 			if (!gv('f-subject')) { shErr('f-subject', 'e-subject'); ok = false; } else clErr('f-subject', 'e-subject');
+			if (!gv('f-channel')) { shErr('f-channel', 'e-channel'); ok = false; } else clErr('f-channel', 'e-channel');
 			if (!selectedCustomer) { shErr(null, 'e-cust'); ok = false; } else clErr(null, 'e-cust');
 			if (!selectedContacts || !selectedContacts.length) { shErr(null, 'e-cust-contact'); ok = false; } else clErr(null, 'e-cust-contact');
 		}
@@ -13592,31 +13727,35 @@ window.validate = function (s) {
 	return ok;
 };
 
-// Customer Search & Selection (Real-time DB query)
+// Customer Search & Selection (Real-time DB query with debounce)
+let _searchC_timer = null;
 window.searchC = function (q) {
 	const dd = document.getElementById('cs-dd');
 	if (!dd) return;
 
-	if (!q.trim()) {
+	if (!q || !q.trim()) {
+		if (_searchC_timer) clearTimeout(_searchC_timer);
 		dd.classList.remove('open');
 		return;
 	}
 
-	const query = String(q).trim();
+	if (_searchC_timer) clearTimeout(_searchC_timer);
+	_searchC_timer = setTimeout(() => {
+		const query = String(q).trim();
 
-	frappe.call({
-		method: "frappe.client.get_list",
-		args: {
-			doctype: "Customer",
-			fields: ["name", "customer_name", "customer_type", "primary_address", "territory", "email_id", "account_manager"],
-			or_filters: [
-				["name", "like", `%${query}%`],
-				["customer_name", "like", `%${query}%`],
-				["email_id", "like", `%${query}%`],
-				["account_manager", "like", `%${query}%`]
-			],
-			limit_page_length: 8
-		},
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Customer",
+				fields: ["name", "customer_name", "customer_type", "primary_address", "territory", "email_id", "account_manager"],
+				or_filters: [
+					["name", "like", `%${query}%`],
+					["customer_name", "like", `%${query}%`],
+					["email_id", "like", `%${query}%`],
+					["account_manager", "like", `%${query}%`]
+				],
+				limit_page_length: 8
+			},
 		callback: function (r) {
 			const items = r.message || [];
 			dd.innerHTML = '';
@@ -13648,6 +13787,7 @@ window.searchC = function (q) {
 			dd.classList.add('open');
 		}
 	});
+	}, 250);
 };
 
 window.pickC = function (name) {
@@ -15331,8 +15471,25 @@ let supportUsersPromise = null;
 function getSupportUsers() {
 	if (!supportUsersPromise) {
 		supportUsersPromise = frappe.call({
-			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_enabled_users"
-		}).then((r) => r.message || []);
+			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_users_with_role_query",
+			args: {
+				doctype: "User",
+				txt: "",
+				searchfield: "name",
+				start: 0,
+				page_len: 200,
+				filters: {}
+			}
+		}).then((r) => {
+			const rows = r.message || [];
+			return rows.map((u) => ({
+				name: u[1] || u[0],
+				email: u[0],
+				user_id: u[0],
+				user_image: u[2] || "",
+				designation: u[3] || ""
+			}));
+		});
 	}
 	return supportUsersPromise;
 }
@@ -15534,7 +15691,7 @@ window.openAssignTodoModal = async function (ticketId) {
 					});
 					window.closeAssignTodoModal();
 
-					// Auto-update status from "Created" → "Assigned"
+					// Auto-update status from "Created" → "Assigned" without automatically setting working agent
 					const currentStatus = _current_ticket_details && _current_ticket_details.status;
 					if (currentStatus === "Created") {
 						frappe.db.set_value("Issue", ticketId, "status", "Assigned")
@@ -15552,6 +15709,7 @@ window.openAssignTodoModal = async function (ticketId) {
 							});
 					} else {
 						loadTicketDetail(ticketId);
+						loadIssueDashboardData();
 					}
 				},
 				error: () => {
@@ -15691,52 +15849,76 @@ window.renderAssignTodoUserList = function (users, selectedAssignees, onToggleCa
 	container.appendChild(tilesContainer);
 };
 
-window.openReassignAgentModal = function (currentAgent, onSaveCallback) {
+window.openReassignAgentModal = function (currentAgent, onSaveCallback, assigneesList) {
 	const modal = document.getElementById("reassign-agent-modal");
 	if (modal) modal.style.display = "flex";
 
 	const searchInput = document.getElementById("reassign-agent-search");
 	if (searchInput) searchInput.value = "";
 
-	// Fetch users first, then render
-	frappe.call({
-		method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_users_with_role_query",
-		args: {
-			doctype: "User",
-			txt: "",
-			searchfield: "name",
-			start: 0,
-			page_len: 100,
-			filters: {}
-		},
-		callback: function (r) {
-			const agents = r.message || [];
+	let rawAssignees = assigneesList || _current_ticket_details?.assignees || [];
+	if (typeof rawAssignees === "string") {
+		try { rawAssignees = JSON.parse(rawAssignees); } catch (e) { rawAssignees = []; }
+	}
+	const ticketAssignees = Array.isArray(rawAssignees) ? rawAssignees.filter(Boolean) : [];
 
-			const performRender = () => {
-				const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
-				let filtered = agents;
-				if (query) {
-					filtered = agents.filter(a => {
-						const name = (a[0] || "").toLowerCase();
-						const fullName = (a[1] || "").toLowerCase();
-						return name.includes(query) || fullName.includes(query);
-					});
-				} else {
-					// Default to show 20
-					filtered = agents.slice(0, 20);
-				}
-				window.renderReassignAgentModal(filtered, currentAgent, onSaveCallback);
-			};
-
-			performRender();
-
-			if (searchInput) {
-				$(searchInput).off("input").on("input", () => {
-					performRender();
-				});
-			}
+	const subEl = modal ? modal.querySelector(".custom-modal-title + div") : null;
+	if (subEl) {
+		if (ticketAssignees.length > 0) {
+			subEl.textContent = `Choose Working Agent from assigned users (${ticketAssignees.length} assigned)`;
+		} else {
+			subEl.textContent = "No allocated users for this ticket";
 		}
-	});
+	}
+
+	const renderWithAgents = (agents) => {
+		const performRender = () => {
+			const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+			let filtered = agents;
+			if (query) {
+				filtered = agents.filter(a => {
+					const name = (a[0] || "").toLowerCase();
+					const fullName = (a[1] || "").toLowerCase();
+					return name.includes(query) || fullName.includes(query);
+				});
+			} else {
+				filtered = agents;
+			}
+			window.renderReassignAgentModal(filtered, currentAgent, onSaveCallback);
+		};
+
+		performRender();
+
+		if (searchInput) {
+			$(searchInput).off("input").on("input", () => {
+				performRender();
+			});
+		}
+	};
+
+	// If this ticket has specific assigned users (e.g. anil, ajay), ONLY show those assigned users
+	if (ticketAssignees.length > 0) {
+		frappe.call({
+			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_users_basic_info",
+			args: {
+				users: ticketAssignees
+			},
+			callback: function (r) {
+				const userDocs = r.message || [];
+				const map = new Map();
+				userDocs.forEach(u => {
+					map.set(u.name, [u.name, u.full_name || u.name, u.user_image || ""]);
+				});
+				const agents = ticketAssignees.map(userId => {
+					return map.get(userId) || [userId, userId, ""];
+				});
+				renderWithAgents(agents);
+			}
+		});
+	} else {
+		// If no allocated users exist, show empty working agent options
+		renderWithAgents([]);
+	}
 };
 
 window.closeReassignAgentModal = function () {
@@ -15749,6 +15931,28 @@ window.renderReassignAgentModal = function (agents, currentAgent, onSaveCallback
 	if (!container) return;
 
 	container.replaceChildren();
+
+	if (!agents || !agents.length) {
+		const emptyDiv = document.createElement("div");
+		emptyDiv.style.cssText = "padding: 36px 16px; text-align: center; color: var(--muted); font-size: 13px; width: 100%; box-sizing: border-box;";
+		emptyDiv.innerHTML = `
+			<div style="font-weight: 600; margin-bottom: 6px; color: var(--text); font-size: 14px;">No allocated users</div>
+			<div style="font-size: 12px; color: var(--muted); line-height: 1.5; max-width: 380px; margin: 0 auto;">
+				This ticket currently has no allocated users.<br>
+				Please add an assignment in the <strong>Assignments</strong> section first before selecting a working agent.
+			</div>
+		`;
+		container.appendChild(emptyDiv);
+
+		const saveBtn = document.getElementById("btn-save-reassign-agent");
+		if (saveBtn) {
+			$(saveBtn).off("click").on("click", (e) => {
+				e.preventDefault();
+				frappe.msgprint(__("No allocated user is available to set as working agent. Please assign a user first."));
+			});
+		}
+		return;
+	}
 
 	const tilesContainer = document.createElement("div");
 	tilesContainer.className = "agent-tiles-container";
@@ -19088,6 +19292,8 @@ window.submitTkt = async function () {
 	const finalDesc = (ticketTypeVal === 'Internal' && intDescVal) ? intDescVal : desc;
 	const finalQueryType = (ticketTypeVal === 'Internal' && intCatVal) ? intCatVal : category;
 
+	const selectedWorkingAgent = gv('f-wizard-working-agent');
+
 	const new_issue_doc = {
 		doctype: "Issue",
 		ticket_type: ticketTypeVal,
@@ -19098,7 +19304,8 @@ window.submitTkt = async function () {
 		raised_via_channel: channel,
 		raised_by: frappe.session?.user || "",
 		sales_person: selectedSalesperson || "",
-		status: "Created",
+		working_agent: selectedWorkingAgent || undefined,
+		status: selectedWorkingAgent ? "Assigned" : "Created",
 		priority: selectedPriority || "Medium",
 		custom_query_type: finalQueryType || undefined,
 		active_subscription: activeSubVal || undefined,
@@ -19147,6 +19354,17 @@ window.submitTkt = async function () {
 		callback: async function (r) {
 			if (r.message) {
 				const issueName = r.message.name;
+
+				// If a working agent was chosen, trigger update_working_agent so assignment email & ToDo are dispatched
+				if (selectedWorkingAgent) {
+					frappe.call({
+						method: "renewal_module.custom_module.page.ticket_list.ticket_list.update_working_agent",
+						args: {
+							issue_name: issueName,
+							working_agent: selectedWorkingAgent
+						}
+					});
+				}
 
 				// Attach files
 				if (newUploadedFiles.length) {
@@ -19250,7 +19468,7 @@ window.resetWiz = function () {
 		btn.disabled = false;
 	}
 
-	['f-subject', 'f-desc', 'f-othervend', 'f-contract', 'f-vcase', 'm-contact-fname', 'm-contact-lname', 'm-contact-email', 'm-contact-phone', 'm-contact-designation', 'f-vendor-url', 'f-vendor-username', 'f-vendor-password', 'f-vendor-contact-name', 'f-vendor-contact-email', 'f-vendor-contact-number'].forEach(id => {
+	['f-subject', 'f-desc', 'f-othervend', 'f-contract', 'f-vcase', 'm-contact-fname', 'm-contact-lname', 'm-contact-email', 'm-contact-phone', 'm-contact-designation', 'f-vendor-url', 'f-vendor-username', 'f-vendor-password', 'f-vendor-contact-name', 'f-vendor-contact-email', 'f-vendor-contact-number', 'f-wizard-working-agent'].forEach(id => {
 		const el = document.querySelector('#page-new #' + id) || document.getElementById(id);
 		if (el) el.value = '';
 	});
@@ -19296,7 +19514,8 @@ window.resetWiz = function () {
 	}
 
 	const chEl = document.getElementById('f-channel');
-	if (chEl) chEl.value = 'Customer Portal';
+	if (chEl) chEl.value = '';
+	clErr('f-channel', 'e-channel');
 
 	const catEl = document.getElementById('f-cat');
 	if (catEl) catEl.value = '';
@@ -20005,6 +20224,7 @@ $(document).off("click", ".tt-card").on("click", ".tt-card", function (e) {
  */
 function bindPremiumFormEvents() {
 	const $root = $("#page-new");
+	ensureWizardWorkingAgentField();
 
 	$(document).off("click", "#btn-close-contact-modal, #btn-cancel-contact-modal").on("click", "#btn-close-contact-modal, #btn-cancel-contact-modal", (e) => {
 		e.preventDefault();
@@ -20214,6 +20434,7 @@ function bindPremiumFormEvents() {
 
 	// Real-time update for Channel:
 	$root.off("change.s-ch", "#f-channel").on("change.s-ch", "#f-channel", function () {
+		clErr('f-channel', 'e-channel');
 		upd('s-ch', $(this).val() || '—');
 	});
 

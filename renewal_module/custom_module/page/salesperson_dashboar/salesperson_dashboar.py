@@ -142,7 +142,7 @@ def get_demo_count(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    #columns = get_columns()	
+    #columns = get_columns()    
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -332,7 +332,7 @@ def get_opp_count_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -361,7 +361,7 @@ def get_closed_won_amount_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -388,7 +388,7 @@ def get_closed_lost_amount_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -416,7 +416,7 @@ def get_renewal_count_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -447,7 +447,7 @@ def get_renewal_amount_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -475,7 +475,7 @@ def get_profit_amount_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    #columns = get_columns()	
+    #columns = get_columns()    
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -508,7 +508,7 @@ def get_brand_wise_data_lw(time_filter1,sales_person=None,from_date=None, to_dat
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     data1 = get_data(filters_data)
     brand = []
@@ -544,7 +544,7 @@ def get_item_group_wise_data_lw(time_filter1,sales_person=None,from_date=None, t
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_item_group_data(filters_data)
     data1 = get_data(filters_data)
     list_opp = []
@@ -580,7 +580,7 @@ def get_opp_count_tm(time_filter1, sales_person=None,from_date=None, to_date=Non
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date    
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -615,7 +615,7 @@ def get_closed_won_amount_tm(time_filter1,sales_person=None,from_date=None, to_d
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -723,7 +723,7 @@ def get_closed_lost_amount_tm(time_filter1,sales_person=None,from_date=None, to_
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date 
-    columns = get_columns()	
+    columns = get_columns() 
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_data)))
     data = get_data(filters_data)
     list_opp = []
@@ -758,7 +758,7 @@ def get_renewal_count_tm(time_filter1,sales_person=None,from_date=None, to_date=
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date 
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -795,7 +795,7 @@ def get_renewal_amount_tm(time_filter1,sales_person=None,from_date=None, to_date
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date 
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -829,7 +829,7 @@ def get_profit_amount_tm(time_filter1,sales_person=None,from_date=None, to_date=
     if time_filter1 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date 
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -860,7 +860,7 @@ def get_funnel_data(time_filter1,sales_person= None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_sales_stage_data(filters_data)
     funnel = []
     amounts = [] 
@@ -890,7 +890,7 @@ def get_closure_opp_count_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -919,7 +919,7 @@ def get_closure_opp_amount_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    #columns = get_columns()	
+    #columns = get_columns()    
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -948,7 +948,7 @@ def get_closures_rnwls_count_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -977,7 +977,7 @@ def get_closures_rnwls_amount_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_rnwl = []
     sum =0.0
@@ -1006,7 +1006,7 @@ def get_brand_wise_data_tw(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     data1 = get_data(filters_data)
     brand = []
@@ -1037,7 +1037,7 @@ def get_item_group_wise_data_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_item_group_data(filters_data)
     data1 = get_data(filters_data)
     list_opp = []
@@ -1070,7 +1070,7 @@ def get_closure_opp_count_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -1104,7 +1104,7 @@ def get_closure_opp_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1135,7 +1135,7 @@ def get_closures_rnwls_count_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -1168,7 +1168,7 @@ def get_closures_rnwls_amount_tm(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_rnwl = []
     sum =0.0
@@ -1198,7 +1198,7 @@ def get_brand_wise_data_tm(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     data1 = get_data(filters_data)
     brand = []
@@ -1230,7 +1230,7 @@ def get_item_group_wise_data_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_item_group_data(filters_data)
     data1 = get_data(filters_data)
     list_opp = []
@@ -1257,7 +1257,7 @@ def get_open_opportunity_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    #columns = get_columns()	
+    #columns = get_columns()    
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1363,7 +1363,7 @@ def get_achieved_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1441,91 +1441,91 @@ def get_opportunity_target_data(sales_person=None):
             Inner join
             (
             select
-				toi.parent,
-				toi.expected_date as expected_date,
-				`tabFiscal Year`.name as fiscal_year,
-				`tabFiscal Year`.year_start_date as year_start_date,
-				`tabFiscal Year`.year_end_date as year_end_date,
-				`tabOpportunity`.party_name,
-				 toi.item_code,
-				toi.item_name, toi.description,
-				toi.item_group,
-				toi.brand, 
-				toi.qty as qty,
-				toi.rate, toi.amount,
-				(CASE when tpq.qty IS NULL  then 0 
-				else tpq.qty END )as purchase_qty ,
-				(CASE when tpq.rate IS NULL  then 0 
-				else tpq.rate END )as buying_rate,
-				(CASE when tpq.amount IS NULL  then 0
-				else tpq.amount END )as buying_amount,
-				(CASE when tpq.amount IS NULL  then  0
-				else toi.amount - tpq.amount END )as margin,
-				(CASE when toi.orc = 1 then torc.commission_amount
-				else 0 END) as orc,
-				(CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END )as profit ,
-				(CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END )* 0.1 as support,
-				(CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END) * 0.1 as MDF,
-				(CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END ) -( (CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END )*0.1 +(CASE 
-				when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
-				when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
-				WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
-				else 0  END)* 0.1) as net_profit,
-				`tabSales Team`.sales_person,
-				(CASE when tpq.supplier IS NULL  then Null
-				else tpq.supplier END )as supplier,
-				(CASE when tpq.name IS NULL   then Null
-				else tpq.name END )as supplier_quotation,
-				tu.full_name as user
-	from
-			    `tabOpportunity` inner join `tabOpportunity Item` toi on toi.parent = `tabOpportunity`.name
-				left join
-				(SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
-				 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
-				from `tabSupplier Quotation` tsq 
-				left join 
-				(SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
-				) as
-				tsqi on tsqi.parent = tsq.name 
-				) as
-				tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
-				LEFT JOIN 
-				(SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
-				toi2.item_code as item_code , toi2.qty as qty ,
-				toi2.rate as rate , toi2.description as description 
-				FROM `tabORC Item` toi2 
-				left join `tabORC List` tol on toi2.parent = tol.name
-				WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = toi.parent and toi.item_code = torc.item_code 
-				and toi.qty = torc.qty and toi.rate = torc.rate and toi.description = torc.description
-				LEFT JOIN `tabSales Team` on toi.parent = `tabSales Team`.parent
-				LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
-				LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= toi.expected_date  and toi.expected_date <= `tabFiscal Year`.year_end_date
+                toi.parent,
+                toi.expected_date as expected_date,
+                `tabFiscal Year`.name as fiscal_year,
+                `tabFiscal Year`.year_start_date as year_start_date,
+                `tabFiscal Year`.year_end_date as year_end_date,
+                `tabOpportunity`.party_name,
+                 toi.item_code,
+                toi.item_name, toi.description,
+                toi.item_group,
+                toi.brand, 
+                toi.qty as qty,
+                toi.rate, toi.amount,
+                (CASE when tpq.qty IS NULL  then 0 
+                else tpq.qty END )as purchase_qty ,
+                (CASE when tpq.rate IS NULL  then 0 
+                else tpq.rate END )as buying_rate,
+                (CASE when tpq.amount IS NULL  then 0
+                else tpq.amount END )as buying_amount,
+                (CASE when tpq.amount IS NULL  then  0
+                else toi.amount - tpq.amount END )as margin,
+                (CASE when toi.orc = 1 then torc.commission_amount
+                else 0 END) as orc,
+                (CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END )as profit ,
+                (CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END )* 0.1 as support,
+                (CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END) * 0.1 as MDF,
+                (CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END ) -( (CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END )*0.1 +(CASE 
+                when tpq.amount  IS NULL and torc.commission_amount IS NULL  then 0
+                when tpq.amount  IS NULL and torc.commission_amount IS not NULL  then toi.amount - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS not NULL then (toi.amount - tpq.amount) - torc.commission_amount
+                WHEN tpq.amount is not NULL and torc.commission_amount IS NULL then toi.amount - tpq.amount
+                else 0  END)* 0.1) as net_profit,
+                `tabSales Team`.sales_person,
+                (CASE when tpq.supplier IS NULL  then Null
+                else tpq.supplier END )as supplier,
+                (CASE when tpq.name IS NULL   then Null
+                else tpq.name END )as supplier_quotation,
+                tu.full_name as user
+    from
+                `tabOpportunity` inner join `tabOpportunity Item` toi on toi.parent = `tabOpportunity`.name
+                left join
+                (SELECT tsq.name as name, tsq.supplier as supplier  , tsqi.item_code as item_code , tsqi.rate as rate ,
+                 tsqi.qty as qty, tsqi.amount as amount, tsq.opportunity as opportunity, tsqi.description as description
+                from `tabSupplier Quotation` tsq 
+                left join 
+                (SELECT parent , item_code , rate, qty, amount, description   FROM `tabSupplier Quotation Item`  WHERE recommended_ =1
+                ) as
+                tsqi on tsqi.parent = tsq.name 
+                ) as
+                tpq on tpq.opportunity = toi.parent and toi.item_code = tpq.item_code and toi.qty = tpq.qty and tpq.description = toi.description
+                LEFT JOIN 
+                (SELECT toi2.commission_amount as commission_amount, tol.opportunity_id as opportunity_id,
+                toi2.item_code as item_code , toi2.qty as qty ,
+                toi2.rate as rate , toi2.description as description 
+                FROM `tabORC Item` toi2 
+                left join `tabORC List` tol on toi2.parent = tol.name
+                WHERE tol.docstatus  = 1) as torc on  torc.opportunity_id = toi.parent and toi.item_code = torc.item_code 
+                and toi.qty = torc.qty and toi.rate = torc.rate and toi.description = torc.description
+                LEFT JOIN `tabSales Team` on toi.parent = `tabSales Team`.parent
+                LEFT JOIN `tabUser` tu on `tabSales Team`.sales_person = tu.full_name
+                LEFT JOIN `tabFiscal Year`  on `tabFiscal Year`.year_start_date <= toi.expected_date  and toi.expected_date <= `tabFiscal Year`.year_end_date
         where
                   toi.sales_stage="Closed Won" AND  `tabFiscal Year`.name = '{fiscal_year1}' {condition}
                 GROUP BY
@@ -1537,7 +1537,7 @@ def get_opportunity_target_data(sales_person=None):
         tsop.fiscal_year, Month        
     ORDER BY
         tsop.fiscal_year DESC, fiscal_month ASC;
-	
+    
     """, as_dict=True)
 
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_data)))
@@ -1632,7 +1632,7 @@ def get_topline_achieved(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1709,7 +1709,7 @@ def get_bottomline_achieved(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1739,7 +1739,7 @@ def get_renewal_amount(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1770,7 +1770,7 @@ def get_new_amount(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1800,7 +1800,7 @@ def get_renewal_amount_tt(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -1831,7 +1831,7 @@ def get_new_amount_tt(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0

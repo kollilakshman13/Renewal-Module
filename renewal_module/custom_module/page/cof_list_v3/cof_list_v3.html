@@ -1,0 +1,107 @@
+<div class="cofv3-container">
+    <!-- List View Wrap -->
+    <div id="cofv3-list-wrap" class="cofv3-root">
+        <!-- Top Header -->
+        <div class="cofv3-head">
+            <div class="cofv3-head-title">
+                <span class="cofv3-title">Customer Order Forms</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <button type="button" class="cofv3-btn-subtle cofv3-refresh-btn" data-act="refresh-list" title="Refresh Customer Order Forms">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+                    <span>Refresh</span>
+                </button>
+                <button class="cofv3-btn-new" data-l="new-cof">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                    New COF
+                </button>
+            </div>
+        </div>
+
+        <!-- 5 KPI Cards -->
+        <div class="cofv3-kpis-grid" data-l="kpis"></div>
+
+        <!-- Main Table Card -->
+        <div class="cofv3-card">
+            <!-- Filter Bar -->
+            <div class="cofv3-fbar" data-l="fbar">
+                <!-- Group 1: ID, Customer, Workflow -->
+                <div class="cofv3-fbar-left" data-l="fbar-left">
+                    <!-- ID Filter -->
+                    <div class="cofv3-fpop-anchor" data-anchor="id">
+                        <button class="cofv3-fbtn" data-act="open-id">
+                            <span>ID</span>
+                            <span class="cofv3-badge" data-badge="id" style="display:none"></span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                        </button>
+                        <div class="cofv3-popover cofv3-pop-id" data-pop="id" style="display:none"></div>
+                    </div>
+
+                    <!-- Customer Filter -->
+                    <div class="cofv3-fpop-anchor" data-anchor="cust">
+                        <button class="cofv3-fbtn" data-act="open-cust">
+                            <span>Customer</span>
+                            <span class="cofv3-badge" data-badge="cust" style="display:none"></span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                        </button>
+                        <div class="cofv3-popover cofv3-pop-cust" data-pop="cust" style="display:none"></div>
+                    </div>
+
+                    <!-- Workflow Filter -->
+                    <div class="cofv3-fpop-anchor" data-anchor="status">
+                        <button class="cofv3-fbtn" data-act="open-status">
+                            <span data-label="status">Workflow</span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                        </button>
+                        <div class="cofv3-popover cofv3-pop-status" data-pop="status" style="display:none"></div>
+                    </div>
+                </div>
+
+                <!-- Group 2: Advanced filter, Saved filter, Count -->
+                <div class="cofv3-fbar-right" data-l="fbar-right">
+                    <!-- Advanced Filter -->
+                    <div class="cofv3-fpop-anchor" data-anchor="adv">
+                        <button class="cofv3-fbtn" data-act="open-adv">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"></path></svg>
+                            <span>Advanced filter</span>
+                            <span class="cofv3-badge" data-badge="adv" style="display:none"></span>
+                        </button>
+                        <div class="cofv3-popover cofv3-pop-adv" data-pop="adv" style="display:none"></div>
+                    </div>
+
+                    <!-- Saved Filters -->
+                    <div class="cofv3-fpop-anchor" data-anchor="saved">
+                        <button class="cofv3-fbtn" data-act="open-saved">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4z"></path></svg>
+                            <span data-label="saved">Saved filters</span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                        </button>
+                        <div class="cofv3-popover cofv3-pop-saved" data-pop="saved" style="display:none"></div>
+                    </div>
+
+                    <span class="cofv3-fbar-divider"></span>
+
+                    <!-- Result Count -->
+                    <span class="cofv3-result-text" data-l="resultText">0 results</span>
+                </div>
+            </div>
+
+            <!-- Chips Row -->
+            <div class="cofv3-chips-bar" data-l="chips" style="display:none"></div>
+
+            <!-- Table View -->
+            <div class="cofv3-table-wrap" data-l="table">
+                <div class="cofv3-loading">Loading customer order forms…</div>
+            </div>
+
+            <!-- Pagination Footer -->
+            <div class="cofv3-footer" data-l="footer"></div>
+        </div>
+    </div>
+
+    <!-- Detail View Wrap -->
+    <div id="cofv3-detail-wrap" class="cofv3-detail-root" style="display:none;"></div>
+
+    <!-- New Form Wrap -->
+    <div id="cofv3-new-wrap" class="cofv3-new-root" style="display:none;"></div>
+</div>

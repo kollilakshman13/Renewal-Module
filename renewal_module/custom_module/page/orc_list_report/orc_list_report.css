@@ -1,0 +1,1280 @@
+[data-route^="orc-list-report"] .sticky-top,
+[data-route^="orc-list-report"] .page-head,
+[data-route^="orc-list-report"] .body-sidebar-container {
+	display: none !important;
+}
+
+[data-route^="orc-list-report"] .layout-main,
+[data-route^="orc-list-report"] .layout-main-section-wrapper,
+[data-route^="orc-list-report"] .container,
+[data-route^="orc-list-report"] .container-fluid {
+	max-width: 100% !important;
+	padding: 0 !important;
+}
+
+[data-route^="orc-list-report"] .orr {
+	--ink: #161a33;
+	--muted: #6b7190;
+	--line: #e6e9f2;
+	--bg: #f6f8fc;
+	--brand: #2f4de0;
+	font-family: "DM Sans", system-ui, sans-serif;
+	font-size: 12px;
+	color: var(--ink);
+	background: var(--bg);
+	min-height: 100vh;
+	padding: 14px 16px 16px;
+	box-sizing: border-box;
+	/* the layout below reacts to the report's own width (sidebar open or closed), not the screen */
+	container-type: inline-size;
+	container-name: orr;
+	max-width: 100%;
+	overflow-x: clip;
+}
+
+[data-route^="orc-list-report"] .orr button {
+	font-family: inherit;
+}
+
+/* Header */
+[data-route^="orc-list-report"] .orr-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+[data-route^="orc-list-report"] .orr-title {
+	font-size: 20px;
+	font-weight: 700;
+}
+
+[data-route^="orc-list-report"] .orr-head-actions {
+	display: flex;
+	gap: 8px;
+}
+
+[data-route^="orc-list-report"] .orr-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 34px;
+	padding: 0 12px;
+	border-radius: 8px;
+	border: 1px solid #dde2f3;
+	background: #fff;
+	color: #4b5270;
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all 0.18s ease;
+}
+
+[data-route^="orc-list-report"] .orr-btn:hover {
+	border-color: #c7d2fe;
+	color: var(--brand);
+}
+
+[data-route^="orc-list-report"] .orr-btn-primary {
+	border: none;
+	background: var(--brand);
+	color: #fff;
+	font-weight: 700;
+	padding: 0 14px;
+}
+
+[data-route^="orc-list-report"] .orr-btn-primary:hover {
+	background: #2540c4;
+	color: #fff;
+}
+
+[data-route^="orc-list-report"] .orr-btn .ti {
+	font-size: 14px;
+}
+
+[data-route^="orc-list-report"] .orr-ctx {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 3px 10px 3px 8px;
+	border-radius: 20px;
+	background: #eef2ff;
+	color: #4338ca;
+	border: 1px solid #c7d2fe;
+	margin-bottom: 8px;
+}
+
+/* KPI tiles */
+[data-route^="orc-list-report"] .orr-kpis {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 10px;
+	margin-bottom: 10px;
+}
+
+[data-route^="orc-list-report"] .orr-kpi {
+	border-radius: 10px;
+	padding: 10px 14px;
+	min-width: 0;
+	overflow: hidden;
+}
+
+[data-route^="orc-list-report"] .orr-kpi .v {
+	font-size: clamp(14px, 1.3vw, 18px);
+	font-weight: 700;
+	white-space: nowrap;
+	line-height: 1.25;
+}
+
+[data-route^="orc-list-report"] .orr-kpi .l {
+	color: var(--muted);
+	font-size: 11px;
+	margin-top: 3px;
+}
+
+[data-route^="orc-list-report"] .orr-kpi .s {
+	color: #8a90ad;
+	font-size: 10px;
+	margin-top: 2px;
+}
+
+/* Needs attention */
+[data-route^="orc-list-report"] .orr-attn {
+	background: #fff;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	padding: 10px 12px;
+	margin-bottom: 10px;
+}
+
+[data-route^="orc-list-report"] .orr-attn-h {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 700;
+	margin-bottom: 8px;
+}
+
+[data-route^="orc-list-report"] .orr-attn-h .ti {
+	color: #f59e0b;
+	font-size: 16px;
+}
+
+[data-route^="orc-list-report"] .orr-attn-h small {
+	margin-left: auto;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--muted);
+}
+
+[data-route^="orc-list-report"] .orr-attn-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+[data-route^="orc-list-report"] .orr-alert {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	padding: 8px 10px;
+	border-radius: 10px;
+	border: 1.5px solid transparent;
+	cursor: pointer;
+	transition: border-color 0.15s ease;
+}
+
+[data-route^="orc-list-report"] .orr-alert:hover {
+	border-color: #dde2f3;
+}
+
+[data-route^="orc-list-report"] .orr-alert.is-active {
+	border-color: #2563eb;
+	box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+[data-route^="orc-list-report"] .orr-alert.is-empty {
+	cursor: default;
+	opacity: 0.6;
+}
+
+[data-route^="orc-list-report"] .orr-alert-ic {
+	width: 24px;
+	height: 24px;
+	border-radius: 7px;
+	background: #fff;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	font-size: 14px;
+}
+
+[data-route^="orc-list-report"] .orr-alert .x {
+	font-weight: 700;
+	font-size: 12px;
+}
+
+[data-route^="orc-list-report"] .orr-alert .y {
+	font-size: 10.5px;
+	color: #4b5270;
+	margin-top: 1px;
+}
+
+[data-route^="orc-list-report"] .orr-alert .z {
+	font-size: 10.5px;
+	font-weight: 700;
+	margin-top: 4px;
+}
+
+/* Table card */
+[data-route^="orc-list-report"] .orr-tbl {
+	background: #fff;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+}
+
+[data-route^="orc-list-report"] .orr-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding: 12px 14px;
+	border-bottom: 1px solid #eef1f6;
+}
+
+[data-route^="orc-list-report"] .orr-dd {
+	position: relative;
+}
+
+[data-route^="orc-list-report"] .orr-dd-group {
+	margin-left: auto;
+}
+
+[data-route^="orc-list-report"] .orr-fbtn {
+	height: 32px;
+	padding: 0 10px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	border: 1px solid #dde2f3;
+	background: #fff;
+	color: #2a3050;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+[data-route^="orc-list-report"] .orr-fbtn.is-set {
+	border-color: #c7d2fe;
+	background: #eef2ff;
+	color: #1d2b86;
+}
+
+[data-route^="orc-list-report"] .orr-dd-group .orr-fbtn {
+	border-color: #c7d2fe;
+	background: #eef2ff;
+	color: #1d2b86;
+}
+
+[data-route^="orc-list-report"] .orr-fbtn small {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--muted);
+}
+
+[data-route^="orc-list-report"] .orr-menu {
+	position: absolute;
+	top: 38px;
+	left: 0;
+	z-index: 30;
+	background: #fff;
+	border: 1px solid #dde2f3;
+	border-radius: 10px;
+	box-shadow: 0 8px 24px rgba(22, 26, 51, 0.12);
+	padding: 5px;
+	min-width: 210px;
+	max-height: 320px;
+	overflow-y: auto;
+	display: none;
+}
+
+[data-route^="orc-list-report"] .orr-dd-group .orr-menu {
+	left: auto;
+	right: 0;
+}
+
+[data-route^="orc-list-report"] .orr-dd.is-open .orr-menu {
+	display: block;
+}
+
+[data-route^="orc-list-report"] .orr-menu .lb {
+	font-size: 10.5px;
+	font-weight: 700;
+	color: #8a90ad;
+	padding: 6px 8px 4px;
+}
+
+[data-route^="orc-list-report"] .orr-menu input.orr-search {
+	width: 100%;
+	height: 30px;
+	border: 1px solid #dde2f3;
+	border-radius: 7px;
+	padding: 0 8px;
+	font-size: 12px;
+	margin-bottom: 4px;
+	box-sizing: border-box;
+	outline: none;
+}
+
+[data-route^="orc-list-report"] .orr-dd[data-dd="period"] .orr-menu {
+	max-height: 460px;
+}
+
+[data-route^="orc-list-report"] .orr-menu .grp {
+	padding: 8px 8px 3px;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.5px;
+	color: #8a90ad;
+}
+
+[data-route^="orc-list-report"] .orr-menu .sep {
+	border-top: 1px solid var(--line);
+	margin: 4px 0;
+}
+
+/* Custom range: inline From / To date controls (same as COF Report) */
+[data-route^="orc-list-report"] .orr-range {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+[data-route^="orc-list-report"] .orr-range-sep {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--muted);
+}
+
+[data-route^="orc-list-report"] .orr-date {
+	width: 130px;
+}
+
+[data-route^="orc-list-report"] .orr-date .frappe-control,
+[data-route^="orc-list-report"] .orr-date .form-group {
+	margin: 0;
+}
+
+[data-route^="orc-list-report"] .orr-date .control-label,
+[data-route^="orc-list-report"] .orr-date .help-box {
+	display: none;
+}
+
+[data-route^="orc-list-report"] .orr-date .frappe-control input {
+	height: 32px;
+	border-radius: 8px;
+	border: 1px solid #dde2f3;
+	background: #fff;
+	font-size: 12px;
+	font-weight: 600;
+	color: #2a3050;
+	padding: 0 10px;
+	box-shadow: none;
+}
+
+[data-route^="orc-list-report"] .orr-date .frappe-control input:focus {
+	border-color: var(--brand);
+}
+
+[data-route^="orc-list-report"] .orr-menu button {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: none;
+	background: none;
+	padding: 7px 8px;
+	border-radius: 7px;
+	font-size: 12px;
+	font-weight: 600;
+	color: #2a3050;
+	text-align: left;
+	cursor: pointer;
+}
+
+[data-route^="orc-list-report"] .orr-menu button:hover {
+	background: var(--bg);
+}
+
+[data-route^="orc-list-report"] .orr-menu button.on {
+	background: #eef2ff;
+	color: var(--brand);
+}
+
+[data-route^="orc-list-report"] .orr-menu button .ck {
+	margin-left: auto;
+	visibility: hidden;
+}
+
+[data-route^="orc-list-report"] .orr-menu button.on .ck {
+	visibility: visible;
+}
+
+[data-route^="orc-list-report"] .orr-chips:not(:empty) {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	padding: 8px 14px 0;
+}
+
+[data-route^="orc-list-report"] .orr-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	font-weight: 600;
+	padding: 3px 8px;
+	border-radius: 999px;
+	background: #eef2ff;
+	color: #4338ca;
+	border: 1px solid #c7d2fe;
+	cursor: pointer;
+}
+
+/* Table */
+[data-route^="orc-list-report"] .orr-table-wrap {
+	/* the table scrolls inside its card: up/down through all rows, sideways through all columns.
+	   When the table reaches its top/bottom the wheel / swipe carries on to the page
+	   (no overscroll-behavior: contain, which trapped page scrolling over the table). */
+	width: 100%;
+	max-height: max(360px, calc(100vh - 240px));
+	overflow: auto;
+	overscroll-behavior-y: auto;
+	overscroll-behavior-x: contain;
+	/* sideways swipes don't trigger browser back/forward */
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: thin;
+	scrollbar-color: #c7d2fe transparent;
+}
+
+[data-route^="orc-list-report"] .orr-table-wrap::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+[data-route^="orc-list-report"] .orr-table-wrap::-webkit-scrollbar-thumb {
+	background: #c7d2fe;
+	border-radius: 8px;
+}
+
+[data-route^="orc-list-report"] .orr-table-wrap::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+[data-route^="orc-list-report"] .orr-table {
+	width: 100%;
+	min-width: 980px;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: 13px;
+}
+
+[data-route^="orc-list-report"] .orr-table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding: 10px 14px;
+	background: var(--bg);
+	border-bottom: 1px solid #eef1f6;
+	font-size: 11px;
+	font-weight: 700;
+	color: #4b5270;
+	white-space: nowrap;
+	text-align: right;
+}
+
+[data-route^="orc-list-report"] .orr-table td {
+	padding: 11px 14px;
+	border-bottom: 1px solid #f1f3f8;
+	vertical-align: middle;
+	white-space: nowrap;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+[data-route^="orc-list-report"] .orr-table .tl {
+	text-align: left;
+}
+
+[data-route^="orc-list-report"] .orr-table tr.orr-row {
+	cursor: pointer;
+}
+
+[data-route^="orc-list-report"] .orr-table tr.orr-row:hover td {
+	background: #fafbff;
+}
+
+[data-route^="orc-list-report"] .orr-table tr.orr-item td {
+	background: #fbfcfe;
+	font-size: 12px;
+	color: #4b5270;
+	padding: 8px 14px;
+}
+
+[data-route^="orc-list-report"] .orr-table tr.orr-item td:first-child {
+	padding-left: 56px;
+}
+
+[data-route^="orc-list-report"] .orr-table tr.orr-total td {
+	background: var(--bg);
+	font-weight: 700;
+	border-bottom: none;
+	/* total stays visible at the bottom while scrolling */
+	position: sticky;
+	bottom: 0;
+	z-index: 2;
+	border-top: 1px solid #e6e9f2;
+}
+
+[data-route^="orc-list-report"] .orr-name {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+[data-route^="orc-list-report"] .orr-name .chev {
+	color: #8a90ad;
+	font-size: 14px;
+}
+
+[data-route^="orc-list-report"] .orr-name b {
+	font-weight: 700;
+}
+
+[data-route^="orc-list-report"] .orr-name .ttl {
+	max-width: 260px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+[data-route^="orc-list-report"] .orr-av {
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	flex-shrink: 0;
+	background: var(--brand);
+	color: #fff;
+	font-family: Syne, sans-serif;
+	font-size: 12px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+[data-route^="orc-list-report"] .orr-pa {
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+	background: #eef2ff;
+	color: #4338ca;
+	font-size: 9.5px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-right: 6px;
+}
+
+[data-route^="orc-list-report"] .orr-stg {
+	border-radius: 6px;
+	padding: 2px 8px;
+	font-size: 10.5px;
+	font-weight: 700;
+	display: inline-block;
+	white-space: nowrap;
+}
+
+[data-route^="orc-list-report"] .orr-mt {
+	font-size: 10.5px;
+	color: #8a90ad;
+}
+
+[data-route^="orc-list-report"] .orr-profit {
+	font-weight: 700;
+	color: #065f46;
+}
+
+[data-route^="orc-list-report"] .orr-profit.neg {
+	color: #dc2626;
+}
+
+[data-route^="orc-list-report"] .orr-mg {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+[data-route^="orc-list-report"] .orr-mg b {
+	font-weight: 700;
+}
+
+[data-route^="orc-list-report"] .orr-mg .b {
+	width: 44px;
+	height: 5px;
+	border-radius: 3px;
+	background: #eef1f6;
+	overflow: hidden;
+}
+
+[data-route^="orc-list-report"] .orr-mg .b span {
+	display: block;
+	height: 100%;
+}
+
+[data-route^="orc-list-report"] .orr-empty {
+	padding: 40px 14px;
+	text-align: center;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+[data-route^="orc-list-report"] .orr-loading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	padding: 40px 14px;
+	color: var(--muted);
+}
+
+[data-route^="orc-list-report"] .orr-spinner {
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	border: 2px solid #dde2f3;
+	border-top-color: var(--brand);
+	animation: orr-spin 0.8s linear infinite;
+}
+
+@keyframes orr-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* Footer */
+[data-route^="orc-list-report"] .orr-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 10px 14px;
+	color: var(--muted);
+	font-size: 11.5px;
+}
+
+[data-route^="orc-list-report"] .orr-link {
+	border: none;
+	background: none;
+	color: var(--brand);
+	font-weight: 700;
+	font-size: 11.5px;
+	cursor: pointer;
+	padding: 0;
+	margin-left: 10px;
+}
+
+[data-route^="orc-list-report"] .orr-pg {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+[data-route^="orc-list-report"] .orr-pg button {
+	min-width: 28px;
+	height: 28px;
+	border-radius: 7px;
+	border: 1px solid #dde2f3;
+	background: #fff;
+	font-weight: 600;
+	color: #4b5270;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+[data-route^="orc-list-report"] .orr-pg button.on {
+	background: var(--brand);
+	border-color: var(--brand);
+	color: #fff;
+}
+
+[data-route^="orc-list-report"] .orr-pg button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* =====================================================================
+   Responsive
+   Breakpoints are the width of the report area (container "orr").
+   ≤1100 KPIs 3 per row · ≤900 alerts stack · ≤820 filters in a grid,
+   table becomes cards · ≤560 phone layout · ≤380 small phone
+   ===================================================================== */
+
+/* Small screens: less outer padding (this one has to follow the screen) */
+@media (max-width: 600px) {
+	[data-route^="orc-list-report"] .orr {
+		padding: 10px 10px 14px;
+	}
+}
+
+/* Laptop / small desktop */
+@container orr (max-width: 1100px) {
+	[data-route^="orc-list-report"] .orr-kpis {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+/* Tablet landscape */
+@container orr (max-width: 900px) {
+	[data-route^="orc-list-report"] .orr-attn-grid {
+		grid-template-columns: 1fr;
+	}
+
+	[data-route^="orc-list-report"] .orr-alert {
+		align-items: center;
+	}
+
+	[data-route^="orc-list-report"] .orr-alert>div:last-child {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: 8px;
+		flex: 1;
+		min-width: 0;
+	}
+
+	[data-route^="orc-list-report"] .orr-alert .z {
+		margin: 0 0 0 auto;
+	}
+}
+
+/* Tablet portrait: filter grid + table as cards */
+@container orr (max-width: 820px) {
+
+	/* filter bar: 2 columns of full-width buttons, menus open full width under the button */
+	[data-route^="orc-list-report"] .orr-bar {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		position: relative;
+		padding: 10px 12px;
+	}
+
+	[data-route^="orc-list-report"] .orr-dd {
+		position: static;
+		min-width: 0;
+	}
+
+	[data-route^="orc-list-report"] .orr-dd-group,
+	[data-route^="orc-list-report"] .orr-range {
+		grid-column: 1 / -1;
+		margin-left: 0;
+	}
+
+	[data-route^="orc-list-report"] .orr-fbtn {
+		width: 100%;
+		height: 36px;
+		overflow: hidden;
+	}
+
+	[data-route^="orc-list-report"] .orr-fbtn>span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		text-align: left;
+	}
+
+	[data-route^="orc-list-report"] .orr-menu,
+	[data-route^="orc-list-report"] .orr-dd-group .orr-menu {
+		top: auto;
+		left: 12px;
+		right: 12px;
+		min-width: 0;
+		margin-top: 4px;
+	}
+
+	[data-route^="orc-list-report"] .orr-range {
+		display: flex;
+	}
+
+	[data-route^="orc-list-report"] .orr-date {
+		flex: 1;
+		width: auto;
+		min-width: 0;
+	}
+
+	[data-route^="orc-list-report"] .orr-date .frappe-control input {
+		height: 36px;
+	}
+
+	/* table: compact, keeps scrolling inside its card */
+	[data-route^="orc-list-report"] .orr-table {
+		min-width: 880px;
+		font-size: 12.5px;
+	}
+
+	[data-route^="orc-list-report"] .orr-table thead th {
+		padding: 9px 10px;
+	}
+
+	[data-route^="orc-list-report"] .orr-table td {
+		padding: 9px 10px;
+	}
+
+	[data-route^="orc-list-report"] .orr-table tr.orr-item td {
+		padding: 7px 10px;
+	}
+
+	[data-route^="orc-list-report"] .orr-table tr.orr-item td:first-child {
+		padding-left: 36px;
+	}
+
+	[data-route^="orc-list-report"] .orr-name {
+		gap: 8px;
+	}
+
+	[data-route^="orc-list-report"] .orr-name .ttl {
+		max-width: 170px;
+	}
+
+	[data-route^="orc-list-report"] .orr-table-wrap {
+		max-height: max(380px, calc(100vh - 200px));
+	}
+}
+
+/* Phone */
+@container orr (max-width: 560px) {
+	[data-route^="orc-list-report"] .orr-head {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+
+	[data-route^="orc-list-report"] .orr-title {
+		font-size: 18px;
+	}
+
+	[data-route^="orc-list-report"] .orr-head-actions .orr-btn {
+		flex: 1;
+		justify-content: center;
+	}
+
+	[data-route^="orc-list-report"] .orr-ctx {
+		max-width: 100%;
+		white-space: normal;
+	}
+
+	/* KPIs: 2 per row, the odd last tile takes the full row */
+	[data-route^="orc-list-report"] .orr-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+
+	[data-route^="orc-list-report"] .orr-kpi:last-child:nth-child(odd) {
+		grid-column: 1 / -1;
+	}
+
+	[data-route^="orc-list-report"] .orr-kpi {
+		padding: 9px 12px;
+	}
+
+	[data-route^="orc-list-report"] .orr-kpi .v {
+		font-size: 16px;
+	}
+
+	[data-route^="orc-list-report"] .orr-attn-h {
+		flex-wrap: wrap;
+	}
+
+	[data-route^="orc-list-report"] .orr-attn-h small {
+		margin-left: 0;
+		width: 100%;
+		font-weight: 500;
+	}
+
+	/* table: narrower fixed name column so more numbers fit beside it */
+	[data-route^="orc-list-report"] .orr-table {
+		min-width: 820px;
+		font-size: 12px;
+	}
+
+	[data-route^="orc-list-report"] .orr-name .ttl {
+		max-width: 120px;
+	}
+
+	[data-route^="orc-list-report"] .orr-name .orr-av {
+		display: none;
+	}
+
+	[data-route^="orc-list-report"] .orr-table tr.orr-item td:first-child {
+		padding-left: 26px;
+		white-space: normal;
+		min-width: 150px;
+	}
+
+	/* phone: no inner up/down scroll, a swipe scrolls the page; the table only scrolls sideways */
+	[data-route^="orc-list-report"] .orr-table-wrap {
+		max-height: none;
+		overflow-x: auto;
+		overflow-y: hidden;
+	}
+
+	[data-route^="orc-list-report"] .orr-table tr.orr-total td {
+		position: static;
+	}
+
+	/* footer: count on top, pages below */
+	[data-route^="orc-list-report"] .orr-foot {
+		flex-direction: column;
+		gap: 10px;
+		text-align: center;
+	}
+
+	[data-route^="orc-list-report"] .orr-pg {
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+
+	[data-route^="orc-list-report"] .orr-pg button {
+		min-width: 34px;
+		height: 34px;
+	}
+}
+
+/* Small phone */
+@container orr (max-width: 380px) {
+	[data-route^="orc-list-report"] .orr-bar {
+		grid-template-columns: 1fr;
+	}
+
+	[data-route^="orc-list-report"] .orr-range {
+		flex-wrap: wrap;
+	}
+
+	[data-route^="orc-list-report"] .orr-range-sep {
+		display: none;
+	}
+
+	[data-route^="orc-list-report"] .orr-date {
+		flex: 1 1 100%;
+	}
+
+	[data-route^="orc-list-report"] .orr-av {
+		width: 26px;
+		height: 26px;
+		font-size: 11px;
+	}
+}
+
+/* Opportunity ID link to the Opp List v3 detail view */
+[data-route^="orc-list-report"] .orr-opp-link {
+	color: var(--brand);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+[data-route^="orc-list-report"] .orr-opp-link:hover {
+	text-decoration: underline;
+}
+
+/* ORC List Report: KPI tiles filter the table, like the alerts */
+[data-route^="orc-list-report"] .orr-kpi {
+	cursor: pointer;
+	border: 1.5px solid transparent;
+	transition: transform .15s, box-shadow .15s;
+}
+
+[data-route^="orc-list-report"] .orr-kpi:hover {
+	transform: translateY(-2px);
+}
+
+[data-route^="orc-list-report"] .orr-kpi.is-active {
+	border-color: #2563eb;
+	box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+[data-route^="orc-list-report"] .orr-rec {
+	border-radius: 6px;
+	padding: 2px 8px;
+	font-size: 10.5px;
+	font-weight: 700;
+	display: inline-block;
+	background: #ecfdf5;
+	color: #065f46;
+}
+
+/* Tiles with nothing in them stay clickable (they open an empty, explained table) */
+[data-route^="orc-list-report"] .orr-kpi.is-empty,
+[data-route^="orc-list-report"] .orr-alert.is-empty {
+	cursor: pointer;
+	opacity: 0.75;
+}
+
+[data-route^="orc-list-report"] .orr-kpi:focus-visible,
+[data-route^="orc-list-report"] .orr-alert:focus-visible {
+	outline: 2px solid #2563eb;
+	outline-offset: 2px;
+}
+
+/* ORC List Report: status flow strip (Open → Approved → Waiting For Payment → Payout → Closed) */
+[data-route^="orc-list-report"] .orr-flow {
+	background: #fff;
+	border: 1px solid #e6e9f2;
+	border-radius: 12px;
+	padding: 10px 12px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+[data-route^="orc-list-report"] .orr-flow-h {
+	font-size: 13px;
+	font-weight: 700;
+	margin-right: 6px;
+	color: #161a33;
+}
+
+[data-route^="orc-list-report"] .orr-fl {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	min-width: 132px;
+	padding: 6px 10px;
+	border-radius: 9px;
+	border: 1.5px solid transparent;
+	cursor: pointer;
+	transition: transform .15s;
+	text-align: left;
+}
+
+[data-route^="orc-list-report"] .orr-fl:hover {
+	transform: translateY(-2px);
+}
+
+[data-route^="orc-list-report"] .orr-fl .a {
+	font-size: 10.5px;
+	font-weight: 700;
+}
+
+[data-route^="orc-list-report"] .orr-fl .b {
+	font-size: 13px;
+	font-weight: 700;
+	color: #161a33;
+}
+
+[data-route^="orc-list-report"] .orr-fl.is-active,
+[data-route^="orc-list-report"] .orr-dup.is-active {
+	border-color: #2563eb;
+	box-shadow: 0 0 0 2px rgba(37, 99, 235, .25);
+}
+
+[data-route^="orc-list-report"] .orr-fl-arrow {
+	color: #8a90ad;
+	font-size: 14px;
+}
+
+[data-route^="orc-list-report"] .orr-dup {
+	margin-left: auto;
+	height: 32px;
+	padding: 0 10px;
+	border-radius: 8px;
+	border: 1px dashed #b8bfd6;
+	background: #fff;
+	color: #4b5270;
+	font-size: 11.5px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+/* ORC % of deal: value + small bar */
+[data-route^="orc-list-report"] .orr-pct {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	justify-content: flex-end;
+}
+
+[data-route^="orc-list-report"] .orr-pct .bar {
+	width: 44px;
+	height: 5px;
+	border-radius: 3px;
+	background: #eef1f6;
+	overflow: hidden;
+	display: inline-block;
+}
+
+[data-route^="orc-list-report"] .orr-pct .bar span {
+	display: block;
+	height: 100%;
+}
+
+[data-route^="orc-list-report"] .orr-net {
+	color: #065f46;
+	font-weight: 700;
+}
+
+@container orr (max-width: 820px) {
+	[data-route^="orc-list-report"] .orr-fl {
+		min-width: 0;
+		flex: 1 1 40%;
+	}
+
+	[data-route^="orc-list-report"] .orr-fl-arrow {
+		display: none;
+	}
+
+	[data-route^="orc-list-report"] .orr-dup {
+		margin-left: 0;
+		width: 100%;
+	}
+}
+
+/* Search box in the filter bar */
+[data-route^="orc-list-report"] .orr-q {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 10px;
+	margin: 0;
+	border: 1px solid #dde2f3;
+	border-radius: 8px;
+	background: #fff;
+	color: var(--muted);
+	min-width: 220px;
+	cursor: text;
+}
+
+[data-route^="orc-list-report"] .orr-q:focus-within {
+	border-color: var(--brand);
+}
+
+[data-route^="orc-list-report"] .orr-q input {
+	border: none;
+	outline: none;
+	background: transparent;
+	font-size: 12px;
+	font-weight: 600;
+	color: #2a3050;
+	width: 100%;
+	min-width: 0;
+	padding: 0;
+}
+
+/* Long customer names don't stretch the filter button */
+[data-route^="orc-list-report"] .orr-dd[data-dd="customer"] .orr-fbtn>span {
+	max-width: 180px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+[data-route^="orc-list-report"] .orr-dd[data-dd="customer"] .orr-menu {
+	min-width: 260px;
+}
+
+/* Sortable column headers */
+[data-route^="orc-list-report"] .orr-table thead th.orr-sortable {
+	cursor: pointer;
+	user-select: none;
+	white-space: nowrap;
+}
+
+[data-route^="orc-list-report"] .orr-table thead th.orr-sortable i {
+	margin-left: 4px;
+	font-size: 12px;
+	opacity: 0.35;
+	vertical-align: -1px;
+}
+
+[data-route^="orc-list-report"] .orr-table thead th.orr-sortable:hover i {
+	opacity: 0.7;
+}
+
+[data-route^="orc-list-report"] .orr-table thead th.is-sorted {
+	color: var(--brand);
+}
+
+[data-route^="orc-list-report"] .orr-table thead th.is-sorted i {
+	opacity: 1;
+}
+
+[data-route^="orc-list-report"] .orr-chip-clear {
+	background: #fff;
+	color: #dc2626;
+	border-color: #fecaca;
+}
+
+@container orr (max-width: 820px) {
+	[data-route^="orc-list-report"] .orr-q {
+		grid-column: 1 / -1;
+		height: 36px;
+		min-width: 0;
+	}
+
+	[data-route^="orc-list-report"] .orr-dd[data-dd="customer"] .orr-fbtn>span {
+		max-width: none;
+	}
+}
+
+[data-route^="orc-list-report"] .orr-clear {
+	color: #dc2626;
+	border-color: #fecaca;
+}
+
+[data-route^="orc-list-report"] .orr-clear:hover:not(:disabled) {
+	background: #fef2f2;
+}
+
+[data-route^="orc-list-report"] .orr-clear:disabled {
+	color: #9aa3b8;
+	border-color: #e6e9f2;
+	background: #fff;
+	cursor: default;
+}
+
+/* ---------- dropdowns on small screens ---------- */
+/* A list never runs past the bottom of the screen; the open one sits above the buttons after it */
+[data-route^="orc-list-report"] .orr-menu {
+	max-height: min(320px, 60vh);
+	max-width: calc(100vw - 24px);
+}
+
+[data-route^="orc-list-report"] .orr-dd[data-dd="period"] .orr-menu {
+	max-height: min(460px, 70vh);
+}
+
+[data-route^="orc-list-report"] .orr-dd.is-open {
+	z-index: 31;
+}
+
+@container orr (max-width: 820px) {
+	[data-route^="orc-list-report"] .orr-menu {
+		max-width: none;
+		overscroll-behavior: contain;
+	}
+
+	[data-route^="orc-list-report"] .orr-menu button[data-v] {
+		min-height: 36px;
+	}
+}

@@ -1,0 +1,36 @@
+<div id="opportunity-dashboard-root" class="opportunity-dashboard-root">
+    <!-- Center Reloading Animation Overlay -->
+    <div class="opp-loading-overlay" id="opp-loading-overlay" style="display: none;">
+        <div class="opp-loading-card">
+            <div class="opp-loading-spinner-wrap">
+                <div class="opp-loading-spinner"></div>
+                <div class="opp-loading-pulse"></div>
+            </div>
+            <div class="opp-loading-text">Loading dashboard...</div>
+            <div class="opp-loading-sub">Updating metrics, pipeline & activities</div>
+        </div>
+    </div>
+
+    <div class="opp-dash-container" id="opp-dash-main-container">
+        <!-- Dashboard Header & Filter Controls -->
+        <header class="opp-dash-header" id="opp-header-slot"></header>
+
+        <!-- 1. Month-wise chart | Target vs achieved -->
+        <section class="opp-grid-2" id="opp-row-month-perf"></section>
+
+        <!-- 2. Sales funnel | Period breakdown -->
+        <section class="opp-grid-2" id="opp-row-funnel-period"></section>
+
+        <!-- 3. Brand-wise split | Item group split -->
+        <section class="opp-grid-2" id="opp-row-brand-item"></section>
+
+        <!-- 4. Sales person performance | Opportunity aging -->
+        <section class="opp-grid-2" id="opp-row-people-aging"></section>
+
+        <!-- 5. Top committed deals | Why deals were lost -->
+        <section class="opp-grid-2" id="opp-row-deals-lost"></section>
+
+        <!-- 6. Activity -->
+        <section class="opp-card" id="opp-activity-slot"></section>
+    </div>
+</div>

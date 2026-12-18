@@ -355,6 +355,76 @@
             <div class="desc-body collapsed" id="d-description"></div>
           </div>
 
+          <!-- Ticket Origin & Assignment Details -->
+          <div class="card au" style="animation-delay:.055s;">
+            <div
+              style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 14px 18px;">
+
+              <!-- Raised By -->
+              <div
+                style="display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2, #f8fafc); border: 1px solid var(--border, rgba(0,0,0,0.06)); border-radius: 10px;">
+                <div
+                  style="width: 38px; height: 38px; border-radius: 9px; background: rgba(59, 130, 246, 0.12); color: #3b82f6; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width: 18px; height: 18px;">
+                    <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                </div>
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                  <span
+                    style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: var(--muted, #64748b);">Raised
+                    By</span>
+                  <strong id="d-raised-by"
+                    style="font-size: 13.5px; font-weight: 600; color: var(--text, #1e293b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">-</strong>
+                </div>
+              </div>
+
+              <!-- Assigned To -->
+              <div
+                style="display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2, #f8fafc); border: 1px solid var(--border, rgba(0,0,0,0.06)); border-radius: 10px;">
+                <div
+                  style="width: 38px; height: 38px; border-radius: 9px; background: rgba(16, 185, 129, 0.12); color: #10b981; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width: 18px; height: 18px;">
+                    <path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                    <circle cx="8.5" cy="7" r="4" />
+                    <polyline points="17 11 19 13 23 9" />
+                  </svg>
+                </div>
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                  <span
+                    style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: var(--muted, #64748b);">Assigned
+                    To</span>
+                  <strong id="d-assigned-to"
+                    style="font-size: 13.5px; font-weight: 600; color: var(--text, #1e293b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">-</strong>
+                </div>
+              </div>
+
+              <!-- Raised Via Channel -->
+              <div
+                style="display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2, #f8fafc); border: 1px solid var(--border, rgba(0,0,0,0.06)); border-radius: 10px;">
+                <div
+                  style="width: 38px; height: 38px; border-radius: 9px; background: rgba(139, 92, 246, 0.12); color: #8b5cf6; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    style="width: 18px; height: 18px;">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
+                  </svg>
+                </div>
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                  <span
+                    style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: var(--muted, #64748b);">Raised
+                    Via Channel</span>
+                  <strong id="d-raised-via-channel"
+                    style="font-size: 13.5px; font-weight: 600; color: var(--text, #1e293b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">-</strong>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
           <!-- Scope of Work -->
           <div class="card au" id="d-scope-of-work-card" style="animation-delay:.06s;">
             <div class="card-head" style="display: flex; justify-content: space-between; align-items: center;">
@@ -2734,7 +2804,7 @@
                 <div class="sw">
                   <select class="si2" id="f-channel">
                     <option value="">— How was this ticket raised? —</option>
-                    <option value="Customer Portal" selected>Customer Portal</option>
+                    <option value="Customer Portal">Customer Portal</option>
                     <option value="Phone Call">Phone Call</option>
                     <option value="Email">Email</option>
                     <option value="WhatsApp">WhatsApp</option>
@@ -2742,6 +2812,7 @@
                     <option value="Agent Created">Agent Created</option>
                   </select>
                 </div>
+                <span class="ferr" id="e-channel">Raised via Channel is required.</span>
               </div>
 
               <!-- Customer Search & Card (Shown only when External) -->

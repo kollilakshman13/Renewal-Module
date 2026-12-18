@@ -1,0 +1,776 @@
+<div class="qlv3">
+    <!-- List View -->
+    <div class="qlv3-list" id="qlv3-list">
+        <div class="qlv3-lhead">
+            <div class="qlv3-lhead-title">
+                <div class="qlv3-icon-badge">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 3v4a1 1 0 0 0 1 1h4"></path>
+                        <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z"></path>
+                        <path d="M9 13h6"></path>
+                        <path d="M9 17h4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="t">Quotations</h1>
+                    <div class="qlv3-crumb-sub">CRM <span class="sep">/</span> <b>Quotations</b></div>
+                </div>
+            </div>
+            <div class="qlv3-lhead-actions" style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="qlv3-btn qlv3-btn-subtle qlv3-refresh-btn" data-act="refresh-list" title="Refresh quotations">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+                    <span>Refresh</span>
+                </button>
+                <button class="qlv3-btn qlv3-btn-primary qlv3-newbtn" data-l="new">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        stroke-linecap="round">
+                        <path d="M12 5v14M5 12h14"></path>
+                    </svg>
+                    New Quotation
+                </button>
+            </div>
+        </div>
+
+        <!-- Dynamic KPIs Header -->
+        <div class="qlv3-lkpis" data-l="kpis"></div>
+
+        <!-- Filter & Table Card -->
+        <div class="qlv3-ltbl">
+            <div class="qlv3-lbar" data-l="bar">
+                <div class="qlv3-lgrp qlv3-lgrp-quick" data-l="grp-quick">
+                    <span class="qlv3-fbtns" data-l="fbtns"></span>
+                </div>
+                <div class="qlv3-lgrp qlv3-lgrp-adv" data-l="grp-adv">
+                    <span class="qlv3-fbtns-more" data-l="more"></span>
+                    <span class="qlv3-fbar-divider"></span>
+                    <span class="qlv3-result-text" data-l="resultText">0 results</span>
+                    <div class="qlv3-legend">
+                        <span class="qlv3-leg-item"><span class="qlv3-leg-dot" style="background:#f59e0b;"></span>Buying</span>
+                        <span class="qlv3-leg-item"><span class="qlv3-leg-dot" style="background:#14b8a6;"></span>ORC</span>
+                        <span class="qlv3-leg-item"><span class="qlv3-leg-dot" style="background:#10b981;"></span>Margin</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Selection Bar (Multi-select) -->
+            <div class="qlv3-sel-bar" data-l="sel-bar" style="display:none;">
+                <div class="qlv3-sel-info">
+                    <span class="qlv3-sel-count" data-l="sel-count">0 selected</span>
+                    <span class="qlv3-sel-val" data-l="sel-val"></span>
+                </div>
+                <div class="qlv3-sel-actions">
+                    <button class="qlv3-btn qlv3-btn-sm" data-l="sel-clear">Clear</button>
+                    <button class="qlv3-btn qlv3-btn-sm" data-l="sel-print">Print Selected</button>
+                </div>
+            </div>
+
+            <!-- Filter Chips -->
+            <div class="qlv3-chips" data-l="chips"></div>
+
+            <!-- Table Container -->
+            <div class="qlv3-table-wrap" data-l="table">
+                <div class="qlv3-loading">Loading quotations…</div>
+            </div>
+
+            <!-- Footer / Pagination -->
+            <div class="qlv3-lfoot" data-l="foot"></div>
+        </div>
+    </div>
+
+    <!-- Detail View -->
+    <div class="qlv3-wrap" id="qlv3-wrap" style="display:none;">
+        <!-- Top Bar / Breadcrumb & Header Action Buttons -->
+        <div class="qlv3-crumb" id="qlv3-crumb"></div>
+
+        <div class="qlv3-main">
+            <!-- Hero Card -->
+            <div class="qlv3-card qlv3-hero" id="qlv3-hero"></div>
+
+            <!-- 6-Stage Progress Stepper -->
+            <div class="qlv3-card qlv3-stage-card" id="qlv3-stage"></div>
+
+            <!-- KPI Summary Cards -->
+            <div class="qlv3-kpis-grid" id="qlv3-kpis"></div>
+
+            <!-- 1. Items Card -->
+            <div class="qlv3-card qlv3-items-card" id="qlv3-items-card"></div>
+
+            <!-- 2. Payment Terms Card -->
+            <div class="qlv3-card qlv3-payterms-card" id="qlv3-payterms-card"></div>
+
+            <!-- 3. Discount & Taxes Row (2 columns) -->
+            <div class="qlv3-row-2col" id="qlv3-disc-taxes-row">
+                <div class="qlv3-card qlv3-discount-card" id="qlv3-discount-card"></div>
+                <div class="qlv3-card qlv3-taxes-card" id="qlv3-taxes-card"></div>
+            </div>
+
+            <!-- 4. Terms & Conditions Card -->
+            <div class="qlv3-card qlv3-terms-card" id="qlv3-terms-card"></div>
+
+            <!-- 5. Contacts & Addresses Row (2 columns) -->
+            <div class="qlv3-row-2col" id="qlv3-contacts-addr-row">
+                <div class="qlv3-card qlv3-contacts-card" id="qlv3-contacts-card"></div>
+                <div class="qlv3-card qlv3-addresses-card" id="qlv3-addresses-card"></div>
+            </div>
+
+            <!-- 6. Activity & Feed Card with Tabs -->
+            <div class="qlv3-card qlv3-activity-card" id="qlv3-activity-card"></div>
+        </div>
+
+        <!-- Sidebar Information -->
+        <div class="qlv3-side" id="qlv3-side"></div>
+    </div>
+
+    <!-- New Quotation Full-Screen Form View -->
+    <!-- NEW QUOTATION WIZARD (5 STEPS) -->
+    <div class="qlv3-new-wrap" id="qlv3-new-wrap" style="display:none;">
+        <!-- Top Action Bar -->
+        <div class="new-wiz-topbar">
+            <div class="new-wiz-top-left">
+                <div class="new-wiz-top-icon">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="16" y1="13" x2="8" y2="13"></line>
+                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                        <polyline points="10 9 9 9 8 9"></polyline>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="new-wiz-top-title">New Quotation</h1>
+                    <div class="new-wiz-top-crumb">CRM / Quotations / <span>New</span></div>
+                </div>
+            </div>
+            <div class="new-wiz-top-right">
+                <button type="button" class="new-wiz-btn-cancel" id="new-wiz-cancel">‹ Cancel</button>
+                <button type="button" class="new-wiz-btn-draft" id="new-wiz-draft">Save as draft</button>
+            </div>
+        </div>
+
+        <!-- Opportunity Context Hero Banner -->
+        <div class="new-wiz-hero-banner" id="new-wiz-hero-banner">
+            <div class="new-wiz-banner-left">
+                <div class="new-wiz-banner-avatar" id="new-wiz-banner-avatar">—</div>
+                <div class="new-wiz-banner-info">
+                    <div class="new-wiz-banner-tag" id="new-wiz-banner-tag">NEW QUOTATION</div>
+                    <div class="new-wiz-banner-customer" id="new-wiz-banner-customer">Select Customer</div>
+                    <div class="new-wiz-banner-meta">
+                        <a href="javascript:void(0)" class="new-wiz-opp-link" id="new-wiz-banner-opp-link" style="display:none;"></a>
+                        <span class="new-wiz-company-inline-wrap" id="new-wiz-banner-company-wrap">
+                            <span class="new-wiz-meta-label">Company:</span>
+                            <span class="new-wiz-company-display" id="new-wiz-banner-company-display" title="Click to edit company">
+                                <span class="new-wiz-company-text" id="new-wiz-banner-company-text">64 Network Security Pvt Ltd - TG</span>
+                                <span class="new-wiz-company-edit-btn" id="new-wiz-banner-company-edit-btn" title="Edit company">
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                </span>
+                            </span>
+                            <span class="new-wiz-company-editor" id="new-wiz-banner-company-editor" style="display:none;">
+                                <select class="new-wiz-company-inline-select" id="new-wiz-banner-company-select"></select>
+                                <button type="button" class="new-wiz-company-save-btn" id="new-wiz-banner-company-save" title="Apply company">✓</button>
+                                <button type="button" class="new-wiz-company-cancel-btn" id="new-wiz-banner-company-cancel" title="Cancel">✕</button>
+                            </span>
+                        </span>
+                        <span id="new-wiz-banner-sp">Sales person: —</span>
+                    </div>
+                </div>
+            </div>
+            <div class="new-wiz-banner-right">
+                <span class="new-wiz-version-badge" id="new-wiz-banner-version">New Quotation</span>
+            </div>
+        </div>
+
+        <!-- 5-Step Stepper Progress Bar -->
+        <div class="new-wiz-stepper-wrap">
+            <div class="new-wiz-stepper" id="new-wiz-stepper">
+                <div class="new-wiz-step active" data-step="1">
+                    <div class="new-wiz-step-circle">1</div>
+                    <div class="new-wiz-step-meta">
+                        <div class="new-wiz-step-title">Details</div>
+                        <div class="new-wiz-step-sub">Dates and subject</div>
+                    </div>
+                </div>
+                <div class="new-wiz-step-line" data-line="1"></div>
+                <div class="new-wiz-step" data-step="2">
+                    <div class="new-wiz-step-circle">2</div>
+                    <div class="new-wiz-step-meta">
+                        <div class="new-wiz-step-title">Contacts & address</div>
+                        <div class="new-wiz-step-sub">Who and where</div>
+                    </div>
+                </div>
+                <div class="new-wiz-step-line" data-line="2"></div>
+                <div class="new-wiz-step" data-step="3">
+                    <div class="new-wiz-step-circle">3</div>
+                    <div class="new-wiz-step-meta">
+                        <div class="new-wiz-step-title">Items & taxes</div>
+                        <div class="new-wiz-step-sub">3 items · discount · GST</div>
+                    </div>
+                </div>
+                <div class="new-wiz-step-line" data-line="3"></div>
+                <div class="new-wiz-step" data-step="4">
+                    <div class="new-wiz-step-circle">4</div>
+                    <div class="new-wiz-step-meta">
+                        <div class="new-wiz-step-title">Payment terms</div>
+                        <div class="new-wiz-step-sub">Milestones & schedule</div>
+                    </div>
+                </div>
+                <div class="new-wiz-step-line" data-line="4"></div>
+                <div class="new-wiz-step" data-step="5">
+                    <div class="new-wiz-step-circle">5</div>
+                    <div class="new-wiz-step-meta">
+                        <div class="new-wiz-step-title">Terms & review</div>
+                        <div class="new-wiz-step-sub">Check & submit</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main 2-Column Layout: Left Step Form + Right Persistent Sidebar -->
+        <div class="new-wiz-main-layout">
+            <!-- Left Column: Step Panes -->
+            <div class="new-wiz-pane-col">
+                <!-- STEP 1: DETAILS -->
+                <div class="new-wiz-card new-wiz-step-pane active" data-step-pane="1">
+                    <div class="new-wiz-pane-head">
+                        <div>
+                            <h2 class="new-wiz-pane-title">Quotation details</h2>
+                            <div class="new-wiz-pane-subtitle">The subject and validity dates for the quotation.</div>
+                        </div>
+                        <span class="new-wiz-step-counter">Step 1 of 5</span>
+                    </div>
+
+                    <!-- Customer & Opportunity Selection Section -->
+                    <div class="new-wiz-section-box" id="new-wiz-customer-section">
+                        <div class="new-wiz-sec-header">
+                            <span class="new-wiz-sec-num">1</span>
+                            <span class="new-wiz-sec-title">Customer &amp; Opportunity</span>
+                            <span class="new-wiz-sec-hint">Select the customer for this quotation</span>
+                        </div>
+                        <div class="new-wiz-customer-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+                            <div class="new-wiz-field-group" style="position:relative;">
+                                <label class="new-wiz-label">Customer <span class="req">*</span></label>
+                                <input type="text" class="new-wiz-input" id="new-wiz-customer-search" placeholder="Search customer name or code…" autocomplete="off" />
+                                <div id="new-wiz-customer-dropdown" class="new-wiz-customer-dropdown" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:220px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.12);z-index:1050;"></div>
+                            </div>
+                            <div class="new-wiz-field-group">
+                                <label class="new-wiz-label">Opportunity <span style="font-weight:normal;color:#94a3b8;">(Optional)</span></label>
+                                <select class="new-wiz-select" id="new-wiz-opp-select">
+                                    <option value="">— Direct Quotation / None —</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Subject Section -->
+                    <div class="new-wiz-section-box">
+                        <div class="new-wiz-sec-header">
+                            <span class="new-wiz-sec-num">2</span>
+                            <span class="new-wiz-sec-title">Subject</span>
+                            <span class="new-wiz-sec-hint">What this quotation is for, shown at the top of the PDF</span>
+                        </div>
+                        <div class="new-wiz-field-group">
+                            <label class="new-wiz-label">Subject <span class="req">*</span></label>
+                            <input type="text" class="new-wiz-input" id="new-wiz-subject" placeholder="e.g. FortiGate 200F HA pair with 3 yr FortiCare" />
+                        </div>
+                    </div>
+
+                    <!-- Dates & Timelines Section -->
+                    <div class="new-wiz-section-box">
+                        <div class="new-wiz-sec-header">
+                            <span class="new-wiz-sec-num">3</span>
+                            <span class="new-wiz-sec-title">Dates &amp; Timelines</span>
+                            <span class="new-wiz-sec-hint">Validity dates and expected delivery timeframe</span>
+                        </div>
+                        <div class="new-wiz-dates-grid">
+                            <div class="new-wiz-field-group">
+                                <label class="new-wiz-label">Quotation date</label>
+                                <input type="date" class="new-wiz-input" id="new-wiz-date" />
+                                <div class="new-wiz-sublink-row">
+                                    <a href="javascript:void(0)" id="new-wiz-date-today" class="new-wiz-link-sm">Today</a>
+                                </div>
+                            </div>
+                            <div class="new-wiz-field-group">
+                                <label class="new-wiz-label">Valid till <span class="req">*</span></label>
+                                <input type="date" class="new-wiz-input" id="new-wiz-valid-till" />
+                                <div class="new-wiz-pills-row" id="new-wiz-valid-pills">
+                                    <button type="button" class="new-wiz-pill" data-days="15">15 days</button>
+                                    <button type="button" class="new-wiz-pill active" data-days="30">30 days</button>
+                                    <button type="button" class="new-wiz-pill" data-days="45">45 days</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="new-wiz-field-group" style="margin-top:14px;">
+                            <label class="new-wiz-label">Delivery Timelines</label>
+                            <input type="text" class="new-wiz-input" id="new-wiz-delivery-timelines" placeholder="e.g. 2-3 Weeks, Immediate, 7-10 Days…" />
+                            <span class="new-wiz-field-caption">Expected delivery or completion timeframe</span>
+                        </div>
+                    </div>
+
+                    <!-- Customer Note Section -->
+                    <div class="new-wiz-section-box">
+                        <div class="new-wiz-sec-header">
+                            <span class="new-wiz-sec-num">4</span>
+                            <span class="new-wiz-sec-title">Customer Note</span>
+                            <span class="new-wiz-sec-hint">Customer notes or special instructions, printed on the quotation</span>
+                        </div>
+                        <div class="new-wiz-field-group">
+                            <label class="new-wiz-label">Customer Note</label>
+                            <textarea class="new-wiz-textarea" id="new-wiz-customer-note" rows="3" placeholder="Enter customer note or special instructions…"></textarea>
+                        </div>
+                    </div>
+
+
+                    <!-- Bottom Action Bar -->
+                    <div class="new-wiz-bottom-bar">
+                        <span class="new-wiz-draft-note">Draft saves automatically</span>
+                        <button type="button" class="new-wiz-btn-primary" id="new-wiz-next-1">Next: Contacts & address ›</button>
+                    </div>
+                </div>
+
+                <!-- STEP 2: CONTACTS & ADDRESSES -->
+                <div class="new-wiz-card new-wiz-step-pane" data-step-pane="2" style="display:none;">
+                    <div class="new-wiz-pane-head">
+                        <div>
+                            <h2 class="new-wiz-pane-title">Contacts and addresses</h2>
+                            <div class="new-wiz-pane-subtitle">Who receives the quotation, and the billing, shipping and company addresses.</div>
+                        </div>
+                        <span class="new-wiz-step-counter">Step 2 of 5</span>
+                    </div>
+
+                    <!-- Contacts Subheader -->
+                    <div class="new-wiz-subhead-row">
+                        <span class="new-wiz-subhead-text">Contacts linked to the customer. Pick who should receive order updates.</span>
+                        <button type="button" class="new-wiz-btn-outline-sm" id="new-wiz-add-contact">+ Add contact</button>
+                    </div>
+
+                    <!-- Contacts Grid -->
+                    <div class="new-wiz-contacts-grid" id="new-wiz-contacts-grid"></div>
+
+                    <!-- Addresses Section -->
+                    <div class="new-wiz-section-divider">
+                        <span class="new-wiz-sec-small-title">ADDRESSES</span>
+                    </div>
+
+                    <div class="new-wiz-addresses-row">
+                        <!-- Billing Address Card -->
+                        <div class="new-wiz-addr-card" id="new-wiz-billing-card">
+                            <div class="new-wiz-addr-card-top">
+                                <div class="new-wiz-addr-type-tag">
+                                    <span class="new-wiz-addr-icon billing">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                                    </span>
+                                    <span>BILLING ADDRESS</span>
+                                </div>
+                                <button type="button" class="new-wiz-addr-change" data-addr-slot="billing">Change</button>
+                            </div>
+                            <div class="new-wiz-addr-body" id="new-wiz-billing-body">
+                                <div class="new-wiz-addr-placeholder" style="color:#94a3b8;font-size:12px;font-style:italic;">No billing address selected. Click "Change" to select.</div>
+                            </div>
+                        </div>
+
+                        <!-- Shipping Address Card -->
+                        <div class="new-wiz-addr-card" id="new-wiz-shipping-card">
+                            <div class="new-wiz-addr-card-top">
+                                <div class="new-wiz-addr-type-tag">
+                                    <span class="new-wiz-addr-icon shipping">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                                    </span>
+                                    <span>SHIPPING ADDRESS</span>
+                                </div>
+                                <button type="button" class="new-wiz-addr-change" data-addr-slot="shipping">Change</button>
+                            </div>
+                            <div class="new-wiz-addr-body" id="new-wiz-shipping-body">
+                                <div class="new-wiz-addr-placeholder" style="color:#94a3b8;font-size:12px;font-style:italic;">No shipping address selected. Click "Change" to select.</div>
+                            </div>
+                        </div>
+
+                        <!-- Company Address Card -->
+                        <div class="new-wiz-addr-card" id="new-wiz-company-card">
+                            <div class="new-wiz-addr-card-top">
+                                <div class="new-wiz-addr-type-tag">
+                                    <span class="new-wiz-addr-icon company">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="22" x2="9" y2="22.01"></line><line x1="15" y1="22" x2="15" y2="22.01"></line><line x1="9" y1="18" x2="9" y2="18.01"></line><line x1="15" y1="18" x2="15" y2="18.01"></line><line x1="9" y1="14" x2="9" y2="14.01"></line><line x1="15" y1="14" x2="15" y2="14.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line></svg>
+                                    </span>
+                                    <span>COMPANY ADDRESS</span>
+                                </div>
+                                <button type="button" class="new-wiz-addr-change" data-addr-slot="company">Change</button>
+                            </div>
+                            <div class="new-wiz-addr-body" id="new-wiz-company-body">
+                                <div class="new-wiz-addr-name">64 Network Security – TG</div>
+                                <div class="new-wiz-addr-lines">Madhapur, Hyderabad, Telangana 500081</div>
+                                <div class="new-wiz-addr-gstin">GSTIN 36AAAFCN6412K1Z2</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bottom Action Bar -->
+                    <div class="new-wiz-bottom-bar">
+                        <button type="button" class="new-wiz-btn-back" data-goto-step="1">‹ Back</button>
+                        <span class="new-wiz-draft-note">Draft saves automatically</span>
+                        <button type="button" class="new-wiz-btn-primary" id="new-wiz-next-2">Next: Items & taxes ›</button>
+                    </div>
+                </div>
+
+                <!-- STEP 3: ITEMS, DISCOUNT AND TAXES -->
+                <div class="new-wiz-card new-wiz-step-pane" data-step-pane="3" style="display:none;">
+                    <div class="new-wiz-pane-head">
+                        <div>
+                            <h2 class="new-wiz-pane-title">Items, discount and taxes</h2>
+                            <div class="new-wiz-pane-subtitle">Items from the opportunity with buying price from the supplier quotes, plus discount and tax.</div>
+                        </div>
+                        <span class="new-wiz-step-counter">Step 3 of 5</span>
+                    </div>
+
+                    <!-- Subheader banner -->
+                    <div class="new-wiz-items-subhead-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#f8fafc;border-radius:10px;margin-bottom:14px;border:1px solid #e2e8f0;">
+                        <span class="new-wiz-items-carried-txt" id="new-wiz-items-carried-txt" style="font-size:12px;color:#64748b;font-weight:500;">Quotation items and pricing</span>
+                        <div style="display:flex;align-items:center;gap:10px;">
+                            <span class="new-wiz-items-count-badge" id="new-wiz-items-count-badge" style="background:#e0f2fe;color:#0369a1;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;">0 items · 0 qty</span>
+                            <button type="button" class="new-wiz-btn-primary" id="new-wiz-add-item-btn" style="padding:5px 12px;font-size:12px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                                + Add item
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Items List -->
+                    <div class="new-wiz-items-list" id="new-wiz-items-list"></div>
+
+                    <!-- Discount Section -->
+                    <div class="new-wiz-section-box" style="margin-top:20px;">
+                        <div class="new-wiz-sec-small-title" style="margin-bottom:12px;">DISCOUNT</div>
+                        <div class="new-wiz-discount-row">
+                            <div class="new-wiz-disc-field">
+                                <label class="new-wiz-label">Additional discount ₹</label>
+                                <input type="number" class="new-wiz-input" id="new-wiz-disc-amount" value="0" placeholder="0.00" />
+                            </div>
+                            <div class="new-wiz-disc-field">
+                                <label class="new-wiz-label">Apply on</label>
+                                <select class="new-wiz-select" id="new-wiz-disc-apply">
+                                    <option value="Net total" selected>Net total</option>
+                                    <option value="Grand total">Grand total</option>
+                                </select>
+                            </div>
+                            <div class="new-wiz-disc-progress-box">
+                                <div class="new-wiz-disc-bar-track">
+                                    <div class="new-wiz-disc-bar-fill" id="new-wiz-disc-bar-fill" style="width: 82%;">
+                                        <span class="new-wiz-disc-bar-thumb"></span>
+                                    </div>
+                                </div>
+                                <div class="new-wiz-disc-bar-labels">
+                                    <span id="new-wiz-disc-pct-label">0.94% off · margin after discount</span>
+                                    <b id="new-wiz-disc-margin-label">₹2,29,311.61 · 18.2%</b>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Taxes and Charges Section -->
+                    <div class="new-wiz-section-box" style="margin-top:16px;">
+                        <div class="new-wiz-sec-small-title" style="margin-bottom:12px;">TAXES AND CHARGES</div>
+                        <div class="new-wiz-taxes-inputs-row">
+                            <div class="new-wiz-tax-input-col">
+                                <label class="new-wiz-label">Tax category</label>
+                                <select class="new-wiz-select" id="new-wiz-tax-category">
+                                    <option value="In-State" selected>In-State</option>
+                                    <option value="Out-State">Out-State</option>
+                                    <option value="SEZ">SEZ</option>
+                                    <option value="Overseas">Overseas</option>
+                                </select>
+                                <span class="new-wiz-field-caption">From the customer&#39;s GST details</span>
+                            </div>
+                            <div class="new-wiz-tax-input-col">
+                                <label class="new-wiz-label">Sales Taxes and Charges Template</label>
+                                <select class="new-wiz-select" id="new-wiz-tax-template">
+                                    <option value="">No taxes applicable</option>
+                                </select>
+                                <span class="new-wiz-field-caption">Picked from the place of supply</span>
+                            </div>
+                        </div>
+
+                        <!-- GST Table -->
+                        <div class="new-wiz-tax-table-wrap">
+                            <table class="new-wiz-tax-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:140px;">TAX</th>
+                                        <th>ACCOUNT HEAD</th>
+                                        <th style="width:80px;text-align:right;">RATE</th>
+                                        <th style="width:130px;text-align:right;">TAX AMOUNT</th>
+                                        <th style="width:140px;text-align:right;">RUNNING TOTAL</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="new-wiz-tax-table-tbody">
+                                    <tr class="new-wiz-tax-net-row">
+                                        <td>
+                                            <label class="new-wiz-tax-chk"><input type="checkbox" checked disabled /> <span>Net total</span></label>
+                                        </td>
+                                        <td>Before tax</td>
+                                        <td></td>
+                                        <td></td>
+                                        <td style="text-align:right;font-weight:600;" id="new-wiz-tax-table-net">₹0.00</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Step 3 Bottom Totals Summary Box -->
+                    <div class="new-wiz-totals-bar">
+                        <div class="new-wiz-tot-item">
+                            <span class="lbl">Net total</span>
+                            <span class="val" id="new-wiz-tot-net">₹12,58,570.00</span>
+                        </div>
+                        <div class="new-wiz-tot-item">
+                            <span class="lbl">Total taxes · GST 18%</span>
+                            <span class="val" id="new-wiz-tot-taxes">₹2,26,542.60</span>
+                        </div>
+                        <div class="new-wiz-tot-item grand">
+                            <span class="lbl">Grand total</span>
+                            <span class="val" id="new-wiz-tot-grand">₹14,85,112.60</span>
+                        </div>
+                    </div>
+
+                    <!-- Bottom Action Bar -->
+                    <div class="new-wiz-bottom-bar">
+                        <button type="button" class="new-wiz-btn-back" data-goto-step="2">‹ Back</button>
+                        <span class="new-wiz-draft-note">Draft saves automatically</span>
+                        <button type="button" class="new-wiz-btn-primary" id="new-wiz-next-3">Next: Payment terms ›</button>
+                    </div>
+                </div>
+
+                <!-- STEP 4: PAYMENT TERMS -->
+                <div class="new-wiz-card new-wiz-step-pane" data-step-pane="4" style="display:none;">
+                    <div class="new-wiz-pane-head">
+                        <div>
+                            <h2 class="new-wiz-pane-title">Payment terms</h2>
+                            <div class="new-wiz-pane-subtitle">Pick a combination. Custom terms go to your manager for approval.</div>
+                        </div>
+                        <span class="new-wiz-step-counter">Step 4 of 5</span>
+                    </div>
+
+                    <!-- 4 Preset Buttons -->
+                    <div class="new-wiz-presets-grid" id="new-wiz-presets-grid">
+                        <button type="button" class="new-wiz-preset-btn active" data-preset="adv100">Advance 100%</button>
+                        <button type="button" class="new-wiz-preset-btn" data-preset="del100">On Delivery 100%</button>
+                        <button type="button" class="new-wiz-preset-btn" data-preset="split50">Advance 50% / On Delivery 50%</button>
+                        <button type="button" class="new-wiz-preset-btn" data-preset="custom">Custom (enter manually) <span class="new-wiz-approval-tag">approval</span></button>
+                    </div>
+
+                    <!-- Segmented Milestone Bar -->
+                    <div class="new-wiz-milestone-bar" id="new-wiz-milestone-bar">
+                        <div class="new-wiz-mbar-seg seg-blue" style="width:100%;">Advance 100%</div>
+                    </div>
+
+                    <!-- Payment Terms Split & Credit Days Table -->
+                    <div id="new-wiz-pt-table-box"></div>
+
+                    <!-- Approval Warning Banner -->
+                    <div id="new-wiz-pt-approval-warning" style="display:none;margin-top:16px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:10px;padding:12px 14px;">
+                        <div style="display:flex;align-items:flex-start;gap:10px;">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:1px;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                            <div style="flex:1;">
+                                <div style="font-size:13px;font-weight:700;color:#92400e;">This payment split requires head approval</div>
+                                <div style="font-size:11.5px;color:#b45309;margin-top:3px;line-height:1.5;">The quotation will save as Draft and an approval request will be created automatically. Status changes, submission, and PDF stay locked until the head approves it.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Milestones Schedule Table Section -->
+                    <div class="new-wiz-section-box" style="margin-top:20px;">
+                        <div class="new-wiz-milestones-head-row">
+                            <span class="new-wiz-sec-small-title">PAYMENT SCHEDULE MILESTONES</span>
+                        </div>
+
+                        <div class="new-wiz-milestones-table-wrap">
+                            <table class="new-wiz-milestones-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:240px;">MILESTONE</th>
+                                        <th style="width:100px;text-align:center;">PORTION %</th>
+                                        <th>CREDIT DAYS / DUE</th>
+                                        <th style="width:140px;text-align:right;">AMOUNT</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="new-wiz-milestones-tbody">
+                                    <!-- Dynamic milestone rows -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Custom Payment Notes Box -->
+                    <div class="new-wiz-custom-approval-box" id="new-wiz-custom-approval-box" style="display:none;grid-template-columns:1fr;margin-top:16px;">
+                        <div class="new-wiz-reason-col">
+                            <label class="new-wiz-label">Reason / Notes for payment approval request <span style="color:#e11d48;">*</span></label>
+                            <textarea class="new-wiz-textarea" id="new-wiz-custom-reason" rows="2" placeholder="Explain why custom payment terms or extended credit days are required for this customer..."></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Bottom Action Bar -->
+                    <div class="new-wiz-bottom-bar">
+                        <button type="button" class="new-wiz-btn-back" data-goto-step="3">‹ Back</button>
+                        <span class="new-wiz-draft-note">Draft saves automatically</span>
+                        <button type="button" class="new-wiz-btn-primary" id="new-wiz-next-4">Next: Terms & review ›</button>
+                    </div>
+                </div>
+
+                <!-- STEP 5: TERMS & REVIEW -->
+                <div class="new-wiz-card new-wiz-step-pane" data-step-pane="5" style="display:none;">
+                    <div class="new-wiz-pane-head">
+                        <div>
+                            <h2 class="new-wiz-pane-title">Terms & review</h2>
+                            <div class="new-wiz-pane-subtitle">Review terms, conditions and quotation summary before submitting.</div>
+                        </div>
+                        <span class="new-wiz-step-counter">Step 5 of 5</span>
+                    </div>
+
+                    <div class="new-wiz-section-box">
+                        <div class="new-wiz-field-group full">
+                            <label class="new-wiz-label">Terms and Conditions Template</label>
+                            <select class="new-wiz-select" id="new-wiz-tc-select"></select>
+                        </div>
+                        <div class="new-wiz-field-group full" style="margin-top:12px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                                <label class="new-wiz-label" style="margin:0;">Terms &amp; Conditions</label>
+                                <button type="button" class="new-wiz-btn-subtle-sm" id="new-wiz-edit-tc-btn" style="font-size:11.5px;padding:3px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;color:#334155;font-weight:600;">Edit terms</button>
+                            </div>
+                            <div class="new-wiz-tc-preview-box" id="new-wiz-tc-preview" style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;background:#f8fafc;font-size:12.5px;color:#334155;line-height:1.6;max-height:220px;overflow-y:auto;"></div>
+                            <textarea class="new-wiz-textarea" id="new-wiz-tc-text" rows="6" style="display:none;margin-top:8px;"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="new-wiz-section-box" style="margin-top:16px;">
+                        <div class="new-wiz-sec-small-title" style="margin-bottom:12px;">QUOTATION SUMMARY</div>
+                        <div class="new-wiz-review-summary" id="new-wiz-review-summary"></div>
+                    </div>
+
+                    <!-- Bottom Action Bar -->
+                    <div class="new-wiz-bottom-bar">
+                        <button type="button" class="new-wiz-btn-back" data-goto-step="4">‹ Back</button>
+                        <span class="new-wiz-draft-note">Draft saves automatically</span>
+                        <button type="button" class="new-wiz-btn-submit" id="new-wiz-submit-btn">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                            Create Quotation
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: Persistent Sidebar -->
+            <div class="new-wiz-sidebar-col">
+                <!-- Order Summary Card -->
+                <div class="new-wiz-card new-wiz-sb-card">
+                    <div class="new-wiz-sb-title">Order summary</div>
+
+                    <div class="new-wiz-sb-grid">
+                        <div class="new-wiz-sb-stat selling">
+                            <span class="lbl">Selling</span>
+                            <span class="val" id="new-wiz-sb-selling">₹12,58,570</span>
+                        </div>
+                        <div class="new-wiz-sb-stat buying">
+                            <span class="lbl">Buying</span>
+                            <span class="val" id="new-wiz-sb-buying">₹10,04,758</span>
+                        </div>
+                        <div class="new-wiz-sb-stat orc">
+                            <span class="lbl">ORC payable</span>
+                            <span class="val" id="new-wiz-sb-orc">₹24,500</span>
+                        </div>
+                        <div class="new-wiz-sb-stat margin">
+                            <span class="lbl">Margin</span>
+                            <span class="val" id="new-wiz-sb-margin">₹2,29,312 · 18.2%</span>
+                        </div>
+                    </div>
+
+                    <!-- Cost vs Margin Bar -->
+                    <div class="new-wiz-sb-margin-bar">
+                        <div class="cost-fill" id="new-wiz-sb-bar-cost" style="width: 80%;"></div>
+                        <div class="margin-fill" id="new-wiz-sb-bar-margin" style="width: 20%;"></div>
+                    </div>
+
+                    <!-- Lines -->
+                    <div class="new-wiz-sb-lines">
+                        <div class="line">
+                            <span class="lbl">Net total</span>
+                            <span class="val" id="new-wiz-sb-net-total">₹12,58,570.00</span>
+                        </div>
+                        <div class="line">
+                            <span class="lbl">GST 18%</span>
+                            <span class="val" id="new-wiz-sb-gst">₹2,26,542.60</span>
+                        </div>
+                        <div class="line grand">
+                            <span class="lbl">Grand total</span>
+                            <span class="val" id="new-wiz-sb-grand-total">₹14,85,112.60</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Checklist Card -->
+                <div class="new-wiz-card new-wiz-sb-card">
+                    <div class="new-wiz-sb-title" style="text-align:left;margin-bottom:14px;">Checklist</div>
+                    <div class="new-wiz-checklist" id="new-wiz-checklist" style="display:flex;flex-direction:column;gap:10px;width:100%;text-align:left;align-items:stretch;">
+                        <div class="new-wiz-chk-item done" id="chk-valid-till" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Valid till date set</span>
+                        </div>
+                        <div class="new-wiz-chk-item done" id="chk-subject" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Subject added</span>
+                        </div>
+                        <div class="new-wiz-chk-item done" id="chk-contact" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Primary contact selected</span>
+                        </div>
+                        <div class="new-wiz-chk-item done" id="chk-address" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Billing and shipping address</span>
+                        </div>
+                        <div class="new-wiz-chk-item done" id="chk-buying" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Buying price on every item</span>
+                        </div>
+                        <div class="new-wiz-chk-item done" id="chk-margin" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">✔</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Margin above 15% after discount</span>
+                        </div>
+                        <div class="new-wiz-chk-item warn" id="chk-payment" style="display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;width:100%;margin:0;">
+                            <span class="icon" style="width:18px;height:18px;min-width:18px;max-width:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;">!</span>
+                            <span class="txt" style="text-align:left;flex:1;margin:0;">Payment terms standard or sent</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Source Documents Card -->
+                <div class="new-wiz-card new-wiz-sb-card">
+                    <div class="new-wiz-sb-title">Source documents</div>
+                    <div class="new-wiz-source-docs" id="new-wiz-source-docs">
+                        <div class="new-wiz-src-row">
+                            <div class="left">
+                                <span class="new-wiz-badge opp">OPP</span>
+                                <span class="name" id="new-wiz-src-opp-name">OPP-00212</span>
+                            </div>
+                            <span class="status opp-status" id="new-wiz-src-opp-status">Negotiation</span>
+                        </div>
+                        <div class="new-wiz-src-row">
+                            <div class="left">
+                                <span class="new-wiz-badge sq">SQ</span>
+                                <span class="name" id="new-wiz-src-sq-name">SQTN-2627-00028</span>
+                            </div>
+                            <span class="status sq-status" id="new-wiz-src-sq-status">Received</span>
+                        </div>
+                        <div class="new-wiz-src-row">
+                            <div class="left">
+                                <span class="new-wiz-badge qtn">QTN</span>
+                                <span class="name" id="new-wiz-src-qtn-name">QTN-00082 (v2)</span>
+                            </div>
+                            <span class="status qtn-status" id="new-wiz-src-qtn-status">Will close</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+
+</div>

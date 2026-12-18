@@ -1,0 +1,92 @@
+<div class="ri-page">
+  <div class="ri-header">
+    <div>
+      <h1>Renewal Insights</h1>
+      <div class="ri-sub">Full report</div>
+    </div>
+    <div class="ri-summary" id="ri-count"></div>
+  </div>
+
+  <div class="ri-filter-bar">
+    <div class="ri-filter-item">
+      <label>Customer</label>
+      <div class="omd-multiselect" id="ri-cust-ms">
+        <button type="button" class="omd-multiselect-btn" id="ri-cust-ms-btn">
+          <span class="omd-multiselect-label">All Customers</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="ri-cust-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="ri-filter-item">
+      <label>Brand</label>
+      <div class="omd-multiselect" id="ri-brand-ms">
+        <button type="button" class="omd-multiselect-btn" id="ri-brand-ms-btn">
+          <span class="omd-multiselect-label">All Brands</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="ri-brand-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="ri-filter-item">
+      <label>Item Group</label>
+      <div class="omd-multiselect" id="ri-ig-ms">
+        <button type="button" class="omd-multiselect-btn" id="ri-ig-ms-btn">
+          <span class="omd-multiselect-label">All Item Groups</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="ri-ig-ms-panel"></div>
+      </div>
+    </div>
+
+    <div class="ri-filter-item">
+      <label>Timespan</label>
+      <div id="ri-f-timespan"></div>
+    </div>
+
+    <div class="ri-filter-item" id="ri-f-from-wrap" style="display:none;">
+      <label>End Date From</label>
+      <div id="ri-f-from"></div>
+    </div>
+
+    <div class="ri-filter-item" id="ri-f-to-wrap" style="display:none;">
+      <label>End Date To</label>
+      <div id="ri-f-to"></div>
+    </div>
+  </div>
+
+  <div class="ri-table-wrap">
+    <table class="ri-table">
+      <thead>
+        <tr>
+          <th>Customer / Renewal</th>
+          <th>Product / Brand</th>
+          <th class="ri-num">Qty</th>
+          <th>Start Date</th>
+          <th>End Date</th>
+          <th>Sales Person</th>
+        </tr>
+      </thead>
+      <tbody id="ri-tbody">
+        <tr><td colspan="6" class="ri-empty">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+    <div class="ri-pagination">
+    <div class="ri-page-left">
+      <span id="ri-page-info"></span>
+      <label class="ri-size-wrap">
+        Rows per page
+        <select id="ri-page-size" class="ri-page-size-select">
+          <option value="20">20</option>
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+        </select>
+      </label>
+    </div>
+    <div class="ri-pager-btns" id="ri-pager-btns"></div>
+  </div>
+</div>

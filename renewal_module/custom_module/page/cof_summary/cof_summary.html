@@ -1,0 +1,82 @@
+<!-- renewal_module/custom_module/page/cof_summary/cof_summary.html -->
+<div class="cs-wrap">
+  <main class="cs-main">
+    <div class="cs-head">
+      <div>
+        <div class="cs-crumb">Reports <span>›</span> COF</div>
+        <h2 class="cs-title">COF Summary</h2>
+        <div class="cs-sub" data-ref="subtitle">Loading…</div>
+      </div>
+      <div class="cs-actions">
+        <button class="cs-btn" data-act="export">⤓ Export Excel</button>
+      </div>
+    </div>
+
+    <div class="cs-fbar" data-ref="fbar">
+      <div class="cs-f"><label>Period</label><button type="button" class="cs-in" data-ref="period"></button></div>
+      <div class="cs-f" data-ref="custom-range" style="display:none"><label>From</label>
+        <div data-ref="f-from"></div>
+      </div>
+      <div class="cs-f" data-ref="custom-range" style="display:none"><label>To</label>
+        <div data-ref="f-to"></div>
+      </div>
+      <div class="cs-f"><label>Sales person</label><button type="button" class="cs-in"
+          data-ref="ms-sales_person"></button></div>
+      <div class="cs-f"><label>Brand</label><button type="button" class="cs-in" data-ref="ms-brand"></button></div>
+      <div class="cs-f"><label>Customer</label><button type="button" class="cs-in" data-ref="ms-customer"></button>
+      </div>
+      <button type="button" class="cs-reset" data-ref="reset" disabled
+        title="Reset period, sales person, brand and customer"><span>⟲</span> Reset filters</button>
+    </div>
+
+    <div class="cs-kpis" data-ref="kpis"></div>
+
+    <div class="cs-row">
+      <section class="cs-card" data-ref="targets">
+        <div class="cs-card-h"><b>Target vs achieved</b><span>order value · tick = 100%</span></div>
+        <div class="cs-card-body">
+          <div class="cs-empty">Loading…</div>
+        </div>
+      </section>
+      <section class="cs-card" data-ref="mix">
+        <div class="cs-card-h"><b>Brand mix</b><span>order value by brand</span></div>
+        <div class="cs-card-body">
+          <div class="cs-empty">Loading…</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="cs-row cs-row-2">
+      <section class="cs-card" data-ref="months">
+        <div class="cs-card-h"><b data-ref="months-title">Order value by month</b><span>this FY vs last FY</span>
+          <div class="cs-seg cs-seg-r" data-ref="mseg"></div>
+        </div>
+        <div class="cs-card-body">
+          <div class="cs-empty">Loading…</div>
+        </div>
+      </section>
+      <section class="cs-card" data-ref="stages">
+        <div class="cs-card-h"><b>COFs by stage</b><span>where COFs of this period are now</span></div>
+        <div class="cs-card-body">
+          <div class="cs-empty">Loading…</div>
+        </div>
+      </section>
+    </div>
+
+    <section class="cs-card cs-flush" data-ref="table">
+      <div class="cs-card-h"><b>Comparison by</b>
+        <div class="cs-seg" data-ref="groups"></div><span class="cs-hint" data-ref="table-hint"></span>
+      </div>
+      <div class="cs-card-body">
+        <div class="cs-empty">Loading…</div>
+      </div>
+    </section>
+
+    <section class="cs-card" data-ref="movers">
+      <div class="cs-card-h"><b>Biggest movers</b><span>customers · change in order value vs last year</span></div>
+      <div class="cs-card-body">
+        <div class="cs-empty">Loading…</div>
+      </div>
+    </section>
+  </main>
+</div>

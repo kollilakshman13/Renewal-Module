@@ -1,0 +1,46 @@
+<div class="orr">
+	<div class="orr-head">
+		<span class="orr-title">ORC List Report</span>
+		<div class="orr-head-actions">
+			<button type="button" class="orr-btn" data-act="refresh"><i
+					class="ti ti-refresh"></i><span>Refresh</span></button>
+			<button type="button" class="orr-btn orr-btn-primary" data-act="export" style="display:none"><i
+					class="ti ti-download"></i><span>Export</span></button>
+		</div>
+	</div>
+	<span class="orr-ctx" data-el="ctx"><i class="ti ti-calendar"></i><span></span></span>
+	<div class="orr-kpis" data-el="kpis"></div>
+	<div class="orr-flow" data-el="flow"></div>
+	<div class="orr-attn" data-el="attn"></div>
+	<div class="orr-tbl">
+		<div class="orr-bar">
+			<div class="orr-dd" data-dd="period"></div>
+			<div class="orr-range" data-el="range" style="display:none">
+				<div class="orr-date" data-el="f-from"></div>
+				<span class="orr-range-sep">to</span>
+				<div class="orr-date" data-el="f-to"></div>
+			</div>
+			<div class="orr-dd" data-dd="partner"></div>
+			<div class="orr-dd" data-dd="customer"></div>
+			<div class="orr-dd" data-dd="sales_person"></div>
+			<div class="orr-dd" data-dd="status"></div>
+			<label class="orr-q"><i class="ti ti-search"></i><input type="text" data-el="q"
+					placeholder="Search ORC, partner, sales person, customer, item…" autocomplete="off"></label>
+			<button type="button" class="orr-fbtn orr-clear" data-act="clear-all" disabled
+				title="Reset period, filters, search, grouping and sort"><i class="ti ti-filter-off"></i><span>Clear
+					filters</span></button>
+			<div class="orr-dd orr-dd-group" data-dd="group"></div>
+		</div>
+		<div class="orr-chips" data-el="chips"></div>
+		<div class="orr-table-wrap" data-el="table">
+			<div class="orr-loading">
+				<div class="orr-spinner"></div><span>Loading report…</span>
+			</div>
+		</div>
+		<div class="orr-foot">
+			<span><span data-el="count"></span><button type="button" class="orr-link" data-act="expand-all">Expand
+					all</button></span>
+			<div class="orr-pg" data-el="pager"></div>
+		</div>
+	</div>
+</div>

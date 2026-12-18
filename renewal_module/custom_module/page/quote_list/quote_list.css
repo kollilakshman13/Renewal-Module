@@ -244,16 +244,64 @@ body[data-route^="quote-list"] {
 }
 
 /* Frappe filter popover */
-body[data-route^="quote-list"] .filter-popover {
-    width: min(560px, calc(100vw - 24px));
-    max-width: min(560px, calc(100vw - 24px));
-    border: 1px solid rgba(15, 23, 42, 0.14);
-    border-radius: 12px;
-    box-shadow: 0 16px 32px rgba(15, 23, 42, 0.18);
+/* body[data-route^="quote-list"] .filter-popover {
+   width: calc(100vw - 16px);
+        max-width: calc(100vw - 16px);
+} */
+
+/* body[data-route^="quote-list"] .filter-popover .popover-body {
+    padding: 12px;
+} */
+
+body[data-route^="quote-list"] .filter-popover .filter-area .empty-filters {
+    display: none;
 }
 
-body[data-route^="quote-list"] .filter-popover .popover-body {
-    padding: 12px;
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons .btn {
+    min-height: 34px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0 14px;
+    border: 1px solid rgba(15, 23, 42, 0.16);
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons .add-filter {
+    background: #f8fafc;
+    color: #334155;
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons .clear-filters {
+    background: #fff;
+    color: #0f172a;
+    margin-right: 0 !important;
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons .apply-filters {
+    background: #2f6fe5;
+    color: #fff;
+    border-color: #2f6fe5;
+}
+
+body[data-route^="quote-list"] .filter-popover .filter-action-buttons .apply-filters:hover {
+    background: #245dc5;
+    border-color: #245dc5;
 }
 
 /* ── Inputs ── */
@@ -381,33 +429,37 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
 [data-route^="quote-list"] .ql-list-table {
     width: 100%;
     border-collapse: collapse;
-    min-width: 780px;
+    min-width: 1050px;
     table-layout: fixed;
 }
 
 /* Fixed column widths */
 [data-route^="quote-list"] .ql-list-table col.col-id-subject {
-    width: 260px;
+    width: 230px;
 }
 
 [data-route^="quote-list"] .ql-list-table col.col-customer {
-    width: 160px;
+    width: 150px;
 }
 
 [data-route^="quote-list"] .ql-list-table col.col-status {
-    width: 110px;
+    width: 130px;
 }
 
-[data-route^="quote-list"] .ql-list-table col.col-amount {
+[data-route^="quote-list"] .ql-list-table col.col-pt-status {
     width: 140px;
 }
 
+[data-route^="quote-list"] .ql-list-table col.col-amount {
+    width: 130px;
+}
+
 [data-route^="quote-list"] .ql-list-table col.col-owner {
-    width: 180px;
+    width: 150px;
 }
 
 [data-route^="quote-list"] .ql-list-table col.col-dates {
-    width: 130px;
+    width: 120px;
 }
 
 [data-route^="quote-list"] .ql-list-table thead {
@@ -466,6 +518,21 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     padding-bottom: 9px !important;
 }
 
+[data-route^="quote-list"] .ql-list-table td.ql-cell-status,
+[data-route^="quote-list"] .ql-list-table td.ql-cell-pt-status {
+    overflow: visible !important;
+    text-overflow: clip !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+    white-space: nowrap !important;
+}
+
+[data-route^="quote-list"] .ql-list-table th.th-status,
+[data-route^="quote-list"] .ql-list-table th.th-pt-status {
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+}
+
 [data-route^="quote-list"] .ql-cell-subject {
     color: #111827;
     font-weight: 600;
@@ -487,7 +554,7 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
 
 [data-route^="quote-list"] .ql-cell-amt {
     font-weight: 600;
-    text-align: right !important;
+    /* text-align: right !important; */
     white-space: nowrap;
 }
 
@@ -522,9 +589,9 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
 }
 
 /* Amount column align right */
-[data-route^="quote-list"] .ql-list-table th:nth-child(4) {
+/* [data-route^="quote-list"] .ql-list-table th:nth-child(4) {
     text-align: right;
-}
+} */
 
 /* ── Status badges ── */
 [data-route^="quote-list"] .ql-status {
@@ -777,6 +844,10 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     color: #3b7ef8;
 }
 
+[data-route^="quote-list"] .doctype-band {
+    z-index: 1000 !important;
+}
+
 /* Actions row */
 [data-route^="quote-list"] .top-actions-row {
     display: flex;
@@ -822,6 +893,15 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     text-overflow: ellipsis;
     text-align: right;
     margin-left: auto;
+}
+
+[data-route^="quote-list"] #qlMetaDeliveryTimelines:hover {
+    color: #3b7ef8;
+}
+
+[data-route^="quote-list"] #qlDetailCustomerNoteText:hover {
+    border-color: rgba(59, 126, 248, 0.35) !important;
+    background: #f1f5f9 !important;
 }
 
 [data-route^="quote-list"] .ql-meta-label {
@@ -1223,6 +1303,14 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
 
 [data-route^="quote-list"] select.ql-field-input {
     cursor: pointer;
+}
+
+[data-route^="quote-list"] textarea.ql-field-input {
+    height: auto;
+    padding: 10px 12px;
+    resize: vertical;
+    min-height: 120px;
+    line-height: 1.5;
 }
 
 /* Link field */
@@ -1674,6 +1762,7 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     flex-direction: column;
     gap: 4px;
     flex-shrink: 0;
+
 }
 
 [data-route^="quote-list"] .ql-ic-label {
@@ -1721,6 +1810,117 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
 
 [data-route^="quote-list"] .ql-sa-cell {
     color: #111827;
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    border-radius: 6px;
+    background: #fff;
+    padding: 0 8px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+[data-route^="quote-list"] #qlPayTermsTableDetail {
+    width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+[data-route^="quote-list"] .ql-payment-term-grid {
+    display: grid;
+    grid-template-columns: 36px minmax(110px, 2fr) minmax(80px, 1fr) minmax(72px, 1fr) minmax(85px, 1.2fr);
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+[data-route^="quote-list"] .ql-payment-term-grid>div {
+    min-width: 0;
+}
+
+[data-route^="quote-list"] .ql-payment-term-grid select.ql-dpt-pct,
+[data-route^="quote-list"] .ql-payment-term-grid select.ql-dpt-days {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+@media (max-width: 768px) {
+
+    /* Hide the 5-column table header on mobile/tablets */
+    [data-route^="quote-list"] #qlPayTermsTableDetail>.ql-payment-term-grid:first-child {
+        display: none !important;
+    }
+
+    /* Transform payment term row into a 2-row responsive card */
+    [data-route^="quote-list"] .ql-payment-term-grid {
+        grid-template-columns: 32px 1fr 1fr;
+        grid-template-rows: auto auto;
+        gap: 8px 10px;
+        padding: 10px 12px;
+    }
+
+    /* Row 1, Col 1: Icon */
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(1) {
+        grid-column: 1;
+        grid-row: 1;
+        align-self: center;
+    }
+
+    /* Row 1, Col 2: Milestone Label & Subtitle */
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(2) {
+        grid-column: 2;
+        grid-row: 1;
+        min-width: 0;
+    }
+
+    /* Row 1, Col 3: Amount */
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(5) {
+        grid-column: 3;
+        grid-row: 1;
+        text-align: right !important;
+        white-space: nowrap;
+    }
+
+    /* Row 2, Col 2: Percent */
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(3) {
+        grid-column: 2;
+        grid-row: 2;
+        text-align: left !important;
+    }
+
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(3)::before {
+        content: "Percent";
+        display: block;
+        font-size: 10px;
+        color: #9ca3af;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+        margin-bottom: 2px;
+    }
+
+    /* Row 2, Col 3: Days */
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(4) {
+        grid-column: 3;
+        grid-row: 2;
+        text-align: left !important;
+    }
+
+    [data-route^="quote-list"] .ql-payment-term-grid>div:nth-child(4)::before {
+        content: "Days";
+        display: block;
+        font-size: 10px;
+        color: #9ca3af;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+        margin-bottom: 2px;
+    }
+
+    [data-route^="quote-list"] .ql-payment-term-grid select.ql-dpt-pct,
+    [data-route^="quote-list"] .ql-payment-term-grid select.ql-dpt-days {
+        width: 100% !important;
+        max-width: 100% !important;
+    }
 }
 
 /* ORC toggle */
@@ -1844,7 +2044,14 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     font-size: 12px;
     font-weight: 600;
     color: #111827;
-    padding: 0 2px;
+    border: 1px solid rgba(0, 0, 0, 0.04);
+    border-radius: 6px;
+    padding: 0 4px;
+    background: #fff;
+    width: 100%;
+    box-sizing: border-box;
+    transition: border-color .13s, box-shadow .13s;
+
 }
 
 [data-route^="quote-list"] .ql-ic-roval.ql-ic-amt {
@@ -1899,7 +2106,9 @@ body[data-route^="quote-list"] .filter-popover .popover-body {
     border-color: rgba(220, 38, 38, 0.4);
 }
 
-
+[data-route^="quote-list"] #qlPdfLoading .action-banner {
+    display: none;
+}
 
 .currency {
     font-family: "Noto Sans", sans-serif;

@@ -1,3 +1,28 @@
+(function patchBootstrapTip() {
+	if (window._bsTipPatched) return;
+	window._bsTipPatched = true;
+	["tooltip", "popover"].forEach((plugin) => {
+		try {
+			if (window.jQuery && jQuery.fn && jQuery.fn[plugin] && jQuery.fn[plugin].Constructor) {
+				const proto = jQuery.fn[plugin].Constructor.prototype;
+				const origGetTipElement = proto.getTipElement;
+				if (typeof origGetTipElement === "function") {
+					proto.getTipElement = function () {
+						if (!this.tip && !this._config && !this.config) {
+							return document.createElement("div");
+						}
+						try {
+							return origGetTipElement.apply(this, arguments);
+						} catch (e) {
+							return this.tip || document.createElement("div");
+						}
+					};
+				}
+			}
+		} catch (e) { }
+	});
+})();
+
 frappe.pages['opp-list'].on_page_load = function (wrapper) {
 	new OppListPage(wrapper);
 };
@@ -7,15 +32,37 @@ frappe.pages['opp-list'].on_page_show = function (wrapper) {
 	if (!frappe._olFilterPopoverCleanup) {
 		frappe._olFilterPopoverCleanup = true;
 		const sweep = () => {
-			$("body > .popover.filter-popover, body > .popover.show").remove();
-			try { $("#olOpenFilters, #qlOpenFilters, #sqOpenFilters").popover("dispose"); } catch (e) { }
+			$("body > .popover.filter-popover, body > .popover.show").off().remove();
+			$(".modal-backdrop").remove();
+			try {
+				$("#olOpenFilters, #qlOpenFilters, #sqOpenFilters").each(function () {
+					const pop = $(this).data("bs.popover");
+					if (pop && pop.tip) $(pop.tip).off();
+					$(this).popover("dispose");
+				});
+			} catch (e) { }
 		};
 		if (frappe.router && frappe.router.on) frappe.router.on("change", sweep);
 		$(window).on("popstate.filterSweep", sweep);
+
+		$(window).off("popstate.olFilterSync").on("popstate.olFilterSync", () => {
+			const route = (frappe.get_route && frappe.get_route()) || [];
+			if (route[0] === "opp-list" && (!route[1] || route[1] === "list")) {
+				if (frappe.opp_list_page && !frappe.opp_list_page.isLoading) {
+					frappe.opp_list_page.applyUrlFilters().then(() => {
+						frappe.opp_list_page.renderListView();
+					});
+				}
+			}
+		});
 	}
 	const pageWrapper = wrapper || $(".page")[0] || document.body;
 	$("body").attr("data-route", "opp-list");
 	ensureOppListAssets();
+	bindOppListModalCloseHandlers();
+	$(".modal-backdrop").remove();
+	$("body > .popover.filter-popover, body > .popover.show").off().remove();
+	$(document).off("click.olD", "[data-toggle-input]").off("click.olD").off("click.olDToggle");
 
 	const ensureSupportLayoutLoaded = (cb) => {
 		if (typeof loadSupportLayout === "function") return cb();
@@ -49,6 +96,65 @@ function ensureOppListAssets() {
 	});
 }
 
+let oppListModalCloseHandlersBound = false;
+
+function bindOppListModalCloseHandlers() {
+	if (oppListModalCloseHandlersBound) return;
+	oppListModalCloseHandlersBound = true;
+
+	$(document)
+		.off("click.oppmsgprintclose")
+		.on("click.oppmsgprintclose", ".msgprint-dialog .btn-modal-close, .msgprint-dialog .modal-header .close, .msgprint-dialog .btn-close, .msgprint-dialog [data-dismiss='modal']", function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+
+			if (frappe.msg_dialog && typeof frappe.msg_dialog.hide === "function") {
+				frappe.msg_dialog.hide();
+				return;
+			}
+
+			const $dialog = $(this).closest(".msgprint-dialog");
+			$dialog.remove();
+			$(".modal-backdrop").remove();
+		});
+
+	$(document)
+		.off("click.oppListModalClose", ".modal .btn-modal-close, .modal .btn-close, .modal [data-dismiss='modal']")
+		.on("click.oppListModalClose", ".modal .btn-modal-close, .modal .btn-close, .modal [data-dismiss='modal']", function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			const $modal = $(this).closest(".modal");
+			if ($modal.length && $modal.modal) {
+				$modal.modal("hide");
+			} else if ($modal.length) {
+				$modal.removeClass("show").hide();
+			}
+			$(".modal-backdrop").remove();
+		});
+
+	document.addEventListener("keydown", function (event) {
+		if (event.key !== "Escape") return;
+		const visibleModal = $(".modal.show:visible, .modal:visible").last();
+		if (!visibleModal.length) return;
+		if (visibleModal.modal) {
+			visibleModal.modal("hide");
+		} else {
+			visibleModal.removeClass("show").hide();
+		}
+		$(".modal-backdrop").remove();
+	}, true);
+}
+
+function escapeHTML(str) {
+	if (str === null || str === undefined) return "";
+	return String(str)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#039;");
+}
+
 
 class OppListPage {
 	constructor(wrapper) {
@@ -66,9 +172,13 @@ class OppListPage {
 		this.statusFilter = "";
 		this.selectedCustomers = [];
 		this.selectedOwners = [];
+		this.selectedIds = [];   // ← add this line
 		this.ownerOptions = [];
 		this.saved_filters = [];
+		this.resolved_filters = [];
 		this.filterDoctype = "Opportunity";
+		this.childFilterParents = null;   // Set of Opportunity names matched via child-table filters, or null = no restriction
+		this.fiscalYearMap = {};
 		this.activeFilterPopoverButton = null;
 		this.amountSortDir = "";
 		this.pageSize = 20;
@@ -82,7 +192,7 @@ class OppListPage {
 		this.detailAttachments = [];
 		this.isLoadingDetail = false;
 		this.detailItems = [];
-		this.activeTab = "activity";
+		this.activeTab = "notes";
 		this.activeFilter = "scheduled";
 		this.currentStage = 0;
 
@@ -149,24 +259,30 @@ class OppListPage {
 	}
 
 	loadDataAndRender(routeName = "") {
+		if (routeName === "new") {
+			this.selectedRecord = null;
+			this.detailRecord = null;
+			return this.renderNewView();
+		}
+		if (routeName) {
+			this.selectedRecord = (this.records || []).find((r) => r.id === routeName) || { id: routeName, subject: routeName };
+			this.detailRecord = null;
+			return this.renderDetailView();
+		}
+
 		if (this.isLoading) return;
 		this.isLoading = true;
 		this.renderListLoading();
 
-		Promise.all([this.fetchRecords(), this.fetchOwnerOptions()])
+		Promise.all([this.fetchRecords(), this.fetchOwnerOptions(), this.applyUrlFilters()])
 			.then(() => {
-				if (routeName && routeName !== "new") {
-					this.selectedRecord = this.records.find((r) => r.id === routeName) || null;
-					this.detailRecord = null;
-				} else {
-					this.selectedRecord = null;
-					this.detailRecord = null;
-				}
-				if (routeName === "new") return this.renderNewView();
-				if (this.selectedRecord) return this.renderDetailView();
-				this.applyUrlFilters();
+				this.selectedRecord = null;
+				this.detailRecord = null;
 				this.renderListView();
-
+			})
+			.catch((err) => {
+				console.error("Failed to load records:", err);
+				this.renderListView();
 			})
 			.finally(() => { this.isLoading = false; });
 	}
@@ -177,7 +293,6 @@ class OppListPage {
 		return new Promise((resolve) => {
 			frappe.call({
 				method: "renewal_module.custom_module.page.opp_list.opp_list.get_system_users",
-				args: { system_users_only: false },
 				callback: (r) => {
 					this.ownerOptions = ((r && r.message) || []).map((row) => ({
 						value: row.name,
@@ -192,41 +307,48 @@ class OppListPage {
 	}
 
 	fetchRecords() {
-		if (this.hasFetched) return Promise.resolve();
-		const callGetList = (limitStart, limitPageLength) => new Promise((resolve, reject) => {
+		if (this.hasFetched && this.records && this.records.length) return Promise.resolve(this.records);
+		return new Promise((resolve) => {
 			frappe.call({
-				method: "frappe.client.get_list",
-				args: {
-					doctype: "Opportunity",
-					fields: ["name", "title", "status", "customer_name", "owner", "opportunity_amount", "creation", "expected_closing"],
-					limit_start: limitStart, limit_page_length: limitPageLength, order_by: "modified desc",
+				method: "renewal_module.custom_module.page.opp_list.opp_list.get_all_opportunities",
+				callback: (r) => {
+					const allRows = (r && r.message) || [];
+					this.records = allRows.map((doc) => ({
+						id: doc.name,
+						subject: doc.title || doc.name,
+						party: doc.customer_name || doc.party_name || "-",
+						customer_name: doc.customer_name || "",
+						party_name: doc.party_name || "",
+						status: doc.status || "Open",
+						custom_status: doc.custom_status || doc.status,
+						amount: Number(doc.opportunity_amount || 0),
+						owner: doc.owner || "-",
+						opportunity_owner: doc.opportunity_owner || doc.owner || "-",
+						sales_stage: doc.sales_stage || "",
+						opportunity_type: doc.opportunity_type || "",
+						source: doc.source || "",
+						company: doc.company || "",
+						territory: doc.territory || "",
+						transaction_date: doc.transaction_date || "",
+						creation: this.formatDate(doc.creation),
+						creation_raw: doc.creation || "",
+						modified: this.formatDate(doc.modified),
+						modified_raw: doc.modified || "",
+						expected_date: doc.expected_closing ? this.formatDate(doc.expected_closing) : "—",
+						expected_closing_raw: doc.expected_closing || "",
+						raw: doc,
+					}));
+					this.hasFetched = true;
+					resolve(this.records);
 				},
-				callback: (r) => resolve((r && r.message) || []),
-				error: reject,
+				error: (err) => {
+					console.error("get_all_opportunities error:", err);
+					this.records = [];
+					this.hasFetched = false;
+					resolve([]);
+				},
 			});
 		});
-
-		let start = 0, allRows = [];
-		const fetchNextPage = () => callGetList(start, 500).then((rows) => {
-			allRows = allRows.concat(rows);
-			if (rows.length < 500) return;
-			start += 500;
-			return fetchNextPage();
-		});
-
-		return fetchNextPage().then(() => {
-			this.records = allRows.map((doc) => ({
-				id: doc.name,
-				subject: doc.title || doc.name,
-				party: doc.customer_name || "-",
-				status: doc.status || "Open",
-				amount: Number(doc.opportunity_amount || 0),
-				owner: doc.owner || "-",
-				creation: this.formatDate(doc.creation),
-				expected_date: doc.expected_closing ? this.formatDate(doc.expected_closing) : "—",
-			}));
-			this.hasFetched = true;
-		}).catch(() => { this.records = []; });
 	}
 
 	fetchDetailRecord(recordId) {
@@ -241,229 +363,94 @@ class OppListPage {
 	}
 
 	fetchDetailActivities(recordId) {
+		const oppName = recordId || this.detailRecord?.name || this.selectedRecord?.id;
+		if (!oppName) {
+			this.detailActivities = [];
+			return Promise.resolve([]);
+		}
+
 		return new Promise((resolve) => {
-			Promise.all([
-
-				// CRM Note — child table, read from detailRecord.notes
-				// CRM Note — fetch as standalone docs for stable per-note timestamps
-				new Promise(res => {
-
-					const oppName = this.detailRecord?.name || this.selectedRecord?.id;
-
-					if (!oppName) { res([]); return; }
-
-					frappe.call({
-
-						method: "renewal_module.custom_module.page.opp_list.opp_list.get_crm_notes",
-
-						args: { parent: oppName },
-
-						callback: r => {
-
-							const docs = r.message || [];
-
-							res(docs.map(c => {
-
-								let when = "—";
-
-								if (c.added_on) {
-
-									try {
-
-										when = frappe.datetime.str_to_obj(c.added_on).toLocaleString("en-IN", {
-
-											day: "2-digit", month: "short", year: "numeric",
-
-											hour: "2-digit", minute: "2-digit"
-
-										});
-
-									} catch (e) { when = String(c.added_on).slice(0, 16); }
-
-								}
-
-								return {
-
-									id: c.name,
-
-									title: this._htmlToText(c.note || ""),
-
-									type: "Note", tab: "notes",
-
-									owner: c.added_by || "",
-
-									created: when,
-
-									status: "completed", meta: ""
-
-								};
-
-							}));
-
-						},
-
-						error: () => res([]),
-
+			frappe.call({
+				method: "renewal_module.custom_module.page.opp_list.opp_list.get_opportunity_activities",
+				args: { parent: oppName },
+				callback: (r) => {
+					const data = r.message || {};
+					const notes = (data.notes || []).map(c => {
+						let when = "—";
+						if (c.added_on) {
+							try {
+								when = frappe.datetime.str_to_obj(c.added_on).toLocaleString("en-IN", {
+									day: "2-digit", month: "short", year: "numeric",
+									hour: "2-digit", minute: "2-digit"
+								});
+							} catch (e) { when = String(c.added_on).slice(0, 16); }
+						}
+						return {
+							id: c.name,
+							title: this._htmlToText(c.note || ""),
+							rawNote: c.note || "",
+							type: "Note", tab: "notes",
+							owner: c.added_by || "",
+							created: when,
+							status: "completed", meta: ""
+						};
 					});
 
-				}),
+					const calls = (data.calls || []).map(c => ({
+						id: c.name,
+						title: c.subject || c.name,
+						type: "Call", tab: "calls",
+						owner: c.owner || "",
+						created: this.formatActivityTime(c.creation),
+						status: (c.status === "Scheduled" ? "scheduled" : "completed"),
+						meta: c.start_date ? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : ""
+					}));
 
+					const appointments = (data.appointments || []).map(c => ({
+						id: c.name,
+						title: c.subject || c.name,
+						type: "Appointment", tab: "appointments",
+						owner: c.owner || "",
+						created: this.formatActivityTime(c.scheduled_time || c.creation),
+						status: c.status === "Closed" ? "completed" : "scheduled",
+						meta: c.scheduled_time
+							? new Date(c.scheduled_time).toLocaleString("en-IN", {
+								day: "2-digit", month: "short",
+								hour: "2-digit", minute: "2-digit"
+							}) : ""
+					}));
 
-				// Call List — get names first, then fetch each doc for subject
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Call List",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Call List", "reference", "=", "Opportunity"],
-							["Call List", "reference_to", "=", recordId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
+					const today = frappe.datetime.get_today();
+					const tasks = (data.tasks || []).map(c => {
+						const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
+						return {
+							id: c.name,
+							title: c.subject || c.name,
+							type: "Task", tab: "tasks",
+							owner: c.owner || "",
+							created: this.formatActivityTime(c.creation),
+							status: (endDay && endDay >= today) ? "scheduled" : "completed",
+							meta: [c.priority, c.exp_end_date ? this.formatDate(c.exp_end_date) : ""].filter(Boolean).join(" · "),
+						};
+					});
 
-						// Fetch each doc to get subject
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Call List", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => ({
-								id: c.name,
-								title: c.subject || c.name,
-								type: "Call", tab: "calls",
-								owner: c.owner || "",
-								created: this.formatActivityTime(c.creation),
-								status: (c.status === "Scheduled" ? "scheduled" : "completed"),
-								meta: c.start_date
-									? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}`
-									: ""
-							})));
-						});
-					},
-					error: () => res([])
-				})),
-
-				// Appointment — get names first, then fetch each doc for subject
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Appointment",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Appointment", "reference", "=", "Opportunity"],
-							["Appointment", "reference_to", "=", recordId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Appointment", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => ({
-								id: c.name,
-								title: c.subject || c.name,
-								type: "Appointment", tab: "appointments",
-								owner: c.owner || "",
-								created: this.formatActivityTime(c.scheduled_time || c.creation),
-								status: c.status === "Closed" ? "completed" : "scheduled",
-								meta: c.scheduled_time
-									? new Date(c.scheduled_time).toLocaleString("en-IN", {
-										day: "2-digit", month: "short",
-										hour: "2-digit", minute: "2-digit"
-									}) : ""
-							})));
-						});
-					},
-					error: () => res([])
-				})),
-
-				// Task — get names first, then fetch each doc
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Task",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Task", "reference", "=", "Opportunity"],
-							["Task", "reference_to", "=", recordId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						const today = frappe.datetime.get_today();
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Task", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => {
-								const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
-								return {
-									id: c.name,
-									title: c.subject || c.name,
-									type: "Task", tab: "tasks",
-									owner: c.owner || "",
-									created: this.formatActivityTime(c.creation),
-									status: (endDay && endDay >= today) ? "scheduled" : "completed",
-									meta: [c.priority, c.exp_end_date ? this.formatDate(c.exp_end_date) : ""].filter(Boolean).join(" · "),
-								};
-							}));
-						});
-					},
-					error: () => res([])
-				})),
-
-				// Comment — standard, known fields
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Comment",
-						fields: ["name", "content", "comment_type", "owner", "creation"],
-						filters: [
-							["Comment", "reference_doctype", "=", "Opportunity"],
-							["Comment", "reference_name", "=", recordId],
-							["Comment", "comment_type", "=", "Comment"],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => res((r.message || []).map(c => ({
+					const comments = (data.comments || []).map(c => ({
 						id: c.name,
 						title: this._htmlToText(c.content || ""),
 						type: "Comment", tab: "comments",
 						owner: c.owner || "",
 						created: this.formatActivityTime(c.creation),
 						status: "completed", meta: ""
-					}))),
-					error: () => res([])
-				})),
+					}));
 
-			]).then(([notes, calls, appointments, tasks, comments]) => {
-				this.detailActivities = [...notes, ...calls, ...appointments, ...tasks, ...comments];
-				resolve(this.detailActivities);
+					this.detailActivities = [...notes, ...calls, ...appointments, ...tasks, ...comments];
+					resolve(this.detailActivities);
+				},
+				error: (err) => {
+					console.error("Failed to fetch detail activities:", err);
+					this.detailActivities = [];
+					resolve([]);
+				}
 			});
 		});
 	}
@@ -572,7 +559,15 @@ class OppListPage {
 	}
 
 	getStatusClass(status) {
-		return { "Open": "ol-status-open", "Quotation": "ol-status-quotation", "Closed Won": "ol-status-won", "Closed Lost": "ol-status-lost", "Converted": "ol-status-converted" }[status] || "ol-status-open";
+		return {
+			"Open": "ol-status-open",
+			"Quotation": "ol-status-quotation",
+			"Closed Won": "ol-status-won",
+			"Closed Lost": "ol-status-lost",
+			"Converted": "ol-status-converted",
+			"Closed": "ol-status-won",
+			"Partially Closed": "ol-status-lost",
+		}[status] || "ol-status-open";
 	}
 
 	escapeAttr(value) {
@@ -593,29 +588,118 @@ class OppListPage {
 		this.page.set_title("Opportunities");
 		document.title = "Opportunities";
 		$("#support-page-content").removeClass("ol-content-scroll").addClass("ol-content-fixed");
-		this.$content.html(`<div class="ol-list-view"><div class="card ql-list-card"><div class="ol-loading">Loading opportunities...</div></div></div>`);
+
+		const skeletonRows = Array.from({ length: 12 }).map(() => `
+			<tr class="ol-skeleton-row" style="pointer-events:none;">
+				<td class="ol-cell-id-subject">
+					<div class="ol-skeleton-bar" style="width:140px;height:14px;margin-bottom:5px;"></div>
+					<div class="ol-skeleton-bar" style="width:90px;height:10px;"></div>
+				</td>
+				<td><div class="ol-skeleton-bar" style="width:110px;height:13px;"></div></td>
+				<td><div class="ol-skeleton-bar" style="width:70px;height:20px;border-radius:10px;"></div></td>
+				<td><div class="ol-skeleton-bar" style="width:80px;height:13px;"></div></td>
+				<td><div class="ol-skeleton-bar" style="width:100px;height:13px;"></div></td>
+				<td>
+					<div class="ol-skeleton-bar" style="width:85px;height:12px;margin-bottom:4px;"></div>
+					<div class="ol-skeleton-bar" style="width:75px;height:10px;"></div>
+				</td>
+			</tr>
+		`).join("");
+
+		this.$content.html(`
+		<div class="ol-list-view">
+			<div class="card ol-list-card">
+				<div class="ol-list-toolbar">
+					<div class="ol-skeleton-bar" style="width:90px;height:32px;border-radius:8px;"></div>
+					<div class="ol-skeleton-bar" style="width:110px;height:32px;border-radius:8px;"></div>
+					<div class="ol-skeleton-bar" style="width:90px;height:32px;border-radius:8px;"></div>
+					<div class="ol-skeleton-bar" style="width:100px;height:32px;border-radius:8px;"></div>
+					<div class="ol-list-toolbar-right">
+						<div class="ol-skeleton-bar" style="width:85px;height:32px;border-radius:8px;"></div>
+						<div class="ol-skeleton-bar" style="width:130px;height:32px;border-radius:8px;"></div>
+					</div>
+				</div>
+
+				<div class="table-wrap ql-list-table-wrap">
+					<table class="ol-list-table">
+						<colgroup>
+							<col class="col-id-subject">
+							<col class="col-customer">
+							<col class="col-status">
+							<col class="col-amount">
+							<col class="col-owner">
+							<col class="col-dates">
+						</colgroup>
+						<thead>
+							<tr>
+								<th>Subject</th>
+								<th>Customer</th>
+								<th>Status</th>
+								<th>Amount</th>
+								<th>Owner</th>
+								<th>Created / Closing</th>
+							</tr>
+						</thead>
+						<tbody>${skeletonRows}</tbody>
+					</table>
+				</div>
+
+				<div class="ol-list-footer">
+					<div class="page-size-btns">
+						<div class="ol-skeleton-bar" style="width:160px;height:28px;border-radius:6px;"></div>
+					</div>
+					<div class="record-count"><div class="ol-skeleton-bar" style="width:90px;height:14px;"></div></div>
+					<div class="ol-skeleton-bar" style="width:90px;height:28px;border-radius:6px;"></div>
+				</div>
+			</div>
+		</div>`);
 	}
 
 	// ─── LIST VIEW ────────────────────────────────────────────────
 	renderListView() {
 		this.page.set_title("Opportunities");
 		document.title = "Opportunities";
+		// Clean up detail view scroll listeners
+		if (this._closeDropdownsOnScroll) {
+			window.removeEventListener("scroll", this._closeDropdownsOnScroll, true);
+			this._closeDropdownsOnScroll = null;
+		}
+		$(window).off("scroll.olD");
+		$("#support-page-content").off("scroll.olD");
+
 		// List mode: content area must NOT scroll (inner table handles scroll)
 		$("#support-page-content").removeClass("ol-content-scroll").addClass("ol-content-fixed");
 
 
-		const customerOptions = Array.from(new Set(this.records.map((r) => String(r.party || "").trim()).filter((n) => n && n !== "-"))).sort();
+		const customerSet = new Set(this.records.map((r) => String(r.party || "").trim()).filter((n) => n && n !== "-"));
+		(this.selectedCustomers || []).forEach(c => customerSet.add(c));
+		const customerOptions = Array.from(customerSet).sort();
+
 		const ownerOptions = this.ownerOptions.length ? this.ownerOptions : Array.from(new Set(this.records.map((r) => String(r.owner || "").trim()).filter(Boolean))).sort().map((o) => ({ value: o, label: o }));
+
+		const idMap = new Map(this.records.map((r) => [String(r.id || "").trim(), r]));
+		(this.selectedIds || []).forEach(id => {
+			if (!idMap.has(id)) idMap.set(id, { id: id, party: "", owner: "" });
+		});
+		const idOptions = Array.from(idMap.values())
+			.filter((r) => r.id)
+			.sort((a, b) => String(b.id).localeCompare(String(a.id)))
+			.map((r) => ({ value: r.id, label: r.id, sub: [r.party, r.owner].filter(Boolean).join(" · ") }));
+
 		const rows = this.getFilteredRows();
 		const visibleRows = rows.slice(0, this.pageSize);
 		const appliedCount = (this.saved_filters || []).length;
 		const amountSortIcon = this.amountSortDir === "asc" ? "ti-sort-ascending" : this.amountSortDir === "desc" ? "ti-sort-descending" : "ti-arrows-sort";
-		const statusOptions = ["", ...Array.from(new Set(this.records.map((r) => r.status).filter(Boolean)))];
+
+		const statusSet = new Set(this.records.map((r) => r.custom_status || r.status).filter(Boolean));
+		if (this.statusFilter) statusSet.add(this.statusFilter);
+		const statusOptions = ["", ...Array.from(statusSet).sort()];
 
 		const tableRows = visibleRows.map((row) => {
 			const safeParty = this.escapeAttr(row.party || "-");
 			const safeOwner = this.escapeAttr(row.owner || "-");
 			const safeSubject = this.escapeAttr(row.subject || "-");
+			const statusVal = row.custom_status || row.status || "-";
 			return `
 			<tr class="ol-list-row" data-name="${row.id}">
 				<td class="ol-cell-id-subject">
@@ -623,7 +707,7 @@ class OppListPage {
 					<div class="ol-cell-id" title="${row.id}">${row.id}</div>
 				</td>
 				<td><span class="ol-customer-text" title="${safeParty}">${safeParty}</span></td>
-				<td><span class="ol-status ${this.getStatusClass(row.status)}">${row.status}</span></td>
+				<td><span class="ol-status ${this.getStatusClass(statusVal)}">${statusVal}</span></td>
 				<td class="ol-cell-amt">${this.formatCurrency(row.amount)}</td>
 				<td class="ol-cell-owner" title="${safeOwner}">${safeOwner}</td>
 				<td class="ol-cell-dates">
@@ -635,21 +719,41 @@ class OppListPage {
 
 		this.$content.html(`
 		<div class="ol-list-view">
-			<div class="card ql-list-card">
+			<div class="card ol-list-card">
 				<div class="ol-list-toolbar">
+				${this.renderMultiFilter("id", idOptions, this.selectedIds, "ID")}
 					${this.renderMultiFilter("customer", customerOptions.map((c) => ({ value: c, label: c })), this.selectedCustomers, "Customer")}
 					${this.renderMultiFilter("owner", ownerOptions, this.selectedOwners, "Owner")}
 					<select id="olStatusFilter" class="ol-input ql-select">
 						${statusOptions.map((s) => `<option value="${s}" ${this.statusFilter === s ? "selected" : ""}>${s || "Status"}</option>`).join("")}
 					</select>
 					<div class="ol-list-toolbar-right">
+					
 						<div class="ol-filter-wrap">
-							<button id="olOpenFilters" class="btn ql-filter-trigger" type="button" style="white-space:nowrap;padding:0;overflow:hidden;">
-								<span class="ol-filter-btn-label" style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;"><i class="ti ti-filter"></i> Filters${appliedCount ? ` (${appliedCount})` : ""}</span>
-								<span class="ol-filter-btn-close" style="display:none;align-items:center;justify-content:center;min-width:28px;padding:7px 10px;border-left:1px solid rgba(15,23,42,0.12);cursor:pointer;">x</span>
-							</button>
-						</div>
-						<button id="olClearFilters" class="btn" type="button"><i class="ti ti-filter-off"></i> Clear</button>
+    <button id="olOpenFilters" class="btn ql-filter-trigger" type="button" style="white-space:nowrap;padding:0;overflow:hidden;">
+        <span class="ol-filter-btn-label" style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;"><i class="ti ti-filter"></i> Filters${appliedCount ? ` (${appliedCount})` : ""}</span>
+        <span class="ol-filter-btn-close" style="display:none;align-items:center;justify-content:center;min-width:28px;padding:7px 10px;border-left:1px solid rgba(15,23,42,0.12);cursor:pointer;">x</span>
+    </button>
+	<button id="olClearFilters" class="btn" type="button"><i class="ti ti-filter-off"></i></button>
+</div>
+<div class="dropdown" id="ol-saved-filters-dropdown" style="display:inline-block;">
+    <button class="btn" type="button" id="olSavedFiltersBtn" style="padding:7px 12px;display:inline-flex;align-items:center;gap:6px;">
+    <i class="ti ti-bookmark"></i> <span class="ol-saved-filter-label">Saved Filters</span>
+</button>
+<div class="dropdown-menu" id="olSavedFiltersMenu" style="display:none;position:absolute;top:calc(100% + 6px);right:0;min-width:240px;padding:12px;border-radius:8px;box-shadow:0 12px 28px rgba(15,23,42,0.14);border:1px solid rgba(15,23,42,0.12);background:#fff;z-index:400;"><div style="margin-bottom:10px;">
+            <input type="text" class="form-control form-control-sm" id="ol-new-saved-filter-name" placeholder="Filter Name" style="font-size:12px;margin-bottom:6px;height:30px;border-radius:4px;" />
+            <button class="btn btn-primary btn-xs btn-block" id="ol-btn-save-current-filter" style="width:100%;font-size:11px;padding:4px;border-radius:4px;">Save Current Filter</button>
+        </div>
+		
+        <div style="border-top:1px solid rgba(15,23,42,0.08);padding-top:8px;">
+            <div style="font-size:11px;font-weight:700;color:#9ca3af;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">Saved Filter List</div>
+            <div id="ol-saved-filters-list" style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;">
+                <div class="text-muted text-center py-2" style="font-size:12px;">No saved filters</div>
+            </div>
+        </div>
+    </div>
+</div>
+						
 						<button id="olNewDoc" class="btn btn-primary" type="button"><i class="ti ti-plus"></i> New Opportunity</button>
 					</div>
 				</div>
@@ -702,6 +806,13 @@ class OppListPage {
 			return String(a?.label || "").localeCompare(String(b?.label || ""));
 		});
 
+		this._filterOptions = this._filterOptions || {};
+		this._filterOptions[key] = sortedOptions;
+
+		// Render selected options + top 60 options for sub-millisecond initial render
+		const initialLimit = Math.max(selectedCount + 30, 60);
+		const displayOptions = sortedOptions.slice(0, initialLimit);
+
 		return `
 		<div class="ol-multi-wrap">
 			<div class="ol-multi" data-filter="${key}">
@@ -713,14 +824,17 @@ class OppListPage {
 						<input type="text" class="ol-multi-search" data-filter-search="${key}" placeholder="Search ${placeholder.toLowerCase()}..."/>
 					</div>
 					<div class="ol-multi-options">
-						${sortedOptions.map((opt) => {
+						${displayOptions.map((opt) => {
 			const value = String(opt.value || "").trim();
 			const label = String(opt.label || value).trim();
 			if (!value) return "";
 			return `
-							<label class="ol-multi-option" data-filter-option="${key}" data-label="${this.escapeAttr(label.toLowerCase())}">
-								<input type="checkbox" class="ol-multi-checkbox" data-filter-check="${key}" value="${this.escapeAttr(value)}" ${selectedSet.has(value) ? "checked" : ""}>
-								<span>${this.escapeAttr(label)}</span>
+						<label class="ol-multi-option" data-filter-option="${key}" data-label="${this.escapeAttr(label.toLowerCase())}" style="align-items:flex-start;">
+								<input type="checkbox" class="ol-multi-checkbox" data-filter-check="${key}" value="${this.escapeAttr(value)}" ${selectedSet.has(value) ? "checked" : ""} style="margin-top:2px;">
+								<span style="display:flex;flex-direction:column;gap:1px;min-width:0;">
+									<span style="font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeAttr(label)}</span>
+									${opt.sub ? `<span style="font-size:10px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeAttr(opt.sub)}</span>` : ""}
+								</span>
 							</label>`;
 		}).join("")}
 					</div>
@@ -737,11 +851,14 @@ class OppListPage {
 		candidates.push(this.$content ? this.$content.find("#olOpenFilters") : $("#olOpenFilters"));
 		candidates.forEach(($btn) => {
 			if (!$btn?.length) return;
-			try { $btn.popover("hide"); } catch (e) { }
-			try { $btn.popover("dispose"); } catch (e) { }
+			try {
+				const pop = $btn.data("bs.popover");
+				if (pop && pop.tip) $(pop.tip).off();
+				$btn.popover("dispose");
+			} catch (e) { }
 			$btn.find(".ol-filter-btn-close").css("display", "none");
 		});
-		$("body > .popover.filter-popover, body > .popover.show").remove();
+		$("body > .popover.filter-popover, body > .popover.show").off().remove();
 		this.activeFilterPopoverButton = null;
 		$(document).off("mousedown.olStandardFilter");
 	}
@@ -771,8 +888,18 @@ class OppListPage {
 			const FG = new frappe.ui.FilterGroup({ parent: popover_content, doctype: DOCTYPE, on_change: function () { } });
 			FG.update_filter_button = function () { };
 			setTimeout(() => {
-				if ((me.saved_filters || []).length) FG.add_filters(me.saved_filters);
-				else FG.add_filter(DOCTYPE, "name", "=", "", false);
+				if ((me.saved_filters || []).length) {
+					const filtersForPopover = me.saved_filters.map((f) => {
+						const norm = me.normalizeStandardFilter(f);
+						if (norm.op === "between" && Array.isArray(norm.value)) {
+							return [norm.doctype, norm.field, norm.op, norm.value.map((d) => me.toIsoDate(d)), false];
+						}
+						return f;
+					});
+					FG.add_filters(filtersForPopover);
+				} else {
+					FG.add_filter(DOCTYPE, "name", "=", "", false);
+				}
 			}, 0);
 
 			const footer = $(`
@@ -794,76 +921,284 @@ class OppListPage {
 			footer.find(".ol-std-btn-apply").css({ background: "#2f6fe5", color: "#fff", border: "1px solid #2f6fe5" });
 
 			footer.find(".add-filter").on("click", () => FG.add_filter(DOCTYPE, "name", "=", "", false));
-			footer.find(".clear-filters").on("click", () => { FG.clear_filters(); me.saved_filters = []; me.pageSize = 20; safeClose(); me.renderListView(); });
-			footer.find(".apply-filters").on("click", () => { me.saved_filters = FG.get_filters() || []; me.pageSize = 20; safeClose(); me.renderListView(); });
+			footer.find(".clear-filters").on("click", () => {
+				FG.clear_filters();
+				me.saved_filters = [];
+				me.resolved_filters = [];
+				me.childFilterParents = null;
+				me.pageSize = 20;
+				me.updateUrlWithFilters();
+				safeClose();
+				me.renderListView();
+			});
+
+			footer.find(".apply-filters").on("click", () => {
+				const normalizedBetweens = (FG.get_filters() || []).map((f) => {
+					if (Array.isArray(f) && f.length >= 4 && String(f[2] || "").toLowerCase() === "between" && Array.isArray(f[3])) {
+						return [f[0], f[1], f[2], f[3].map((d) => me.toIsoDate(d)), f[4]];
+					}
+					return f;
+				});
+				me.pageSize = 20;
+				safeClose();
+				// Keep saved_filters as the user-defined filters for popover re-opening
+				me.saved_filters = me.normalizeFiltersFromFilterGroup(normalizedBetweens);
+				me.updateUrlWithFilters();
+				me.resolveFiscalYearFilters(me.saved_filters).then((resolved) => {
+					me.resolved_filters = resolved;
+					return me.resolveChildTableFilters(me.resolved_filters || me.saved_filters);
+				}).then(() => me.renderListView());
+			});
+			// try {
+			// 	$btn.popover({ html: true, placement: "bottom", content: popover_content[0], trigger: "manual", container: document.body });
+			// 	if (!document.body.contains($btn[0])) { safeClose(); return; }
+			// 	$btn.popover("show");
+			// 	this.activeFilterPopoverButton = $btn;
+			// 	setFilterButtonState(true);
+			// 	const tipInstance = $btn.data("bs.popover");
+			// 	const tipElement = tipInstance?.getTipElement?.() || null;
+			// 	if (tipElement) {
+			// 		$(tipElement).addClass("filter-popover");
+			// 		const pw = Math.min(1200, Math.max(820, window.innerWidth - 24));
+			// 		// force width past any Bootstrap !important rules
+			// 		tipElement.style.setProperty("max-width", `${pw}px`, "important");
+			// 		tipElement.style.setProperty("width", `${pw}px`, "important");
+			// 		$(tipElement).find(".popover-body").css({ padding: "6px 8px", maxHeight: "260px", overflowY: "auto", overflowX: "hidden" })
+			// 			.each((_, el) => { el.style.setProperty("max-width", "none", "important"); el.style.setProperty("width", "100%", "important"); });
+			// 		$(tipElement).find(".filter-area").css({ lineHeight: "1.15", width: "100%" })
+			// 			.each((_, el) => { el.style.setProperty("max-width", "none", "important"); });
+			// 		$(tipElement).find(".filter-group .form-control, .filter-group input, .filter-group select").css({ height: "26px", minHeight: "26px", paddingTop: "2px", paddingBottom: "2px", fontSize: "11px" });
+			// 		$(tipElement).find(".filter-group .filter-row, .filter-group .filter-field").css({ marginBottom: "2px" });
+			// 		$(tipElement).find(".filter-group .text-muted, .filter-group small").css({ display: "none" });
+			// 		$(tipElement).find("hr, .filter-group hr").css({ display: "none" });
+			// 	}
+			// } catch (err) { console.error("Filter popover error", err); safeClose(); return; }
+
+			// $(document).off("mousedown.olStandardFilter").on("mousedown.olStandardFilter", (e) => {
+			// 	// Also exclude .popover and all its children (inputs inside the filter popover)
+			// 	if (!$(e.target).closest(".popover, .filter-popover, #olOpenFilters").length) safeClose();
+			// });
 
 			try {
-				$btn.popover({
-					html: true,
-					placement: "bottom",
-					content: popover_content[0],
-					trigger: "manual",
-					container: document.body,
-					template: '<div class="popover filter-popover" role="tooltip"><div class="arrow"></div><h3 class="popover-header"></h3><div class="popover-body"></div></div>',
-					popperConfig: {
-						modifiers: [
-							{ name: 'offset', options: { offset: [0, 4] } },
-							{ name: 'arrow', options: { element: '.arrow', padding: 6 } },
-							{ name: 'preventOverflow', options: { padding: 10, altBoundary: true, tether: false } }
-						]
-					}
-				});
-				if (!document.body.contains($btn[0])) { safeClose(); return; }
-				$btn.popover("show");
-				this.activeFilterPopoverButton = $btn;
-				setFilterButtonState(true);
-				const tipInstance = $btn.data("bs.popover");
-				const tipElement = tipInstance?.getTipElement?.() || $("body > .popover.filter-popover").last()[0] || null;
-				if (tipElement) {
-					$(tipElement).addClass("filter-popover");
-					$(tipElement).find(".popover-body").css({ padding: "6px 8px", overflow: "visible" });
-					$(tipElement).find(".filter-area").css({ lineHeight: "1.15", width: "100%" });
-					$(tipElement).find(".filter-group .form-control, .filter-group input, .filter-group select").css({ height: "26px", minHeight: "26px", paddingTop: "2px", paddingBottom: "2px", fontSize: "11px" });
-					$(tipElement).find(".filter-group .filter-row, .filter-group .filter-field").css({ marginBottom: "2px" });
-					$(tipElement).find(".filter-group .text-muted, .filter-group small").css({ display: "none" });
-					$(tipElement).find("hr, .filter-group hr").css({ display: "none" });
-				}
-			} catch (err) { console.error("Filter popover error", err); safeClose(); return; }
-
-			$(document).off("mousedown.olStandardFilter").on("mousedown.olStandardFilter", (e) => {
-				// Also exclude .popover and all its children (inputs inside the filter popover), calendar datepickers, and select/autocomplete dropdown menus
-				if (!$(e.target).closest(".popover, .filter-popover, #olOpenFilters, .flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .awesomplete, .dropdown-menu").length) safeClose();
-			});
+                $btn.popover({
+                    html: true,
+                    placement: "bottom",
+                    content: popover_content[0],
+                    trigger: "manual",
+                    animation: false,
+                    container: document.body,
+                    template: '<div class="popover filter-popover" role="tooltip"><div class="arrow"></div><h3 class="popover-header"></h3><div class="popover-body"></div></div>',
+                    popperConfig: {
+                        modifiers: [
+                            { name: 'offset', options: { offset: [0, 4] } },
+                            { name: 'arrow', options: { element: '.arrow', padding: 6 } },
+                            { name: 'preventOverflow', options: { padding: 10, altBoundary: true, tether: false } }
+                        ]
+                    }
+                });
+                if (!document.body.contains($btn[0])) { safeClose(); return; }
+                $btn.popover("show");
+                this.activeFilterPopoverButton = $btn;
+                setFilterButtonState(true);
+                const tipInstance = $btn.data("bs.popover");
+                const tipElement = tipInstance?.getTipElement?.() || $("body > .popover.filter-popover").last()[0] || null;
+                if (tipElement) {
+                    $(tipElement).addClass("filter-popover");
+                    $(tipElement).find(".popover-body").css({ padding: "6px 8px", overflow: "visible" });
+                    $(tipElement).find(".filter-area").css({ lineHeight: "1.15", width: "100%" });
+                    $(tipElement).find(".filter-group .form-control, .filter-group input, .filter-group select").css({ height: "26px", minHeight: "26px", paddingTop: "2px", paddingBottom: "2px", fontSize: "11px" });
+                    $(tipElement).find(".filter-group .filter-row, .filter-group .filter-field").css({ marginBottom: "2px" });
+                    $(tipElement).find(".filter-group .text-muted, .filter-group small").css({ display: "none" });
+                    $(tipElement).find("hr, .filter-group hr").css({ display: "none" });
+                }
+            } catch (err) { console.error("Filter popover error", err); safeClose(); return; }
+ 
+            $(document).off("mousedown.olStandardFilter").on("mousedown.olStandardFilter", (e) => {
+                // Also exclude .popover and all its children (inputs inside the filter popover), calendar datepickers, and select/autocomplete dropdown menus
+                if (!$(e.target).closest(".popover, .filter-popover, #olOpenFilters, .flatpickr-calendar, .ui-datepicker, .datepicker, .bootstrap-datetimepicker-widget, .pika-single, .daterangepicker, .awesomplete, .dropdown-menu").length) safeClose();
+            });
+ 
 		});
 	}
 
+	// ─── FILTER URL & STORAGE LOGIC ───────────────────────────────
+	normalizeFiltersFromFilterGroup(rawFilters) {
+		return (rawFilters || []).map(f => {
+			if (Array.isArray(f)) {
+				const normalized = [...f];
+				const opIdx = (normalized.length === 4 || normalized.length === 5) ? 2 : (normalized.length === 3 ? 1 : 2);
+				let op = normalized[opIdx] || "=";
+				let opLower = String(op).toLowerCase();
+
+				if (opLower === "equals" || opLower === "=" || opLower === "==") op = "=";
+				else if (opLower === "not equals" || opLower === "not equal" || opLower === "!=" || opLower === "<>") op = "!=";
+				else if (opLower === "like" || opLower === "contains") op = "like";
+				else if (opLower === "not like" || opLower === "does not contain") op = "not like";
+				else if (opLower === "in") op = "in";
+				else if (opLower === "not in" || opLower === "nin") op = "not in";
+				else if (opLower === "is") op = "is";
+				else if (opLower === "between") op = "Between";
+				else if (opLower === "timespan") op = "Timespan";
+
+				normalized[opIdx] = op;
+				return normalized;
+			}
+			return f;
+		});
+	}
+
+	saveCurrentFiltersToStorage() {
+		try {
+			const qs = window.location.search || "";
+			if (qs) {
+				localStorage.setItem("opp_list_last_filters", qs);
+			}
+		} catch (err) {
+			console.warn("Failed to save opp list filters before navigation:", err);
+		}
+	}
+
+	updateUrlWithFilters() {
+		try {
+			const newUrl = new URL(window.location.href);
+
+			if (this.selectedIds && this.selectedIds.length) {
+				newUrl.searchParams.set("id", this.selectedIds.map(encodeURIComponent).join(","));
+			} else {
+				newUrl.searchParams.delete("id");
+			}
+
+			if (this.selectedCustomers && this.selectedCustomers.length) {
+				newUrl.searchParams.set("customer", this.selectedCustomers.map(encodeURIComponent).join(","));
+			} else {
+				newUrl.searchParams.delete("customer");
+			}
+
+			if (this.selectedOwners && this.selectedOwners.length) {
+				newUrl.searchParams.set("owner", this.selectedOwners.map(encodeURIComponent).join(","));
+			} else {
+				newUrl.searchParams.delete("owner");
+			}
+
+			if (this.statusFilter) {
+				newUrl.searchParams.set("status", this.statusFilter);
+			} else {
+				newUrl.searchParams.delete("status");
+			}
+
+			if (this.amountSortDir) {
+				newUrl.searchParams.set("sort", this.amountSortDir);
+			} else {
+				newUrl.searchParams.delete("sort");
+			}
+
+			if (this.saved_filters && this.saved_filters.length) {
+				const encoded = encodeURIComponent(JSON.stringify(this.saved_filters));
+				newUrl.searchParams.set("filters", encoded);
+			} else {
+				newUrl.searchParams.delete("filters");
+			}
+
+			window.history.replaceState({}, "", newUrl.toString());
+		} catch (err) {
+			console.error("Failed to update URL with filters:", err);
+		}
+	}
+
 	applyUrlFilters() {
-		const urlParams = new URLSearchParams(window.location.search);
-		const filters_encoded = urlParams.get("filters") || "";
+		// Restore saved filters when returning from detail view (no URL params present).
+		if (!window.location.search) {
+			const savedQs = localStorage.getItem("opp_list_last_filters") || "";
+			if (savedQs) {
+				window.history.replaceState({}, "", window.location.pathname + savedQs);
+				localStorage.removeItem("opp_list_last_filters");
+			}
+		}
+
+		const params = new URLSearchParams(window.location.search);
+
+		// ID multi-filter
+		const idRaw = params.get("id") || "";
+		this.selectedIds = idRaw
+			? idRaw.split(",").map(i => {
+				try { return decodeURIComponent(i.trim()); } catch (e) { return i.trim(); }
+			}).filter(Boolean)
+			: [];
+
+		// Customer multi-filter
+		const customerRaw = params.get("customer") || "";
+		this.selectedCustomers = customerRaw
+			? customerRaw.split(",").map(c => {
+				try { return decodeURIComponent(c.trim()); } catch (e) { return c.trim(); }
+			}).filter(Boolean)
+			: [];
+
+		// Owner multi-filter
+		const ownerRaw = params.get("owner") || "";
+		this.selectedOwners = ownerRaw
+			? ownerRaw.split(",").map(o => {
+				try { return decodeURIComponent(o.trim()); } catch (e) { return o.trim(); }
+			}).filter(Boolean)
+			: [];
+
+		// Status dropdown
+		const statusRaw = params.get("status") || "";
+		this.statusFilter = statusRaw ? decodeURIComponent(statusRaw).trim() : "";
+
+		// Sort
+		const sortRaw = params.get("sort") || "";
+		if (sortRaw === "asc" || sortRaw === "desc") {
+			this.amountSortDir = sortRaw;
+		}
+
+		// Advanced filters
+		const filters_encoded = params.get("filters") || "";
+		let restored_saved_filters = [];
 		if (filters_encoded) {
 			try {
-				const parsed = JSON.parse(filters_encoded);
-				this.saved_filters = Array.isArray(parsed) ? parsed : [];
-			} catch (e) {
+				let parsed = null;
 				try {
-					const decoded = decodeURIComponent(filters_encoded);
-					const parsed = JSON.parse(decoded);
-					this.saved_filters = Array.isArray(parsed) ? parsed : [];
-				} catch (err) {
-					console.warn("Failed to parse adv filters:", err);
+					parsed = JSON.parse(filters_encoded);
+				} catch (e1) {
+					let decoded = decodeURIComponent(filters_encoded);
+					parsed = JSON.parse(decoded);
 				}
+				if (parsed && Array.isArray(parsed)) {
+					restored_saved_filters = this.normalizeFiltersFromFilterGroup(parsed);
+				}
+			} catch (e) {
+				console.error("Failed to decode advanced filters:", e);
 			}
+		}
+
+		if (restored_saved_filters.length) {
+			this.saved_filters = restored_saved_filters;
+			return this.resolveFiscalYearFilters(this.saved_filters)
+				.then((resolved) => {
+					this.resolved_filters = resolved;
+					return this.resolveChildTableFilters(this.resolved_filters || this.saved_filters);
+				});
+		} else {
+			this.saved_filters = [];
+			this.resolved_filters = [];
+			this.childFilterParents = null;
+			return Promise.resolve();
 		}
 	}
 
 	// ─── FILTER LOGIC ─────────────────────────────────────────────
 	getFilteredRows() {
-		const sc = new Set(this.selectedCustomers), so = new Set(this.selectedOwners);
+		const sc = new Set(this.selectedCustomers), so = new Set(this.selectedOwners), si = new Set(this.selectedIds);
+		const activeFilters = (this.resolved_filters && this.resolved_filters.length)
+			? this.resolved_filters
+			: (this.saved_filters || []);
 		const filtered = this.records.filter((row) => {
-			if (this.statusFilter && row.status !== this.statusFilter) return false;
-			if (sc.size && !sc.has(String(row.party || ""))) return false;
-			if (so.size && !so.has(String(row.owner || ""))) return false;
-			if ((this.saved_filters || []).length && !this.saved_filters.every((f) => this.matchStandardFilter(row, f))) return false;
+			if (this.childFilterParents && !this.childFilterParents.has(row.id)) return false;
+			if (this.statusFilter && (row.custom_status || row.status) !== this.statusFilter) return false;
+			if (si.size && !si.has(String(row.id || ""))) return false;
+			if (sc.size && !sc.has(String(row.party || "")) && !sc.has(String(row.party_name || "")) && !sc.has(String(row.customer_name || ""))) return false;
+			if (so.size && !so.has(String(row.owner || "")) && !so.has(String(row.opportunity_owner || ""))) return false;
+			if (activeFilters.length && !activeFilters.every((f) => this.matchStandardFilter(row, f))) return false;
 			return true;
 		});
 		if (!this.amountSortDir) return filtered;
@@ -871,36 +1206,279 @@ class OppListPage {
 	}
 
 	getFilterFieldValue(row, field) {
+		if (!field) return "";
 		if (field === "name" || field === "id") return row.id;
 		if (field === "title") return row.subject;
-		//if (field === "customer_name") return row.party;
-		if (field === "customer_name" || field === "party_name") return row.party;
-		if (field === "status") return row.status;
-		if (field === "owner") return row.owner;
+		if (field === "customer_name" || field === "party_name" || field === "party") return row.customer_name || row.party_name || row.party || "";
+		if (field === "status" || field === "custom_status") return row.custom_status || row.status || "";
+		if (field === "owner") return row.owner || "";
+		if (field === "opportunity_owner") return row.opportunity_owner || row.owner || "";
 		if (field === "opportunity_amount" || field === "amount") return row.amount;
+		if (field === "sales_stage") return row.sales_stage || "";
+		if (field === "opportunity_type") return row.opportunity_type || "";
+		if (field === "source") return row.source || "";
+		if (field === "company") return row.company || "";
+		if (field === "territory") return row.territory || "";
+		if (field === "transaction_date") return row.transaction_date || "";
+		if (field === "creation") return row.creation_raw || "";
+		if (field === "modified") return row.modified_raw || "";
+		if (field === "expected_closing") return row.expected_closing_raw || "";
+		if (row[field] !== undefined && row[field] !== null) return row[field];
+		if (row.raw && row.raw[field] !== undefined && row.raw[field] !== null) return row.raw[field];
 		return "";
 	}
 
 	normalizeStandardFilter(rawFilter) {
 		if (Array.isArray(rawFilter)) {
-			if (rawFilter.length >= 4) return { field: String(rawFilter[1] || "").trim(), op: String(rawFilter[2] || "=").trim().toLowerCase(), value: rawFilter[3] };
-			if (rawFilter.length >= 3) return { field: String(rawFilter[0] || "").trim(), op: String(rawFilter[1] || "=").trim().toLowerCase(), value: rawFilter[2] };
+			if (rawFilter.length >= 4) return { doctype: String(rawFilter[0] || this.filterDoctype), field: String(rawFilter[1] || "").trim(), op: String(rawFilter[2] || "=").trim().toLowerCase(), value: rawFilter[3] };
+			if (rawFilter.length >= 3) return { doctype: this.filterDoctype, field: String(rawFilter[0] || "").trim(), op: String(rawFilter[1] || "=").trim().toLowerCase(), value: rawFilter[2] };
 		}
-		if (rawFilter && typeof rawFilter === "object") return { field: String(rawFilter.fieldname || rawFilter.field || "").trim(), op: String(rawFilter.operator || rawFilter.op || "=").trim().toLowerCase(), value: rawFilter.value };
-		return { field: "", op: "=", value: "" };
+		if (rawFilter && typeof rawFilter === "object") return { doctype: rawFilter.doctype || this.filterDoctype, field: String(rawFilter.fieldname || rawFilter.field || "").trim(), op: String(rawFilter.operator || rawFilter.op || "=").trim().toLowerCase(), value: rawFilter.value };
+		return { doctype: this.filterDoctype, field: "", op: "=", value: "" };
+	}
+
+	resolveFiscalYearFilters(filters) {
+		const me = this;
+		const fyFilters = (filters || []).filter((f) => {
+			const norm = me.normalizeStandardFilter(f);
+			return norm.op === "fiscal year";
+		});
+		if (!fyFilters.length) return Promise.resolve(filters);
+
+		const lookups = fyFilters.map((f) => {
+			const norm = me.normalizeStandardFilter(f);
+			const fyName = String(norm.value || "").trim();
+			return new Promise((resolve) => {
+				if (!fyName) { resolve(null); return; }
+				if (me.fiscalYearMap && me.fiscalYearMap[fyName]) {
+					const fy = me.fiscalYearMap[fyName];
+					resolve({
+						original: f,
+						replacement: [norm.doctype, norm.field, "between", [fy.year_start_date, fy.year_end_date], false],
+					});
+					return;
+				}
+				frappe.call({
+					method: "frappe.client.get_list",
+					args: {
+						doctype: "Fiscal Year",
+						fields: ["name", "year_start_date", "year_end_date"],
+						filters: [["Fiscal Year", "name", "=", fyName]],
+						limit_page_length: 1,
+					},
+					callback: (r) => {
+						const fy = (r.message || [])[0];
+						if (!fy) { resolve(null); return; }
+						me.fiscalYearMap = me.fiscalYearMap || {};
+						me.fiscalYearMap[fyName] = fy;
+						resolve({
+							original: f,
+							replacement: [norm.doctype, norm.field, "between", [fy.year_start_date, fy.year_end_date], false],
+						});
+					},
+					error: () => resolve(null),
+				});
+			});
+		});
+
+		return Promise.all(lookups).then((resolved) => {
+			return filters.map((f) => {
+				const hit = resolved.find((r) => r && r.original === f);
+				return hit ? hit.replacement : f;
+			});
+		});
+	}
+
+	resolveChildTableFilters(filters) {
+		const me = this;
+		const getRawParts = (rawFilter) => {
+			if (Array.isArray(rawFilter) && rawFilter.length >= 4) return { doctype: rawFilter[0], field: rawFilter[1], op: rawFilter[2], value: rawFilter[3] };
+			if (rawFilter && typeof rawFilter === "object") return { doctype: rawFilter.doctype || me.filterDoctype, field: rawFilter.fieldname || rawFilter.field, op: rawFilter.operator || rawFilter.op || "=", value: rawFilter.value };
+			return { doctype: me.filterDoctype, field: "", op: "=", value: "" };
+		};
+		const childParts = (filters || []).map(getRawParts).filter(p => p.doctype && p.doctype !== me.filterDoctype && p.field);
+		if (!childParts.length) { me.childFilterParents = null; return Promise.resolve(); }
+
+		// Query the PARENT doctype directly, passing the child-table field filter as a 4-tuple —
+		// Frappe joins to the child table internally.
+		return new Promise((resolve) => {
+			frappe.call({
+				method: "frappe.client.get_list",
+				args: {
+					doctype: me.filterDoctype,
+					fields: ["name"],
+					filters: childParts.map(p => [p.doctype, p.field, p.op, p.value]),
+					limit_page_length: 0,
+				},
+				callback: (r) => {
+					me.childFilterParents = new Set(((r && r.message) || []).map(row => row.name));
+					resolve();
+				},
+				error: () => {
+					// Fallback to separate queries per child filter if multi-clause query fails
+					const fetches = childParts.map(p => new Promise((res) => {
+						frappe.call({
+							method: "frappe.client.get_list",
+							args: {
+								doctype: me.filterDoctype,
+								fields: ["name"],
+								filters: [[p.doctype, p.field, p.op, p.value]],
+								limit_page_length: 0,
+							},
+							callback: (resp) => res(new Set(((resp && resp.message) || []).map(row => row.name))),
+							error: () => res(new Set()),
+						});
+					}));
+
+					Promise.all(fetches).then((sets) => {
+						let result = sets[0] || new Set();
+						for (let i = 1; i < sets.length; i++) result = new Set([...result].filter(x => sets[i].has(x)));
+						me.childFilterParents = result;
+						resolve();
+					});
+				}
+			});
+		});
+	}
+	toIsoDate(d) {
+		const s = String(d || "").trim();
+		if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);          // already ISO
+		const m = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);                    // dd-mm-yyyy
+		if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+		return s;
+	}
+
+	toUserDateStr(d) {
+		const s = String(d || "").trim();
+		const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);                     // ISO → dd-mm-yyyy
+		if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+		return s;   // already user format (or not a date) — leave as-is
+	}
+
+	getTimespanRange(span) {
+		const today = new Date(); today.setHours(0, 0, 0, 0);
+		const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+		const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
+		const addMonths = (d, n) => { const r = new Date(d); r.setMonth(r.getMonth() + n); return r; };
+		const startOfWeek = (d) => addDays(d, -d.getDay());
+		const endOfWeek = (d) => addDays(startOfWeek(d), 6);
+		const startOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+		const endOfMonth = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
+		const startOfQuarter = (d) => { const q = Math.floor(d.getMonth() / 3); return new Date(d.getFullYear(), q * 3, 1); };
+		const endOfQuarter = (d) => { const s = startOfQuarter(d); return new Date(s.getFullYear(), s.getMonth() + 3, 0); };
+		const startOfYear = (d) => new Date(d.getFullYear(), 0, 1);
+		const endOfYear = (d) => new Date(d.getFullYear(), 11, 31);
+		const map = {
+			"today": [today, today],
+			"yesterday": [addDays(today, -1), addDays(today, -1)],
+			"tomorrow": [addDays(today, 1), addDays(today, 1)],
+			"this week": [startOfWeek(today), endOfWeek(today)],
+			"last week": [addDays(startOfWeek(today), -7), addDays(endOfWeek(today), -7)],
+			"next week": [addDays(startOfWeek(today), 7), addDays(endOfWeek(today), 7)],
+			"this month": [startOfMonth(today), endOfMonth(today)],
+			"last month": [startOfMonth(addMonths(today, -1)), endOfMonth(addMonths(today, -1))],
+			"next month": [startOfMonth(addMonths(today, 1)), endOfMonth(addMonths(today, 1))],
+			"last 6 months": [addMonths(today, -6), today],
+			"this quarter": [startOfQuarter(today), endOfQuarter(today)],
+			"last quarter": [startOfQuarter(addMonths(today, -3)), endOfQuarter(addMonths(today, -3))],
+			"next quarter": [startOfQuarter(addMonths(today, 3)), endOfQuarter(addMonths(today, 3))],
+			"this year": [startOfYear(today), endOfYear(today)],
+			"last year": [startOfYear(addMonths(today, -12)), endOfYear(addMonths(today, -12))],
+			"next year": [startOfYear(addMonths(today, 12)), endOfYear(addMonths(today, 12))],
+		};
+		const pair = map[span];
+		if (pair) return { from: fmt(pair[0]), to: fmt(pair[1]) };
+
+		const m = span.match(/^(last|next)\s+(\d+)\s+days?$/);
+		if (m) {
+			const dir = m[1];
+			const n = parseInt(m[2], 10);
+			if (dir === "last") return { from: fmt(addDays(today, -n)), to: fmt(today) };
+			return { from: fmt(today), to: fmt(addDays(today, n)) };
+		}
+
+		return null;
 	}
 
 	matchStandardFilter(row, rawFilter) {
-		const { field, op, value } = this.normalizeStandardFilter(rawFilter);
+		const { doctype, field, op, value } = this.normalizeStandardFilter(rawFilter);
+		if (doctype && doctype !== this.filterDoctype) return true;   // resolved separately via childFilterParents
 		if (!field) return true;
 		const left = this.getFilterFieldValue(row, field);
 		const isAmt = field === "amount" || field === "opportunity_amount";
-		const lt = String(left || "").toLowerCase();
+		const lt = String(left || "").toLowerCase().trim();
 		const normArr = (v) => Array.isArray(v) ? v.map((i) => String(i || "").trim()).filter(Boolean) : String(v || "").split(",").map((i) => i.trim()).filter(Boolean);
-		if (op === "set") return left !== null && left !== undefined && String(left).trim() !== "";
-		if (op === "not set") return !left || String(left).trim() === "";
-		if (op === "in") return normArr(value).map((i) => i.toLowerCase()).includes(lt);
-		if (op === "not in") return !normArr(value).map((i) => i.toLowerCase()).includes(lt);
+
+		const isDateField = ["transaction_date", "creation", "modified", "expected_closing"].includes(field)
+			|| /^\d{4}-\d{2}-\d{2}/.test(String(left))
+			|| (/^\d{2}-\d{2}-\d{4}/.test(String(value)) && !isAmt);
+
+		if (op === "set") return left !== null && left !== undefined && String(left).trim() !== "" && String(left).trim() !== "—" && String(left).trim() !== "-";
+		if (op === "not set") return !left || String(left).trim() === "" || String(left).trim() === "—" || String(left).trim() === "-";
+		if (op === "is") {
+			const isSet = String(value || "").trim().toLowerCase() === "set";
+			const hasVal = left !== null && left !== undefined && String(left).trim() !== "" && String(left).trim() !== "—" && String(left).trim() !== "-";
+			return isSet ? hasVal : !hasVal;
+		}
+		if (op === "in" || op === "not in") {
+			const values = normArr(value).map((i) => i.toLowerCase());
+			let match = values.includes(lt);
+			if (field === "customer_name" || field === "party_name" || field === "party") {
+				const partyVal = String(row.party || "").toLowerCase().trim();
+				const custVal = String(row.customer_name || "").toLowerCase().trim();
+				const partyNameVal = String(row.party_name || "").toLowerCase().trim();
+				match = values.includes(partyVal) || values.includes(custVal) || values.includes(partyNameVal);
+			} else if (field === "owner" || field === "opportunity_owner") {
+				const ownerVal = String(row.owner || "").toLowerCase().trim();
+				const oppOwnerVal = String(row.opportunity_owner || "").toLowerCase().trim();
+				match = values.includes(ownerVal) || values.includes(oppOwnerVal);
+			}
+			return op === "in" ? match : !match;
+		}
+		if (op === "fiscal year") {
+			const fy = this.fiscalYearMap && this.fiscalYearMap[String(value || "").trim()];
+			if (!fy) return true;
+			const leftDate = this.toIsoDate(String(left || "").slice(0, 10));
+			const fromDate = this.toIsoDate(fy.year_start_date);
+			const toDate = this.toIsoDate(fy.year_end_date);
+			if (!leftDate) return false;
+			if (fromDate && leftDate < fromDate) return false;
+			if (toDate && leftDate > toDate) return false;
+			return true;
+		}
+		if (op === "timespan") {
+			const range = this.getTimespanRange(String(value || "").trim().toLowerCase());
+			if (!range) return true;
+			const leftDate = this.toIsoDate(String(left || "").slice(0, 10));
+			const fromDate = this.toIsoDate(String(range.from || "").slice(0, 10));
+			const toDate = this.toIsoDate(String(range.to || "").slice(0, 10));
+			if (!leftDate) return false;
+			if (fromDate && leftDate < fromDate) return false;
+			if (toDate && leftDate > toDate) return false;
+			return true;
+		}
+		if (op === "between") {
+			const parts = Array.isArray(value) ? value : String(value || "").split(",");
+			const p0 = String(parts[0] || "").trim();
+			const p1 = String(parts[1] || "").trim();
+
+			if (!isDateField && (isAmt || (!isNaN(Number(p0)) && !isNaN(Number(p1)) && p0 !== "" && p1 !== ""))) {
+				const lhs = Number(left || 0);
+				const min = Number(p0);
+				const max = Number(p1);
+				if (Number.isFinite(min) && lhs < min) return false;
+				if (Number.isFinite(max) && lhs > max) return false;
+				return true;
+			}
+
+			const leftDate = this.toIsoDate(String(left || "").slice(0, 10));
+			const fromDate = this.toIsoDate(p0.slice(0, 10));
+			const toDate = this.toIsoDate(p1.slice(0, 10));
+			if (!leftDate) return false;
+			if (fromDate && leftDate < fromDate) return false;
+			if (toDate && leftDate > toDate) return false;
+			return true;
+		}
 		if (isAmt && [">", ">=", "<", "<=", "=", "!="].includes(op)) {
 			const lhs = Number(left || 0), rhs = Number(value);
 			if (!Number.isFinite(rhs)) return true;
@@ -908,7 +1486,18 @@ class OppListPage {
 			if (op === "<") return lhs < rhs; if (op === "<=") return lhs <= rhs;
 			if (op === "=") return lhs === rhs; if (op === "!=") return lhs !== rhs;
 		}
-		const rt = String(value || "").toLowerCase();
+		if (isDateField && [">", ">=", "<", "<=", "=", "!="].includes(op)) {
+			const ld = this.toIsoDate(String(left || "").slice(0, 10));
+			const rd = this.toIsoDate(String(value || "").slice(0, 10));
+			if (!ld || !rd) return true;
+			if (op === ">") return ld > rd;
+			if (op === ">=") return ld >= rd;
+			if (op === "<") return ld < rd;
+			if (op === "<=") return ld <= rd;
+			if (op === "=") return ld === rd;
+			if (op === "!=") return ld !== rd;
+		}
+		const rt = String(value || "").toLowerCase().trim();
 		if (op === "=") return lt === rt;
 		if (op === "!=") return lt !== rt;
 		if (op === "like") { const p = rt.replace(/%/g, "").trim(); return !p || lt.includes(p); }
@@ -928,6 +1517,8 @@ class OppListPage {
 				const $menu = this.$content.find(`[data-filter-menu='${key}']`);
 				const open = !$menu.hasClass("open");
 				this.$content.find("[data-filter-menu]").removeClass("open");
+				this.closeStandardFilterPopover(this.$content.find("#olOpenFilters"));
+				this.$content.find("#olSavedFiltersMenu").hide();
 				if (open) $menu.addClass("open");
 			});
 
@@ -936,9 +1527,15 @@ class OppListPage {
 			.on("change.ol", ".ol-multi-checkbox", (e) => {
 				const key = String($(e.currentTarget).data("filterCheck") || "");
 				const values = this.$content.find(`.ol-multi-checkbox[data-filter-check='${key}']:checked`).map((_, el) => String(el.value || "").trim()).get().filter(Boolean);
+				if (key === "id") this.selectedIds = values;
 				if (key === "customer") this.selectedCustomers = values;
 				if (key === "owner") this.selectedOwners = values;
-				this.pageSize = 20; this.renderListView();
+				this.pageSize = 20;
+				this.updateUrlWithFilters();
+				this.renderListView();
+				// Keep current multi-select menu open so selection is seamless
+				const $menu = this.$content.find(`[data-filter-menu='${key}']`);
+				if ($menu.length) $menu.addClass("open");
 			});
 
 		this.$content
@@ -946,7 +1543,33 @@ class OppListPage {
 			.on("input.ol", ".ol-multi-search", (e) => {
 				const key = String($(e.currentTarget).data("filterSearch") || "");
 				const query = String($(e.currentTarget).val() || "").trim().toLowerCase();
-				this.$content.find(`[data-filter-option='${key}']`).each((_, item) => $(item).toggle(!query || String($(item).data("label") || "").toLowerCase().includes(query)));
+				const options = (this._filterOptions && this._filterOptions[key]) || [];
+				const selectedSet = new Set(
+					(key === "id" ? this.selectedIds : key === "customer" ? this.selectedCustomers : this.selectedOwners) || []
+				);
+				const matched = options.filter(opt => {
+					const val = String(opt?.value || "").toLowerCase();
+					const lbl = String(opt?.label || val).toLowerCase();
+					return !query || lbl.includes(query) || val.includes(query);
+				});
+				const toRender = matched.slice(0, 60);
+				const $menuOptions = this.$content.find(`[data-filter-menu='${key}'] .ol-multi-options`);
+				if ($menuOptions.length) {
+					const html = toRender.map(opt => {
+						const value = String(opt.value || "").trim();
+						const label = String(opt.label || value).trim();
+						if (!value) return "";
+						return `
+						<label class="ol-multi-option" data-filter-option="${key}" data-label="${this.escapeAttr(label.toLowerCase())}" style="align-items:flex-start;">
+							<input type="checkbox" class="ol-multi-checkbox" data-filter-check="${key}" value="${this.escapeAttr(value)}" ${selectedSet.has(value) ? "checked" : ""} style="margin-top:2px;">
+							<span style="display:flex;flex-direction:column;gap:1px;min-width:0;">
+								<span style="font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeAttr(label)}</span>
+								${opt.sub ? `<span style="font-size:10px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeAttr(opt.sub)}</span>` : ""}
+							</span>
+						</label>`;
+					}).join("") || `<div style="padding:10px 12px;font-size:12px;color:#9ca3af;text-align:center;">No matches found</div>`;
+					$menuOptions.html(html);
+				}
 			});
 
 		this.$content
@@ -954,24 +1577,48 @@ class OppListPage {
 			.on("click.ol", "#olOpenFilters .ql-filter-btn-close", (e) => { e.preventDefault(); e.stopPropagation(); this.closeStandardFilterPopover(this.$content.find("#olOpenFilters")); });
 
 		this.$content
-			.off("click.ol", "#olOpenFilters")
-			.on("click.ol", "#olOpenFilters", (e) => {
-				e.preventDefault(); e.stopPropagation();
-				if ($(e.target).closest(".ol-filter-btn-close").length) { this.closeStandardFilterPopover(e.currentTarget); return; }
-				this.openStandardFilterPopover(e.currentTarget);
-			});
+		.off("click.ol", "#olOpenFilters")
+		.on("click.ol", "#olOpenFilters", (e) => {
+			e.preventDefault(); e.stopPropagation();
+			if ($(e.target).closest(".ol-filter-btn-close").length) { this.closeStandardFilterPopover(e.currentTarget); return; }
+			this.$content.find("[data-filter-menu]").removeClass("open");
+			this.$content.find("#olSavedFiltersMenu").hide();
+			this.openStandardFilterPopover(e.currentTarget);
+		});
 
 		this.$content
 			.off("change.ol", "#olStatusFilter")
-			.on("change.ol", "#olStatusFilter", (e) => { this.statusFilter = String($(e.currentTarget).val() || "").trim(); this.renderListView(); });
+			.on("change.ol", "#olStatusFilter", (e) => {
+				this.statusFilter = String($(e.currentTarget).val() || "").trim();
+				this.updateUrlWithFilters();
+				this.renderListView();
+			});
 
 		this.$content
 			.off("click.ol", "#olClearFilters")
-			.on("click.ol", "#olClearFilters", () => { this.selectedCustomers = []; this.selectedOwners = []; this.statusFilter = ""; this.saved_filters = []; this.pageSize = 20; this.renderListView(); });
+			.on("click.ol", "#olClearFilters", () => {
+				this.selectedIds = [];
+				this.selectedCustomers = [];
+				this.selectedOwners = [];
+				this.statusFilter = "";
+				this.saved_filters = [];
+				this.resolved_filters = [];
+				this.childFilterParents = null;
+				this.amountSortDir = "";
+				this.updateUrlWithFilters();
+				try { localStorage.removeItem("opp_list_last_filters"); } catch (e) { }
+				this.pageSize = 20;
+				this.renderListView();
+			});
 
 		this.$content
 			.off("click.ol", "#olSortAmount")
-			.on("click.ol", "#olSortAmount", (e) => { e.preventDefault(); this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : ""; this.renderListView(); });
+			.on("click.ol", "#olSortAmount", (e) => {
+				e.preventDefault();
+				this.amountSortDir = !this.amountSortDir ? "asc" : this.amountSortDir === "asc" ? "desc" : "";
+				this.updateUrlWithFilters();
+				this.renderListView();
+			});
 
 		this.$content
 			.off("click.ol", ".ps-btn")
@@ -983,29 +1630,330 @@ class OppListPage {
 
 		this.$content
 			.off("click.ol", "#olNewDoc")
-			.on("click.ol", "#olNewDoc", () => frappe.set_route("opp-list", "new"));
+			.on("click.ol", "#olNewDoc", () => {
+				this.saveCurrentFiltersToStorage();
+				frappe.set_route("opp-list", "new");
+			});
 
 		this.$content
 			.off("click.ol", ".ol-list-row")
 			.on("click.ol", ".ol-list-row", (e) => {
 				const name = String($(e.currentTarget).data("name") || "");
-				const selected = this.records.find((r) => r.id === name);
-				if (!selected) return;
-				this.selectedRecord = selected;
+				if (!name) return;
+				this.selectedRecord = (this.records || []).find((r) => r.id === name) || { id: name, subject: name };
 				this.currentStage = 0;
+				this.saveCurrentFiltersToStorage();
 				frappe.set_route("opp-list", name);
 			});
 
 		$(document).off("click.olListFilters").on("click.olListFilters", (e) => {
 			if (!$(e.target).closest(".ol-multi").length) this.$content.find("[data-filter-menu]").removeClass("open");
 		});
+
+		this.setupSavedFilters();
 	}
+
+
+
+	// saved filter js code 
+	setupSavedFilters() {
+		const me = this;
+		const $content = me.$content;
+
+		me.fetchAndRenderSavedFilters();
+
+		// Toggle open/close manually
+		$content.off("click.olSaved", "#olSavedFiltersBtn")
+			.on("click.olSaved", "#olSavedFiltersBtn", (e) => {
+				e.preventDefault(); e.stopPropagation();
+				const $menu = $content.find("#olSavedFiltersMenu");
+				const isOpen = $menu.is(":visible");
+
+				// close everything else first
+				$content.find("[data-filter-menu]").removeClass("open");
+				this.closeStandardFilterPopover(this.$content.find("#olOpenFilters"));
+				$menu.hide();
+
+				if (!isOpen) {
+					me.fetchAndRenderSavedFilters();
+					$menu.show();
+				}
+			});
+
+		// close on outside click
+		$(document).off("click.olSavedOutside").on("click.olSavedOutside", (e) => {
+			if (!$(e.target).closest("#olSavedFiltersBtn, #olSavedFiltersMenu").length) {
+				$content.find("#olSavedFiltersMenu").hide();
+			}
+		});
+
+		$content.off("click.olSaved", "#ol-btn-save-current-filter")
+			.on("click.olSaved", "#ol-btn-save-current-filter", (e) => {
+				e.preventDefault(); e.stopPropagation();
+				const filterName = ($content.find("#ol-new-saved-filter-name").val() || "").trim();
+				if (!filterName) { frappe.msgprint("Please enter a filter name."); return; }
+				me.saveCurrentFilter(filterName);
+			});
+
+		$content.off("keydown.olSaved", "#ol-new-saved-filter-name")
+			.on("keydown.olSaved", "#ol-new-saved-filter-name", (e) => {
+				if (e.which !== 13) return;
+				e.preventDefault(); e.stopPropagation();
+				const filterName = ($content.find("#ol-new-saved-filter-name").val() || "").trim();
+				if (!filterName) { frappe.msgprint("Please enter a filter name."); return; }
+				me.saveCurrentFilter(filterName);
+			});
+
+		$content.off("click.olSaved", "#ol-saved-filters-list .filter-name-link")
+			.on("click.olSaved", "#ol-saved-filters-list .filter-name-link", (e) => {
+				e.preventDefault(); e.stopPropagation();
+				const filterId = $(e.currentTarget).closest(".ol-saved-filter-item, .saved-filter-item").data("name");
+				me.applySavedFilter(filterId);
+				$content.find("#olSavedFiltersMenu").hide();
+			});
+
+		$content.off("click.olSaved", "#ol-saved-filters-list .delete-saved-filter")
+			.on("click.olSaved", "#ol-saved-filters-list .delete-saved-filter", (e) => {
+				e.preventDefault(); e.stopPropagation();
+				const filterId = $(e.currentTarget).data("name") || $(e.currentTarget).closest(".ol-saved-filter-item, .saved-filter-item").data("name");
+				const filterName = $(e.currentTarget).closest(".ol-saved-filter-item, .saved-filter-item").find(".filter-name-link").text().trim();
+				me.deleteSavedFilter(filterId, filterName);
+			});
+	}
+ 
+    fetchAndRenderSavedFilters() {
+        const me = this;
+        const wrapper = this.wrapper[0] || this.wrapper;
+        const $listContainer = $(wrapper).find("#ol-saved-filters-list");
+ 
+        if (!$listContainer.length) return;
+ 
+        frappe.db.get_list("List Filter", {
+            filters: { reference_doctype: "Opportunity" },
+            or_filters: [
+                ["for_user", "=", frappe.session.user],
+                ["for_user", "=", ""]
+            ],
+            fields: ["name", "filter_name", "for_user", "filters"],
+            order_by: "filter_name asc"
+        }).then(filters => {
+            $listContainer.empty();
+            if (!filters || !filters.length) {
+                $listContainer.append('<div class="text-muted text-center py-2" style="font-size: 12px;">No saved filters</div>');
+                return;
+            }
+ 
+            filters.forEach(filter => {
+                const safeName = escapeHTML(filter.filter_name || "");
+                const safeId = escapeHTML(filter.name || "");
+                const item = $(`
+                    <div class="dropdown-item d-flex justify-content-between align-items-center ol-saved-filter-item saved-filter-item" data-name="${safeId}" style="padding: 4px 8px; cursor: pointer; font-size: 13px;">
+                        <span class="filter-name-link text-truncate" style="flex: 1; max-width: 170px;" title="${safeName}">${safeName}</span>
+                        <button class="btn btn-link text-danger btn-xs delete-saved-filter" data-name="${safeId}" style="padding: 0 4px; background: transparent; border: none; outline: none;">
+                            <i class="ti ti-trash"></i>
+                        </button>
+                    </div>
+                `);
+                $listContainer.append(item);
+            });
+        }).catch(err => {
+            console.error("Error fetching saved filters:", err);
+        });
+    }
+ 
+    saveCurrentFilter(filterName) {
+        const me = this;
+        const wrapper = this.wrapper[0] || this.wrapper;
+ 
+        frappe.db.get_list("List Filter", {
+            filters: {
+                reference_doctype: "Opportunity",
+                filter_name: filterName
+            },
+            or_filters: [
+                ["for_user", "=", frappe.session.user],
+                ["for_user", "=", ""]
+            ]
+        }).then(exists => {
+            if (exists && exists.length) {
+                frappe.msgprint(__("A filter with this name already exists. Please choose a different name."));
+                return;
+            }
+ 
+            // Gather current filters from the opportunity list state
+            const filtersArray = [];
+ 
+            if (Array.isArray(me.selectedIds) && me.selectedIds.length) {
+                filtersArray.push(["Opportunity", "name", "in", me.selectedIds.join(","), false]);
+            }
+            if (Array.isArray(me.selectedCustomers) && me.selectedCustomers.length) {
+                filtersArray.push(["Opportunity", "customer_name", "in", me.selectedCustomers.join(","), false]);
+            }
+            if (Array.isArray(me.selectedOwners) && me.selectedOwners.length) {
+                filtersArray.push(["Opportunity", "owner", "in", me.selectedOwners.join(","), false]);
+            }
+            if (me.statusFilter) {
+                filtersArray.push(["Opportunity", "status", "=", me.statusFilter, false]);
+            }
+ 
+            if (me.saved_filters && me.saved_filters.length) {
+                me.saved_filters.forEach(f => {
+                    if (Array.isArray(f)) {
+                        filtersArray.push([
+                            f[0] || "Opportunity",
+                            f[1],
+                            f[2],
+                            f[3],
+                            f[4] ?? false
+                        ]);
+                    } else if (f && typeof f === "object") {
+                        filtersArray.push([
+                            f.doctype || "Opportunity",
+                            f.fieldname || f.field,
+                            f.operator || f.op || "=",
+                            f.value,
+                            f.is_parameter ?? false
+                        ]);
+                    }
+                });
+            }
+ 
+            // Deduplicate by doctype + field + op + value
+            const seenKeys = new Set();
+            const uniqueFilters = [];
+            filtersArray.forEach(f => {
+                const k = `${f[0]}|${f[1]}|${f[2]}|${JSON.stringify(f[3])}`;
+                if (!seenKeys.has(k)) {
+                    seenKeys.add(k);
+                    uniqueFilters.push(f);
+                }
+            });
+
+            frappe.db.insert({
+                doctype: "List Filter",
+                reference_doctype: "Opportunity",
+                filter_name: filterName,
+                for_user: frappe.session.user,
+                filters: JSON.stringify(uniqueFilters)
+            }).then(() => {
+                frappe.show_alert({ message: __("Filter saved successfully"), indicator: "green" });
+                $(wrapper).find("#new-saved-filter-name").val("");
+                me.fetchAndRenderSavedFilters();
+            }).catch(err => {
+                console.error("Error inserting saved filter:", err);
+                frappe.msgprint(__("Failed to save filter."));
+            });
+        });
+    }
+ 
+    applySavedFilter(filterId) {
+        const me = this;
+
+        frappe.db.get_doc("List Filter", filterId).then(doc => {
+            if (!doc || !doc.filters) return;
+
+            let parsedFilters = [];
+            try {
+                parsedFilters = JSON.parse(doc.filters);
+            } catch (e) {
+                console.error("Error parsing saved filters JSON:", e);
+                return;
+            }
+
+            if (!Array.isArray(parsedFilters)) parsedFilters = [];
+
+            // Normalize between filters (ensuring dates are normalized ISO)
+            const normalizedFilters = parsedFilters.map((f) => {
+                if (Array.isArray(f) && f.length >= 4 && String(f[2] || "").toLowerCase() === "between" && Array.isArray(f[3])) {
+                    return [f[0], f[1], f[2], f[3].map((d) => me.toIsoDate(d)), f[4]];
+                }
+                return f;
+            });
+
+            // Keep saved_filters as user/saved filter definitions for the popover UI
+            me.saved_filters = normalizedFilters;
+            me.resolved_filters = [];
+            me.selectedIds = [];
+            me.selectedCustomers = [];
+            me.selectedOwners = [];
+            me.statusFilter = "";
+            me.childFilterParents = null;
+
+            normalizedFilters.forEach((f) => {
+                const norm = me.normalizeStandardFilter(f);
+                if (!norm.field) return;
+
+                const values = Array.isArray(norm.value)
+                    ? norm.value.map((v) => String(v || "").trim()).filter(Boolean)
+                    : String(norm.value || "").split(",").map((v) => v.trim()).filter(Boolean);
+
+                const isMainDoc = !norm.doctype || norm.doctype === me.filterDoctype;
+                if (!isMainDoc) return;
+
+                if ((norm.field === "name" || norm.field === "id") && (norm.op === "=" || norm.op === "in")) {
+                    me.selectedIds = Array.from(new Set([...me.selectedIds, ...values]));
+                } else if ((norm.field === "customer_name" || norm.field === "party_name" || norm.field === "party") && (norm.op === "=" || norm.op === "in")) {
+                    me.selectedCustomers = Array.from(new Set([...me.selectedCustomers, ...values]));
+                } else if ((norm.field === "owner" || norm.field === "opportunity_owner") && (norm.op === "=" || norm.op === "in")) {
+                    me.selectedOwners = Array.from(new Set([...me.selectedOwners, ...values]));
+                } else if (norm.field === "status" && norm.op === "=" && values.length === 1) {
+                    me.statusFilter = values[0];
+                }
+            });
+
+            me.resolveFiscalYearFilters(normalizedFilters)
+                .then((resolved) => {
+                    me.resolved_filters = resolved;
+                    return me.resolveChildTableFilters(me.resolved_filters || me.saved_filters);
+                })
+                .then(() => {
+                    me.pageSize = 20;
+                    me.updateUrlWithFilters();
+                    me.renderListView();
+                    frappe.show_alert({ message: __("Applied filter: {0}", [doc.filter_name]), indicator: "blue" });
+                })
+                .catch((err) => {
+                    console.error("Error applying saved filter:", err);
+                    me.renderListView();
+                });
+        }).catch(err => {
+            console.error("Error applying saved filter:", err);
+            frappe.msgprint(__("Failed to apply saved filter."));
+        });
+    }
+ 
+    deleteSavedFilter(filterId, filterName) {
+        const me = this;
+        frappe.confirm(
+            __("Are you sure you want to delete the saved filter '{0}'?", [filterName]),
+            () => {
+                frappe.db.delete_doc("List Filter", filterId).then(() => {
+                    frappe.show_alert({ message: __("Deleted saved filter: {0}", [filterName]), indicator: "orange" });
+                    me.fetchAndRenderSavedFilters();
+                }).catch(err => {
+                    console.error("Error deleting saved filter:", err);
+                    frappe.msgprint(__("Failed to delete saved filter."));
+                });
+            }
+        );
+    }
+ 
+
+	
+
+
+
+
 
 	// ─── DETAIL VIEW ──────────────────────────────────────────────
 	renderDetailView() {
 		if (!this.selectedRecord) { this.$content.html('<div style="padding:20px;text-align:center;">Record not found</div>'); return; }
 		if (this.isLoadingDetail) return;
 		this.isLoadingDetail = true;
+		if (!this.tabConfig || !this.tabConfig[this.activeTab] || this.activeTab === "attachments" || this.activeTab === "activity") {
+			this.activeTab = "notes";
+		}
+		if (!this.activeFilter) this.activeFilter = "scheduled";
 		// Detail/form mode: content area should scroll normally
 		$("#support-page-content").removeClass("ol-content-fixed").addClass("ol-content-scroll");
 
@@ -1041,6 +1989,9 @@ class OppListPage {
 				};
 				fixHeights();
 				setTimeout(fixHeights, 100);
+			}).catch((err) => {
+				console.error("Error loading detail view:", err);
+				this.$content.html('<div style="padding:20px;text-align:center;color:#ef4444;">Failed to load opportunity details. Please try again.</div>');
 			}).finally(() => { this.isLoadingDetail = false; });
 
 
@@ -1135,7 +2086,7 @@ class OppListPage {
 		const pencilSvg = `<svg id="olCustomerEdit" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3b7ef8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="cursor:pointer;flex-shrink:0;margin-left:8px;vertical-align:middle;"><path d="M4 20h4L18.5 9.5a2.121 2.121 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>`;
 		if (customerVal && customerVal !== "-") {
 			$custView.html(
-				`<a id="olCustomerLink" href="/app/customers/${encodeURIComponent(customerVal)}" title="${this.escapeAttr(customerVal)}" style="color:inherit;text-decoration:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">${this.escapeAttr(customerVal)}</a>` + pencilSvg
+				`<a id="olCustomerLink" href="/app/customer-list/${encodeURIComponent(customerVal)}" title="${this.escapeAttr(customerVal)}" style="color:inherit;text-decoration:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">${this.escapeAttr(customerVal)}</a>` + pencilSvg
 			);
 		} else {
 			$custView.html(`<a id="olCustomerLink" href="javascript:void(0)" style="color:inherit;text-decoration:none;flex:1;">—</a>` + pencilSvg);
@@ -1144,7 +2095,7 @@ class OppListPage {
 
 		const $customerOpen = this.$content.find("#olCustomerOpen");
 		if (customerVal && customerVal !== "-") {
-			$customerOpen.attr("href", `/app/customers/${encodeURIComponent(customerVal)}`)
+			$customerOpen.attr("href", `/app/customer-list/${encodeURIComponent(customerVal)}`)
 				.attr("title", `Open ${customerVal}`)
 				.css("display", "inline-flex");
 		} else {
@@ -1308,51 +2259,16 @@ class OppListPage {
 	}
 
 	_saveDetailCustomer(newCust) {
-		const me = this;
-		const record = me.detailRecord || me.selectedRecord;
-		if (!record?.name || !newCust) return;
+	const me = this;
+	const record = me.detailRecord || me.selectedRecord;
+	if (!record?.name || !newCust) return;
 
-		// Fetch new customer's contacts + sales team in parallel, then ONE save
-		const fetchContacts = new Promise((res) => {
-			frappe.call({
-				method: "frappe.client.get_list",
-				args: {
-					doctype: "Contact",
-					fields: ["name", "first_name", "last_name", "email_id", "mobile_no", "designation"],
-					filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["Dynamic Link", "link_name", "=", newCust]],
-					limit_page_length: 50, order_by: "creation asc",
-				},
-				callback: (r) => res(r.message || []),
-				error: () => res([]),
-			});
-		});
-
-		const fetchCustomer = new Promise((res) => {
-			frappe.call({
-				method: "frappe.client.get",
-				args: { doctype: "Customer", name: newCust },
-				callback: (r) => res(r.message || {}),
-				error: () => res({}),
-			});
-		});
-
-		Promise.all([fetchContacts, fetchCustomer]).then(([contacts, cust]) => {
-			// build contact_list rows + local state
-			me._detailContacts = contacts.map((c, i) => ({
-				docname: c.name,
-				name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.name,
-				email: c.email_id || "", phone: c.mobile_no || "", role: c.designation || "",
-				poc: i === 0 ? 1 : 0,
-			}));
-			me._detailPrimaryIdx = 0;
-
-			const contactList = me._detailContacts.map((c, i) => ({
-				user_name: c.docname || "", email_id: c.email || "",
-				mobile_no: c.phone || "", designation: c.role || "",
-				poc: i === 0 ? 1 : 0,
-			}));
-
-			// sales team from customer
+	// Fetch new customer's sales team + display name — held in memory, saved later with contacts
+	frappe.call({
+		method: "frappe.client.get",
+		args: { doctype: "Customer", name: newCust },
+		callback: (rc) => {
+			const cust = rc.message || {};
 			const team = Array.isArray(cust.sales_team) ? cust.sales_team : [];
 			const salesTeam = team.map(t => ({
 				sales_person: t.sales_person,
@@ -1360,38 +2276,30 @@ class OppListPage {
 			}));
 			const spName = team.length ? (team[0].sales_person_name || team[0].sales_person) : "";
 
-			// ONE fetch + ONE save with all three changes
-			frappe.call({
-				method: "frappe.client.get",
-				args: { doctype: "Opportunity", name: record.name },
-				callback: (r) => {
-					const doc = r.message;
-					if (!doc) return;
-					doc.party_name = newCust;
-					doc.contact_list = contactList;
-					doc.contact_person = contactList[0]?.user_name || "";
-					doc.contact_email = contactList[0]?.email_id || "";
-					doc.contact_mobile = contactList[0]?.mobile_no || "";
-					doc.sales_team = salesTeam;
-					frappe.call({
-						method: "frappe.client.save",
-						args: { doc },
-						callback: (r2) => {
-							if (r2.message) {
-								me.detailRecord = r2.message;
-								// update UI from the saved doc
-								me.injectDetailMeta(r2.message);
-								me._renderDetailContactsFromState();
-								me.$content.find("#olSalesperson").val(spName);
-								frappe.show_alert({ message: "Customer updated.", indicator: "green" });
-							}
-						},
-						error: () => frappe.show_alert({ message: "Failed to update customer.", indicator: "red" }),
-					});
-				},
-			});
-		});
-	}
+			// Stash the pending change — NOT saved until a contact is added
+			me._pendingCustomer = {
+				party_name: newCust,
+				customer_name: cust.customer_name || newCust,
+				sales_team: salesTeam,
+				sp_name: spName,
+			};
+
+			// Update in-memory record so the UI reflects the new customer + empty contacts
+			me.detailRecord = me.detailRecord || record;
+			me.detailRecord.party_name    = newCust;
+			me.detailRecord.customer_name = cust.customer_name || newCust;
+			me.detailRecord.contact_list  = [];
+			me._detailContacts   = [];
+			me._detailPrimaryIdx = 0;
+
+			me.injectDetailMeta(me.detailRecord);
+			me.injectDetailContacts(me.detailRecord);   // empty list + Add Contact scoped to new customer
+			me.$content.find("#olSalesperson").val(spName);
+			frappe.show_alert({ message: "Customer changed. Add a contact to save.", indicator: "blue" });
+		},
+		error: () => frappe.show_alert({ message: "Failed to load customer.", indicator: "red" }),
+	});
+}
 
 	_loadCustomerSalesPerson(customerName) {
 		const me = this;
@@ -1488,7 +2396,7 @@ class OppListPage {
 			const docname = c.docname || c.user_name || "";
 			// name: link to Contact page if we have a docname, else plain text
 			const nameHtml = docname
-				? `<a href="/app/contact/${encodeURIComponent(docname)}" style="font-size:13px;font-weight:600;color:#3b7ef8;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;">${me.escapeAttr(c.name || "—")}</a>`
+				? `<a href="/app/contact-list/${encodeURIComponent(docname)}" style="font-size:13px;font-weight:600;color:#3b7ef8;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;">${me.escapeAttr(c.name || "—")}</a>`
 				: `<div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(c.name || "—")}</div>`;
 			return `
 			<div style="background:${isPrimary ? "rgba(59,126,248,0.05)" : "#f8fafc"};border:${isPrimary ? "2px solid #3b7ef8" : "1px solid rgba(0,0,0,0.08)"};border-radius:10px;padding:12px 14px;position:relative;display:flex;flex-direction:column;gap:8px;">
@@ -1618,7 +2526,7 @@ class OppListPage {
 				const dispName = c.name || c.docname || "—";
 				// name links to the Contact record when we have a docname
 				const nameHtml = c.docname
-					? `<a href="/app/contact/${encodeURIComponent(c.docname)}" style="font-size:13px;font-weight:600;color:#3b7ef8;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;" title="Open ${me.escapeAttr(dispName)}">${me.escapeAttr(dispName)}</a>`
+					? `<a href="/app/contact-list/${encodeURIComponent(c.docname)}" style="font-size:13px;font-weight:600;color:#3b7ef8;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;" title="Open ${me.escapeAttr(dispName)}">${me.escapeAttr(dispName)}</a>`
 					: `<div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${me.escapeAttr(dispName)}</div>`;
 				return `
 				<div style="background:${isPrimary ? "rgba(59,126,248,0.05)" : "#f8fafc"};
@@ -1770,40 +2678,58 @@ class OppListPage {
 
 
 	_saveDetailContacts(record) {
-		const me = this;
-		if (!record?.name) return;
+	const me = this;
+	if (!record?.name) return;
 
+	const contacts = me._detailContacts || [];
+	const primaryIdx = (me._detailPrimaryIdx >= 0 && me._detailPrimaryIdx < contacts.length) ? me._detailPrimaryIdx : 0;
+	const primary = contacts[primaryIdx] || {};
 
-		const contactList = (me._detailContacts || []).map((c, i) => ({
-			user_name: c.docname || "",          // ← Contact docname (Link target), NOT display name
-			mobile_no: c.phone || "",
-			email_id: c.email || "",
-			designation: c.role || "",
-			poc: (i === me._detailPrimaryIdx) ? 1 : 0,
-		}));
+	const contactList = contacts.map((c, i) => ({
+		user_name: c.docname || "",          // ← Contact docname (Link target), NOT display name
+		mobile_no: c.phone || "",
+		email_id: c.email || "",
+		designation: c.role || "",
+		poc: (i === primaryIdx) ? 1 : 0,
+	}));
 
-		// Fetch latest to avoid modified conflict
-		frappe.call({
-			method: "frappe.client.get",
-			args: { doctype: "Opportunity", name: record.name },
-			callback: (r) => {
-				if (!r.message) return;
-				frappe.call({
-					method: "frappe.client.save",
-					args: { doc: { ...r.message, contact_list: contactList } },
-					callback: (r2) => {
-						if (r2.message) {
-							me.detailRecord = r2.message;
-							frappe.show_alert({ message: "Contacts saved!", indicator: "green" });
-						} else {
-							frappe.show_alert({ message: "Failed to save contacts.", indicator: "red" });
-						}
-					},
-					error: () => frappe.show_alert({ message: "Error saving contacts.", indicator: "red" })
-				});
+	const pending = me._pendingCustomer;
+
+	// Fetch latest to avoid modified conflict
+	frappe.call({
+		method: "frappe.client.get",
+		args: { doctype: "Opportunity", name: record.name },
+		callback: (r) => {
+			if (!r.message) return;
+			const doc = { ...r.message };
+			doc.contact_list   = contactList;
+			// mandatory scalar fields — populate from the primary contact
+			doc.contact_person = primary.docname || "";
+			doc.contact_email  = primary.email || "";
+			doc.contact_mobile = primary.phone || "";
+			// apply the pending customer change (if the customer was changed since last save)
+			if (pending) {
+				doc.party_name    = pending.party_name;
+				doc.customer_name = pending.customer_name;
+				doc.sales_team    = pending.sales_team;
 			}
-		});
-	}
+			frappe.call({
+				method: "frappe.client.save",
+				args: { doc },
+				callback: (r2) => {
+					if (r2.message) {
+						me.detailRecord = r2.message;
+						me._pendingCustomer = null;   // change is now persisted
+						frappe.show_alert({ message: "Contacts saved!", indicator: "green" });
+					} else {
+						frappe.show_alert({ message: "Failed to save contacts.", indicator: "red" });
+					}
+				},
+				error: () => frappe.show_alert({ message: "Error saving contacts.", indicator: "red" })
+			});
+		}
+	});
+}
 
 	_saveDetailPrimary(record, contact) {
 		const me = this;
@@ -2214,6 +3140,7 @@ class OppListPage {
 			if (!t) return "new";
 			if (t.includes("renew")) return "renewal";
 			if (t.includes("add")) return "additional";
+			if (t.includes("upg")) return "upgrade";
 			return "new";
 		};
 
@@ -2253,9 +3180,9 @@ class OppListPage {
 	renderDetailItemsTable() {
 		const me = this;
 		const $wrap = me.$content.find("#olItemsTableBody");
-		const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional" };
-		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
-		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706" };
+		const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional", upgrade: "ol-type-upgrade" };
+		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional", upgrade: "Upgrade" };
+		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706", upgrade: "#8b5cf6" };
 		const fmtINR = n => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		const stageList = ["Initial Analysis", "POC/Demos/Webinar/Session", "Proposal", "Negotiation", "Order Expected", "Closed Won", "Closed Lost", "Dead"];
 
@@ -2331,10 +3258,10 @@ class OppListPage {
 				
 					<!-- ROW 2: ORC + forecast + stage + date + description (right aligned) -->
 					<div class="ol-ic-row2">
-					    ${(item.type === "renewal" || item.type === "additional") && item.renewId ? `
+					    ${(item.type === "renewal" || item.type === "additional" || item.type === "upgrade") && item.renewId ? `
 						<div class="ol-ic-field" style="width:130px;">
 							<label class="ol-ic-label">Renewal ID</label>
-							<div class="ol-ic-input" style="display:flex;align-items:center;background:rgba(22,163,74,0.06);border-color:rgba(22,163,74,0.3);color:#16a34a;font-weight:700;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+							<div class="ol-ic-input" style="display:flex;align-items:center;background:rgba(139,92,246,0.06);border-color:rgba(139,92,246,0.3);color:#8b5cf6;font-weight:700;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
 								<i class="ti ti-refresh" style="font-size:11px;margin-right:4px;flex-shrink:0;"></i>${me.escapeAttr(item.renewId)}
 							</div>
 						</div>` : ""}
@@ -2477,8 +3404,7 @@ class OppListPage {
 			.on("click.olDICard", "#olItemsTableBody .ol-di-replace", (e) => {
 				const idx = parseInt($(e.currentTarget).data("idx"));
 				if (!Number.isFinite(idx) || !me.detailItems[idx]) return;
-				me.openDetailItemPopup(me.detailItems[idx].type || "new");
-				// (replace-in-place can be added later; this opens the picker)
+				me.openDetailItemPopup(me.detailItems[idx].type || "new", idx);
 			});
 
 		// description button → modal
@@ -2619,8 +3545,14 @@ class OppListPage {
 		if (me._mentionUsers) return Promise.resolve(me._mentionUsers);
 		return new Promise((resolve) => {
 			frappe.call({
-				method: "renewal_module.custom_module.page.opp_list.opp_list.get_system_users",
-				args: { system_users_only: true },
+				method: "frappe.client.get_list",
+				args: {
+					doctype: "User",
+					filters: { enabled: 1, user_type: "System User" },
+					fields: ["name", "full_name"],
+					limit_page_length: 0,
+					order_by: "full_name asc",
+				},
 				callback: (r) => {
 					me._mentionUsers = (r.message || [])
 						.filter(u => u.name && !["Administrator", "Guest"].includes(u.name))
@@ -2807,6 +3739,56 @@ class OppListPage {
 		const dtMap = { Note: "CRM Note", Call: "Call List", Appointment: "Appointment", Task: "Task" };
 		const doctype = dtMap[type];
 		if (!doctype) return;
+
+		if (type === "Note") {
+			// Check if note already exists in Opportunity's notes child table
+			let noteDoc = (me.detailRecord?.notes || []).find((n) => String(n.name) === String(docname) && n.doctype === "CRM Note" && n.note !== undefined);
+			const act = (me.detailActivities || []).find((a) => a.type === "Note" && (String(a.id) === String(docname) || (noteDoc && String(a.id) === String(noteDoc.name))));
+			
+			if (!noteDoc && act) {
+				noteDoc = {
+					name: docname,
+					note: act.rawNote || act.title || "",
+					doctype: "CRM Note",
+				};
+			} else if (noteDoc && (noteDoc.note === undefined || noteDoc.note === "")) {
+				if (act && (act.rawNote || act.title)) {
+					noteDoc.note = act.rawNote || act.title;
+				}
+			}
+
+			if (noteDoc && noteDoc.note !== undefined && noteDoc.note !== "") {
+				me._renderActivityEditModal(type, doctype, noteDoc);
+				return;
+			}
+
+			// Fallback: fetch with parent: "Opportunity" to satisfy check_parent_permission
+			const oppParent = me.detailRecord?.name || me.selectedRecord?.id || me.selectedRecord?.name || "Opportunity";
+			frappe.call({
+				method: "frappe.client.get",
+				args: { doctype, name: docname, parent: "Opportunity" },
+				callback: (r) => {
+					const doc = r.message;
+					if (!doc) {
+						if (act) {
+							me._renderActivityEditModal(type, doctype, { name: docname, note: act.rawNote || act.title || "", doctype: "CRM Note" });
+							return;
+						}
+						frappe.show_alert({ message: "Could not load record.", indicator: "red" });
+						return;
+					}
+					me._renderActivityEditModal(type, doctype, doc);
+				},
+				error: () => {
+					if (act) {
+						me._renderActivityEditModal(type, doctype, { name: docname, note: act.rawNote || act.title || "", doctype: "CRM Note" });
+						return;
+					}
+					frappe.show_alert({ message: "Could not load record.", indicator: "red" });
+				},
+			});
+			return;
+		}
 
 		frappe.call({
 			method: "frappe.client.get",
@@ -2996,23 +3978,52 @@ class OppListPage {
 			};
 
 			if (type === "Note") {
-				// Update ONLY the single CRM Note row — do NOT save the parent Opportunity,
-				// or every note's timestamp gets re-stamped to the parent's save time.
 				frappe.call({
-					method: "frappe.client.get",
-					args: { doctype: "CRM Note", name: doc.name },
+					method: "renewal_module.custom_module.page.opp_list.opp_list.update_crm_note",
+					args: { name: doc.name, note: updates.note },
 					callback: (r) => {
-						const noteDoc = r.message;
-						if (!noteDoc) { frappe.show_alert({ message: "Could not load note.", indicator: "red" }); return; }
-						noteDoc.note = updates.note;
+						if (r.message) {
+							if (me.detailRecord?.notes) {
+								const nRow = me.detailRecord.notes.find((n) => String(n.name) === String(doc.name));
+								if (nRow) nRow.note = updates.note;
+							}
+							const act = (me.detailActivities || []).find((a) => a.type === "Note" && String(a.id) === String(doc.name));
+							if (act) {
+								act.rawNote = updates.note;
+								act.title = me._htmlToText(updates.note);
+							}
+							afterSave();
+						} else {
+							frappe.show_alert({ message: "Failed to update Note.", indicator: "red" });
+						}
+					},
+					error: () => {
+						// Fallback to frappe.client.set_value if custom method is unavailable
 						frappe.call({
-							method: "frappe.client.save",
-							args: { doc: noteDoc },
-							callback: (r2) => { if (r2.message) afterSave(); },
+							method: "frappe.client.set_value",
+							args: {
+								doctype: "CRM Note",
+								name: doc.name,
+								fieldname: "note",
+								value: updates.note,
+							},
+							callback: (r2) => {
+								if (r2.message) {
+									if (me.detailRecord?.notes) {
+										const nRow = me.detailRecord.notes.find((n) => String(n.name) === String(doc.name));
+										if (nRow) nRow.note = updates.note;
+									}
+									const act = (me.detailActivities || []).find((a) => a.type === "Note" && String(a.id) === String(doc.name));
+									if (act) {
+										act.rawNote = updates.note;
+										act.title = me._htmlToText(updates.note);
+									}
+									afterSave();
+								}
+							},
 							error: () => frappe.show_alert({ message: "Failed to update Note.", indicator: "red" }),
 						});
 					},
-					error: () => frappe.show_alert({ message: "Could not load note.", indicator: "red" }),
 				});
 			} else if (type === "Appointment") {
 				// participants is a child table → get + save the whole Appointment
@@ -3270,18 +4281,23 @@ class OppListPage {
 		const $actHeader = $tabs.closest(".card");
 
 		$actHeader.off("click.olTab", ".act-tab").on("click.olTab", ".act-tab", (e) => {
-			const tab = String($(e.currentTarget).data("tab") || "notes");
+			e.preventDefault();
+			e.stopPropagation();
+			const $t = $(e.currentTarget);
+			const tab = String($t.attr("data-tab") || $t.data("tab") || "notes");
 			$actHeader.find(".act-tab").removeClass("active");
-			$(e.currentTarget).addClass("active");
+			$t.addClass("active");
 			me.activeTab = tab;
 			me.applyFilter();
 		});
 
 		$filter.off("click.ol", ".act-filter").on("click.ol", ".act-filter", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
 			const $f = $(e.currentTarget);
 			$filter.find(".act-filter").css({ background: "#f1f5f9", color: "#6b7280", border: "1px solid rgba(0,0,0,0.08)" });
 			$f.css({ background: "rgba(59,126,248,0.1)", color: "#3b7ef8", border: "1px solid rgba(59,126,248,0.2)" });
-			me.activeFilter = String($f.data("filter") || "scheduled");
+			me.activeFilter = String($f.attr("data-filter") || $f.data("filter") || "scheduled");
 			me.applyFilter();
 		});
 
@@ -3294,14 +4310,18 @@ class OppListPage {
 		$filter.find(`.act-filter[data-filter="${me.activeFilter}"]`)
 			.css({ background: "rgba(59,126,248,0.1)", color: "#3b7ef8", border: "1px solid rgba(59,126,248,0.2)" });
 
-
-
 		this.applyFilter();
 	}
 
 
 	applyFilter() {
 		if (!this.activeFilter) this.activeFilter = "scheduled";
+		if (!this.tabConfig || !this.tabConfig[this.activeTab] || this.activeTab === "activity") {
+			// keep activeTab valid for form rendering
+			if (this.activeTab !== "activity" && this.activeTab !== "attachments") {
+				this.activeTab = "notes";
+			}
+		}
 		const isAttach = this.activeTab === "attachments";
 		const isNotes = this.activeTab === "notes";
 		const isActivity = this.activeTab === "activity";
@@ -3325,61 +4345,79 @@ class OppListPage {
 	}
 
 	renderBottomBtn() {
-		const cfg = this.tabConfig[this.activeTab];
+		const targetTab = (this.activeTab === "activity" || this.activeTab === "attachments") ? "notes" : this.activeTab;
+		const cfg = this.tabConfig[this.activeTab] || this.tabConfig[targetTab];
 		const $bottom = this.$content.find("#actBottom");
 		if (!cfg || !cfg.label) { $bottom.empty(); return; }
-		$bottom.html(`<button class="add-btn" type="button" data-toggle-input="${this.activeTab}"><i class="ti ${cfg.icon}"></i> ${cfg.label}</button>`);
+		$bottom.html(`<button class="add-btn" type="button" data-toggle-input="${this.escapeAttr(this.activeTab)}"><i class="ti ${cfg.icon}"></i> ${cfg.label}</button>`);
 	}
 
-	closeAllInputs() { this.$content.find(".act-input-area").addClass("hidden").hide(); }
+	closeAllInputs() {
+		this.$content.find(".act-input-area").addClass("hidden").hide().css("display", "none");
+	}
 
 	// ─── DETAIL BINDINGS ──────────────────────────────────────────
 	bindDetailActions() {
-		// this.$content.off("click.olD");
 		this.$content.off("click.olD").off("input.olD").off("keyup.olD").off("change.olD");
+		this.$content.off("click.olDToggle");
 
-		this.$content.on("click.olD", ".ol-back-btn", () => frappe.set_route("opp-list"));
+		// Clean up any rogue global document listeners that may have been bound
+		$(document).off("click.olD", "[data-toggle-input]");
+		$(document).off("click.olDToggle");
 
-		this.$content.on("click.olD", "[data-toggle-input]", (e) => {
+		this.$content.on("click.olD", ".ol-back-btn", (e) => {
+			e.preventDefault();
+			frappe.set_route("opp-list");
+		});
+
+		this.$content.on("click.olDToggle", ".add-btn, [data-toggle-input]", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
 			const me = this;
-			const tab = String($(e.currentTarget).data("toggleInput") || "");
-			const cfg = this.tabConfig[tab]; if (!cfg?.inputId) return;
-			const $el = this.$content.find(`#${cfg.inputId}`);
-			const open = $el.is(":visible");
-			this.closeAllInputs();
-			if (!open) {
-				$el.removeClass("hidden").show();
-				$el.find("textarea,input:not([readonly])").first().focus();
+			const $btn = $(e.currentTarget).closest(".add-btn, [data-toggle-input]");
+			let tab = String($btn.attr("data-toggle-input") || $btn.data("toggleInput") || me.activeTab || "notes").toLowerCase().trim();
+			if (tab === "activity" || tab === "attachments") tab = "notes";
+			const cfg = me.tabConfig[tab] || me.tabConfig[me.activeTab] || me.tabConfig["notes"];
+			if (!cfg?.inputId) return;
+			const $el = me.$content.find(`#${cfg.inputId}`);
+			if (!$el.length) return;
+
+			const isCurrentlyOpen = $el.is(":visible") && !$el.hasClass("hidden") && $el.css("display") !== "none";
+			me.closeAllInputs();
+			if (!isCurrentlyOpen) {
+				$el.removeClass("hidden").show().css("display", "block");
+				setTimeout(() => {
+					$el.find("textarea,input:not([readonly])").first().focus();
+				}, 50);
 
 				// Pre-fill call form with record data
-
 				if (tab === "calls") {
-					const record = this.detailRecord || this.selectedRecord;
+					const record = me.detailRecord || me.selectedRecord || {};
 					const today = new Date().toISOString().split("T")[0];
 					const now = new Date().toTimeString().slice(0, 5);
-					this.$content.find("#callDescription").val("");
-					this.$content.find("#callStatus").val("Scheduled");
+					me.$content.find("#callDescription").val("");
+					me.$content.find("#callStatus").val("Scheduled");
 
-					if (!this.$content.find("#callStartDate").val())
-						this.$content.find("#callStartDate").val(today);
-					if (!this.$content.find("#callStartTime").val())
-						this.$content.find("#callStartTime").val(now);
-					if (!this.$content.find("#callEndDate").val())
-						this.$content.find("#callEndDate").val(today);
+					if (!me.$content.find("#callStartDate").val())
+						me.$content.find("#callStartDate").val(today);
+					if (!me.$content.find("#callStartTime").val())
+						me.$content.find("#callStartTime").val(now);
+					if (!me.$content.find("#callEndDate").val())
+						me.$content.find("#callEndDate").val(today);
 
 					// Customer name
 					const custName = record?.party_name || record?.customer_name ||
-						this.selectedRecord?.party || "";
-					this.$content.find("#callRelatedTo").val(custName);
+						me.selectedRecord?.party || "";
+					me.$content.find("#callRelatedTo").val(custName);
 
-					// Salesperson — get from grid input
-					const spName = this.$content.find("#olSalesperson").val().trim() ||
-						record?.sales_person_name || record?.sales_person || "";
-					this.$content.find("#callSalesTeam").val(spName);
+					// Salesperson — get from grid input safely
+					const spInputVal = String(me.$content.find("#olSalesperson").val() || "").trim();
+					const spName = spInputVal || record?.sales_person_name || record?.sales_person || "";
+					me.$content.find("#callSalesTeam").val(spName);
 
 					// Fetch SP email + mobile from Sales Person → Employee chain
 					// Store on instance for use in save
-					this._callSP = { name: spName, email: "", mobile: "" };
+					me._callSP = { name: spName, email: "", mobile: "" };
 					if (spName) {
 						frappe.call({
 							method: "frappe.client.get_list",
@@ -3397,8 +4435,8 @@ class OppListPage {
 									args: { doctype: "Employee", name: sp.employee },
 									callback: (r2) => {
 										const emp = r2.message || {};
-										this._callSP.email = emp.company_email || emp.personal_email || "";
-										this._callSP.mobile = emp.cell_number || emp.mobile_no || "";
+										me._callSP.email = emp.company_email || emp.personal_email || "";
+										me._callSP.mobile = emp.cell_number || emp.mobile_no || "";
 									}
 								});
 							}
@@ -3406,138 +4444,196 @@ class OppListPage {
 					}
 				}
 
+				if (tab === "tasks" && !me.$content.find("#taskDescHost").data("built")) {
+					try {
+						me._taskDescCtrl = frappe.ui.form.make_control({
+							parent: me.$content.find("#taskDescHost").get(0),
+							df: { fieldname: "ol_task_desc", fieldtype: "Text Editor", label: "" },
+							render_input: true,
+						});
+						me.$content.find("#taskDescHost").data("built", true);
+					} catch (err) {
+						console.warn("Could not build Text Editor for task:", err);
+					}
 
-				if (tab === "tasks" && !this.$content.find("#taskDescHost").data("built")) {
-					this._taskDescCtrl = frappe.ui.form.make_control({
-						parent: this.$content.find("#taskDescHost").get(0),
-						df: { fieldname: "ol_task_desc", fieldtype: "Text Editor", label: "" },
-						render_input: true,
-					});
-					this.$content.find("#taskDescHost").data("built", true);
-
-					me._buildParticipantsPicker({
-						triggerSel: "#taskAssignTrigger",
-						menuSel: "#taskAssignMenu",
-						labelSel: "#taskAssignLabel",
-						chipsSel: "#taskAssignChips",
-						preselected: [],
-						ns: "olTaskAssign",
-					});
+					try {
+						const currentSel = me.$content.find("#taskAssignMenu").data("selected") ? [...me.$content.find("#taskAssignMenu").data("selected")] : [];
+						me._buildParticipantsPicker({
+							triggerSel: "#taskAssignTrigger",
+							menuSel: "#taskAssignMenu",
+							labelSel: "#taskAssignLabel",
+							chipsSel: "#taskAssignChips",
+							preselected: currentSel,
+							ns: "olTaskAssign",
+							entityLabel: "user",
+						});
+					} catch (err) {
+						console.warn("Could not build task participants picker:", err);
+					}
 				}
 
-
 				if (tab === "appointments") {
-					const record = this.detailRecord || this.selectedRecord;
+					const record = me.detailRecord || me.selectedRecord || {};
 
 					// Pre-fill customer name
 					const custName = record?.party_name || record?.customer_name ||
-						this.selectedRecord?.party || "";
-					this.$content.find("#apptCustomerName").val(custName);
+						me.selectedRecord?.party || "";
+					me.$content.find("#apptCustomerName").val(custName);
 
 					// Pre-fill scheduled time with next hour
 					const now = new Date();
 					now.setHours(now.getHours() + 1, 0, 0, 0);
 					const pad = n => String(n).padStart(2, "0");
 					const dt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`;
-					if (!this.$content.find("#apptScheduledTime").val())
-						this.$content.find("#apptScheduledTime").val(dt);
+					if (!me.$content.find("#apptScheduledTime").val())
+						me.$content.find("#apptScheduledTime").val(dt);
 
 					// Try to pre-fill contact email/phone from detailContacts
 					const contact = (me._detailContacts || [])[0];
 					if (contact) {
-						if (!this.$content.find("#apptCustomerEmail").val())
-							this.$content.find("#apptCustomerEmail").val(contact.email || "");
-						if (!this.$content.find("#apptCustomerPhone").val())
-							this.$content.find("#apptCustomerPhone").val(contact.phone || "");
+						if (!me.$content.find("#apptCustomerEmail").val())
+							me.$content.find("#apptCustomerEmail").val(contact.email || "");
+						if (!me.$content.find("#apptCustomerPhone").val())
+							me.$content.find("#apptCustomerPhone").val(contact.phone || "");
 					}
 
-
-					// Participants checkbox-dropdown (mirrors Task assign picker)
-					// const $partMenu = this.$content.find("#apptPartMenu");
-					// this.$content.off("click.olAppt", "#apptPartTrigger").on("click.olAppt", "#apptPartTrigger", (ev) => {
-					// 	ev.stopPropagation();
-					// 	const open = $partMenu.is(":visible");
-					// 	$partMenu.toggle(!open);
-					// 	if (!open && !$partMenu.data("loaded")) {
-					// 		frappe.call({
-					// 			method: "frappe.client.get_list",
-					// 			args: { doctype: "User", fields: ["name", "full_name"], filters: { enabled: 1, user_type: "System User" }, limit_page_length: 0, order_by: "full_name asc" },
-					// 			callback: (r) => {
-					// 				const rows = (r.message || []).filter(u => !["Administrator", "Guest"].includes(u.name));
-					// 				$partMenu.html(rows.map(u => `
-					// 					<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
-					// 						<input type="checkbox" class="ol-appt-part" value="${this.escapeAttr(u.name)}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-					// 						<span>${this.escapeAttr(u.full_name ? u.full_name + " (" + u.name + ")" : u.name)}</span>
-					// 					</label>`).join("")).data("loaded", true);
-					// 			},
-					// 		});
-					// 	}
-					// });
-
-					me._buildParticipantsPicker({
-						triggerSel: "#apptPartTrigger",
-						menuSel: "#apptPartMenu",
-						labelSel: "#apptPartLabel",
-						chipsSel: "#apptPartChips",
-						preselected: [],
-						ns: "olApptPart",
-					});
-					this.$content.off("change.olAppt", ".ol-appt-part").on("change.olAppt", ".ol-appt-part", () => {
-						const n = this.$content.find(".ol-appt-part:checked").length;
-						this.$content.find("#apptPartLabel")
+					try {
+						me._buildParticipantsPicker({
+							triggerSel: "#apptPartTrigger",
+							menuSel: "#apptPartMenu",
+							labelSel: "#apptPartLabel",
+							chipsSel: "#apptPartChips",
+							preselected: [],
+							ns: "olApptPart",
+						});
+					} catch (err) {
+						console.warn("Could not build appt participants picker:", err);
+					}
+					me.$content.off("change.olAppt", ".ol-appt-part").on("change.olAppt", ".ol-appt-part", () => {
+						const n = me.$content.find(".ol-appt-part:checked").length;
+						me.$content.find("#apptPartLabel")
 							.text(n ? `${n} participant(s) selected` : "Select participants…")
 							.css("color", n ? "#111827" : "#9ca3af");
 					});
-					this.$content.off("click.olApptHide").on("click.olApptHide", (ev) => {
-						if (!$(ev.target).closest("#apptPartWrap").length) this.$content.find("#apptPartMenu").hide();
-
+					me.$content.off("click.olApptHide").on("click.olApptHide", (ev) => {
+						if (!$(ev.target).closest("#apptPartWrap").length) me.$content.find("#apptPartMenu").hide();
 					});
 				}
 			}
 		});
 
 		this.$content.on("click.olD", "[data-close-tab]", (e) => {
-			const tab = String($(e.currentTarget).data("closeTab") || "");
-			const cfg = this.tabConfig[tab]; if (cfg?.inputId) this.$content.find(`#${cfg.inputId}`).addClass("hidden").hide();
+			e.preventDefault();
+			e.stopPropagation();
+			const tab = String($(e.currentTarget).attr("data-close-tab") || $(e.currentTarget).data("closeTab") || "");
+			const cfg = this.tabConfig[tab];
+			if (cfg?.inputId) {
+				this.$content.find(`#${cfg.inputId}`).addClass("hidden").hide().css("display", "none");
+			} else {
+				this.closeAllInputs();
+			}
 		});
 
 		// ── Save Note → CRM Note ────────────────────────────────
 		this.$content.on("click.olD", "[data-action='save-note']", () => {
 			const me = this;
-			const record = me.detailRecord || me.selectedRecord;
+			const oppName = me.detailRecord?.name || me.selectedRecord?.id || me.selectedRecord?.name || "";
 			const $note = me.$content.find("#noteText");
 			const txt = ($note.val() || "").trim();
-			const txtHtml = txt.replace(/\n/g, "<br>");
 			if (!txt) return;
+			if (!oppName) {
+				frappe.show_alert({ message: "Opportunity record not loaded.", indicator: "red" });
+				return;
+			}
+
+			const onNoteSaved = (noteDoc) => {
+				if (!noteDoc) return;
+				const realDoc = {
+					name: noteDoc.name,
+					note: noteDoc.note || txt,
+					added_by: noteDoc.added_by || frappe.session.user,
+					added_on: noteDoc.added_on || frappe.datetime.now_datetime(),
+					doctype: "CRM Note",
+					parent: oppName,
+					parenttype: "Opportunity",
+					parentfield: "notes"
+				};
+				if (me.detailRecord) {
+					me.detailRecord.notes = me.detailRecord.notes || [];
+					me.detailRecord.notes = me.detailRecord.notes.filter(n => String(n.name) !== String(realDoc.name));
+					me.detailRecord.notes.unshift(realDoc);
+				}
+				me.detailActivities = (me.detailActivities || []).filter(a => !(a.type === "Note" && String(a.id) === String(realDoc.name)));
+				me.detailActivities.unshift({
+					id: realDoc.name,
+					title: me._htmlToText(realDoc.note || txt),
+					rawNote: realDoc.note || txt,
+					type: "Note",
+					tab: "notes",
+					owner: realDoc.added_by || frappe.session.user,
+					created: "Just now",
+					status: "completed",
+					meta: ""
+				});
+				me.injectDetailActivities();
+				frappe.show_alert({ message: "Note saved!", indicator: "green" });
+				$note.val("");
+				me.$content.find("#inputNotes").addClass("hidden").hide();
+				me.applyFilter();
+			};
+
 			frappe.call({
-				method: "frappe.client.insert",
-				args: {
-					doc: {
-						doctype: "CRM Note",
-						note: txt,
-						added_by: frappe.session.user,
-						added_on: frappe.datetime.now_datetime(),
-						parenttype: "Opportunity",
-						parentfield: "notes",
-						parent: record?.name || "",
-					}
-				},
+				method: "renewal_module.custom_module.page.opp_list.opp_list.add_crm_note",
+				args: { parent: oppName, note: txt },
 				callback: (r) => {
 					if (r.message) {
-						me.detailActivities.unshift({
-							id: r.message.name, title: txt, type: "Note",
-							tab: "notes", owner: frappe.session.user,
-							created: "Just now", status: "completed", meta: ""
-						});
-						me.injectDetailActivities();
-						frappe.show_alert({ message: "Note saved!", indicator: "green" });
+						onNoteSaved(r.message);
+					} else {
+						fallbackInsert();
 					}
-					$note.val("");
-					me.$content.find("#inputNotes").addClass("hidden").hide();
-					me.applyFilter();
 				},
-				error: () => frappe.show_alert({ message: "Failed to save note.", indicator: "red" })
+				error: () => fallbackInsert()
 			});
+
+			function fallbackInsert() {
+				frappe.call({
+					method: "frappe.client.insert",
+					args: {
+						doc: {
+							doctype: "CRM Note",
+							note: txt,
+							added_by: frappe.session.user,
+							added_on: frappe.datetime.now_datetime(),
+							parenttype: "Opportunity",
+							parentfield: "notes",
+							parent: oppName,
+						}
+					},
+					callback: (r) => {
+						if (r.message) {
+							let noteDoc = null;
+							if (r.message.doctype === "Opportunity" && Array.isArray(r.message.notes)) {
+								me.detailRecord = r.message;
+								noteDoc = r.message.notes.slice().reverse().find(n => (n.note === txt || n.note === txt.replace(/\n/g, "<br>"))) || r.message.notes[r.message.notes.length - 1];
+							} else if (r.message.doctype === "CRM Note" || r.message.note !== undefined) {
+								noteDoc = r.message;
+							}
+							if (noteDoc) {
+								onNoteSaved(noteDoc);
+							} else {
+								me.fetchDetailActivities(oppName).then(() => {
+									me.injectDetailActivities();
+									frappe.show_alert({ message: "Note saved!", indicator: "green" });
+								});
+								$note.val("");
+								me.$content.find("#inputNotes").addClass("hidden").hide();
+								me.applyFilter();
+							}
+						}
+					},
+					error: () => frappe.show_alert({ message: "Failed to save note.", indicator: "red" })
+				});
+			}
 		});
 
 		// ── Save Call → Call List ───────────────────────────────
@@ -3687,40 +4783,8 @@ class OppListPage {
 		});
 
 
-		// Task: open the form → load users into the multiselect + build editor
-		this.$content.on("click.olD", "[data-toggle-input='tasks'], #inputTasks", () => { });  // placeholder so the existing toggle still works
-
-		// Task: toggle assign-user dropdown
-		this.$content.on("click.olD", "#taskAssignTrigger", (e) => {
-			e.stopPropagation();
-			const $menu = this.$content.find("#taskAssignMenu");
-			const open = $menu.is(":visible");
-			$menu.toggle(!open);
-			if (!open && !$menu.data("loaded")) {
-				frappe.call({
-					method: "renewal_module.custom_module.page.opp_list.opp_list.get_system_users",
-					args: { system_users_only: false },
-					callback: (r) => {
-						const rows = r.message || [];
-						$menu.html(rows.map(u => `
-							<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
-								<input type="checkbox" class="ol-task-user" value="${this.escapeAttr(u.name)}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-								<span>${this.escapeAttr(u.full_name ? u.full_name + " (" + u.name + ")" : u.name)}</span>
-							</label>`).join("")).data("loaded", true);
-					},
-				});
-			}
-		});
-
-		// Task: update the assign label as users are checked
-		this.$content.on("change.olD", ".ol-task-user", () => {
-			const n = this.$content.find(".ol-task-user:checked").length;
-			const $lbl = this.$content.find("#taskAssignLabel");
-			$lbl.text(n ? `${n} user(s) selected` : "Select users…").css("color", n ? "#111827" : "#9ca3af");
-		});
-
 		// Task: close assign menu on outside click
-		this.$content.on("click.olD", (e) => {
+		this.$content.off("click.olTaskAssignMenu").on("click.olTaskAssignMenu", (e) => {
 			if (!$(e.target).closest("#taskAssignWrap").length) this.$content.find("#taskAssignMenu").hide();
 		});
 
@@ -3901,7 +4965,7 @@ class OppListPage {
 			() => this.$content.find("#olDetailMetaSaveBar").css("display", "flex")
 		);
 
-		$(document).off("click.olD").on("click.olD", (e) => {
+		$(document).off("click.olOutsideDropdowns").on("click.olOutsideDropdowns", (e) => {
 			// Close create dropdown when clicking outside
 			const createWrap = this.$content.find("#olCreateWrap").get(0);
 			if (!createWrap || !createWrap.contains(e.target)) this.$content.find("#olCreateDropdown").removeClass("open");
@@ -3973,9 +5037,12 @@ class OppListPage {
 			return u ? u.label : id;
 		};
 
+		const entity = opts.entityLabel || "participant";
+		const defaultLabel = opts.defaultLabel || `Search & select ${entity}s…`;
+
 		const renderChips = () => {
 			if (!$chips.length) return;
-			if (!selected.size) { $chips.html(`<span style="font-size:11px;color:#9ca3af;">No participants selected</span>`); }
+			if (!selected.size) { $chips.html(`<span style="font-size:11px;color:#9ca3af;">No ${entity}s selected</span>`); }
 			else {
 				$chips.html([...selected].map(id => `
 					<span style="display:inline-flex;align-items:center;gap:5px;background:rgba(59,126,248,0.1);color:#3b7ef8;font-size:11px;font-weight:600;padding:3px 8px;border-radius:14px;margin:2px 4px 2px 0;">
@@ -3987,7 +5054,7 @@ class OppListPage {
 
 		const updateLabel = () => {
 			const n = selected.size;
-			$label.text(n ? `${n} participant(s) selected` : "Search & select participants…")
+			$label.text(n ? `${n} ${entity}(s) selected` : defaultLabel)
 				.css("color", n ? "#111827" : "#9ca3af");
 		};
 
@@ -4001,7 +5068,7 @@ class OppListPage {
 					<span>${me.escapeAttr(u.label)} <span style="color:#9ca3af;">(${me.escapeAttr(u.email)})</span></span>
 				</label>`).join("");
 			$menu.html(`
-				<div style="position:sticky;top:0;background:#fff;padding:4px 4px 8px;">
+				<div style="position:sticky;top:0;background:#fff;padding:4px 4px 8px;z-index:2;">
 					<input type="text" class="${ns}-search ol-field-input" placeholder="Search users…" style="height:32px;font-size:12px;">
 				</div>
 				<div class="${ns}-list">${list || `<div style="padding:10px;color:#9ca3af;font-size:12px;">No users found</div>`}</div>`);
@@ -4012,7 +5079,12 @@ class OppListPage {
 			ev.stopPropagation();
 			const open = $menu.is(":visible");
 			$menu.toggle(!open);
-			if (!open) loadUsers().then(() => { renderMenu(""); });
+			if (!open) {
+				loadUsers().then(() => {
+					renderMenu("");
+					setTimeout(() => $menu.find("." + ns + "-search").focus(), 50);
+				});
+			}
 		});
 
 		// search (delegated)
@@ -4059,20 +5131,34 @@ class OppListPage {
 
 
 
-	openDetailItemPopup(type) {
+	openDetailItemPopup(type, replaceIdx = null) {
 		const me = this;
-		const isRenewal = type !== "new";
-		const title = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
-		const icon = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
-		const iconColor = type === "new" ? "#3b7ef8" : type === "renewal" ? "#16a34a" : "#d97706";
+		const isRenewalOnly = type === "renewal" || type === "additional";
+		const isUpgrade = type === "upgrade";
+		let upgradeStep = isUpgrade ? 1 : 0;
+		let selectedUpgradeRenewal = null;
+
+		if (isUpgrade && Number.isFinite(replaceIdx) && me.detailItems && me.detailItems[replaceIdx]?.renewId) {
+			selectedUpgradeRenewal = {
+				id: -1,
+				renewId: me.detailItems[replaceIdx].renewId,
+				product_name: me.detailItems[replaceIdx].name,
+				name: me.detailItems[replaceIdx].name,
+				qty: me.detailItems[replaceIdx].qty || 1,
+				bp: me.detailItems[replaceIdx].bp || 0,
+				start_date: me.detailItems[replaceIdx].start_date || "",
+				end_date: me.detailItems[replaceIdx].end_date || "",
+			};
+			upgradeStep = 2;
+		}
+
+		const isRenewalView = () => isRenewalOnly || (isUpgrade && upgradeStep === 1);
 
 		const loadAndOpen = (catalogue, renewals) => {
-			const data = isRenewal ? renewals : catalogue;
 			const selected = new Set();
 			const groups = [...new Set(catalogue.map(i => i.group).filter(Boolean))].sort();
 			const brands = [...new Set(catalogue.map(i => i.brand).filter(g => g && g !== "—"))].sort();
 			const toNum = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
-			// a number matches an item if: (n in 1..5 → years==n OR months==n) ; (n>5 → months==n only)
 			const periodMatch = (i, n) => {
 				const y = toNum(i.years), m = toNum(i.months);
 				return n <= 5 ? (y === n || m === n) : (m === n);
@@ -4080,8 +5166,7 @@ class OppListPage {
 			const tenures = [...new Set(catalogue.map(i => i.tenure).filter(Boolean))].sort();
 			const periodNums = [...new Set(catalogue.flatMap(i => [toNum(i.years), toNum(i.months)]).filter(n => n !== null))].sort((a, b) => a - b);
 			const selTenures = new Set();
-			const selPeriods = new Set();   // holds numbers as strings
-
+			const selPeriods = new Set();
 
 			const groupOpts = groups.map(g => `<option value="${me.escapeAttr(g)}">${me.escapeAttr(g)}</option>`).join("");
 			const brandOpts = brands.map(b => `<option value="${me.escapeAttr(b)}">${me.escapeAttr(b)}</option>`).join("");
@@ -4106,21 +5191,21 @@ class OppListPage {
 				: `<div style="padding:8px 10px;font-size:11px;color:#9ca3af;">No values</div>`;
 
 			const renderGrid = (filtered) => {
-				if (!isRenewal) {
+				if (!isRenewalView()) {
 					return filtered.length
 						? filtered.map(item => `
 							<div class="ol-item-card ${selected.has(item.id) ? "selected" : ""}" data-iid="${item.id}"
 								style="cursor:pointer;display:flex;align-items:center;gap:16px;width:100%;
-									padding:12px 18px;border:1.5px solid ${selected.has(item.id) ? "#3b7ef8" : "rgba(0,0,0,0.08)"};
-									border-radius:10px;background:${selected.has(item.id) ? "rgba(59,126,248,0.04)" : "#fff"};
+									padding:12px 18px;border:1.5px solid ${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "rgba(0,0,0,0.08)"};
+									border-radius:10px;background:${selected.has(item.id) ? (isUpgrade ? "rgba(139,92,246,0.06)" : "rgba(59,126,248,0.04)") : "#fff"};
 									transition:all .12s;box-sizing:border-box;">
 								<div class="ol-item-card-check" style="width:20px;height:20px;border-radius:5px;flex-shrink:0;position:static;opacity:1;
-									border:1.5px solid ${selected.has(item.id) ? "#3b7ef8" : "rgba(0,0,0,0.2)"};
-									background:${selected.has(item.id) ? "#3b7ef8" : "transparent"};
+									border:1.5px solid ${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "rgba(0,0,0,0.2)"};
+									background:${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "transparent"};
 									display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;">
 									${selected.has(item.id) ? '<i class="ti ti-check"></i>' : ""}
 								</div>
-								<div style="width:38px;height:38px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:#3b7ef8;border:2px solid ${selected.has(item.id) ? "#2563eb" : "rgba(59,126,248,0.25)"};transition:all .12s;">
+								<div style="width:38px;height:38px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};border:2px solid ${selected.has(item.id) ? (isUpgrade ? "#7c3aed" : "#2563eb") : "rgba(59,126,248,0.25)"};transition:all .12s;">
 									<span style="font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#fff;">${me.escapeAttr((item.name || "?").substring(0, 2).toUpperCase())}</span>
 								</div>
 								<div style="flex:1;min-width:0;">
@@ -4146,8 +5231,8 @@ class OppListPage {
 					</tr></thead>
 					<tbody>${filtered.map(item => `
 						<tr data-rid="${item.id}" class="${selected.has(item.id) ? "ol-r-selected" : ""}" style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
-							<td style="padding:12px;"><input type="checkbox" ${selected.has(item.id) ? "checked" : ""} style="accent-color:#3b7ef8;width:15px;height:15px;cursor:pointer;"></td>
-							<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:#3b7ef8;font-family:Syne,sans-serif;">${me.escapeAttr(item.renewId || item.name)}</span></td>
+							<td style="padding:12px;"><input type="${(isUpgrade && upgradeStep === 1) ? "radio" : "checkbox"}" name="olDIRenewalSelect" ${selected.has(item.id) ? "checked" : ""} style="accent-color:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};width:15px;height:15px;cursor:pointer;"></td>
+							<td style="padding:12px;"><span style="font-size:12px;font-weight:700;color:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};font-family:Syne,sans-serif;">${me.escapeAttr(item.renewId || item.name)}</span></td>
 							<td style="padding:12px;"><span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name || item.name)}</span></td>
 							<td style="padding:12px;"><span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;"><i class="ti ti-calendar-due" style="font-size:11px;"></i>${item.end_date || "—"}</span></td>
 						</tr>`).join("")}
@@ -4161,12 +5246,12 @@ class OppListPage {
 					<div style="background:#fff;border-radius:16px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
 						<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:flex-start;justify-content:space-between;">
 							<div>
-								<div style="font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${icon}" style="color:${iconColor};"></i>${title}</div>
-								<div style="font-size:11px;color:#9ca3af;margin-top:3px;">${isRenewal ? "Select from customer renewals" : "Search and select from item catalogue"}</div>
+								<div id="olDIPopupTitle" style="font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"></div>
+								<div id="olDIPopupSub" style="font-size:11px;color:#9ca3af;margin-top:3px;"></div>
 							</div>
-							<button id="olDIPopupClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
+							<button id="olDIPopupClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 						</div>
-						<div style="display:flex;gap:8px;padding:10px 22px;border-bottom:1px solid rgba(0,0,0,0.08);background:#f8fafc;flex-wrap:wrap;">
+						<div id="olDIToolbar" style="display:flex;gap:8px;padding:10px 22px;border-bottom:1px solid rgba(0,0,0,0.08);background:#f8fafc;flex-wrap:wrap;">
 							<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:6px;padding:0 10px;height:32px;">
 								<i class="ti ti-search" style="font-size:14px;color:#9ca3af;flex-shrink:0;"></i>
 								<input id="olDISearch" placeholder="Search..." style="flex:1;border:none;background:transparent;outline:none;font-family:'DM Sans',sans-serif;font-size:12px;color:#111827;">
@@ -4190,15 +5275,14 @@ class OppListPage {
 								</button>
 								<div class="ol-di-multi-menu" data-mf-menu="period" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:160px;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;">${periodChecks}</div>
 							</div>
-
-
 						</div>
 						<div id="olDIItemBody" style="flex:1;overflow-y:auto;padding:16px 22px;"></div>
 						<div style="padding:14px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
 							<span id="olDISelCount" style="font-size:12px;font-weight:500;color:#6b7280;">0 items selected</span>
 							<div style="display:flex;gap:8px;">
+								<button id="olDIBack" style="display:none;padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;"><i class="ti ti-arrow-left" style="margin-right:4px;"></i> Back</button>
 								<button id="olDICancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;">Cancel</button>
-								<button id="olDIConfirm" style="padding:8px 20px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;"><i class="ti ti-check" style="margin-right:4px;"></i> Add Selected</button>
+								<button id="olDIConfirm" style="padding:8px 20px;border-radius:6px;border:none;background:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};color:#fff;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;"></button>
 							</div>
 						</div>
 					</div>
@@ -4206,46 +5290,115 @@ class OppListPage {
 
 			$("body").append($overlay);
 			const $body = $overlay.find("#olDIItemBody");
-			const updateSel = () => $overlay.find("#olDISelCount").text(selected.size + " item(s) selected");
+
+			const updateModalHeader = () => {
+				if (isUpgrade) {
+					if (upgradeStep === 1) {
+						$overlay.find("#olDIPopupTitle").html('<i class="ti ti-circle-arrow-up" style="color:#8b5cf6;"></i> Upgrade Item - Select Renewal');
+						$overlay.find("#olDIPopupSub").text("Step 1 of 2: Select the existing renewal contract to upgrade");
+						$overlay.find("#olDIGroup, #olDIBrand, .ol-di-multi").hide();
+						$overlay.find("#olDISearch").val("").attr("placeholder", "Search renewals by ID or product...");
+						$overlay.find("#olDIConfirm").html('<i class="ti ti-arrow-right" style="margin-right:4px;"></i> Next: Select Product').css("background", "#8b5cf6");
+						$overlay.find("#olDIBack").hide();
+					} else {
+						$overlay.find("#olDIPopupTitle").html('<i class="ti ti-circle-arrow-up" style="color:#8b5cf6;"></i> Upgrade Item - Select New Product');
+						$overlay.find("#olDIPopupSub").text(`Step 2 of 2: Upgrading from ${selectedUpgradeRenewal?.product_name || selectedUpgradeRenewal?.name || "renewal"} (Renewal ID: ${selectedUpgradeRenewal?.renewId || "—"})`);
+						$overlay.find("#olDIGroup, #olDIBrand, .ol-di-multi").show();
+						$overlay.find("#olDISearch").val("").attr("placeholder", "Search item name or code to upgrade to...");
+						$overlay.find("#olDIConfirm").html('<i class="ti ti-check" style="margin-right:4px;"></i> Add Upgraded Item').css("background", "#8b5cf6");
+						$overlay.find("#olDIBack").show();
+					}
+				} else {
+					const title = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
+					const icon = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
+					const iconColor = type === "new" ? "#3b7ef8" : type === "renewal" ? "#16a34a" : "#d97706";
+					$overlay.find("#olDIPopupTitle").html(`<i class="ti ${icon}" style="color:${iconColor};"></i> ${title}`);
+					$overlay.find("#olDIPopupSub").text(isRenewalView() ? "Select from customer renewals" : "Search and select from item catalogue");
+					if (isRenewalView()) {
+						$overlay.find("#olDIGroup, #olDIBrand, .ol-di-multi").hide();
+						$overlay.find("#olDISearch").attr("placeholder", "Search renewals...");
+					} else {
+						$overlay.find("#olDIGroup, #olDIBrand, .ol-di-multi").show();
+						$overlay.find("#olDISearch").attr("placeholder", "Search item name or code...");
+					}
+					$overlay.find("#olDIConfirm").html('<i class="ti ti-check" style="margin-right:4px;"></i> Add Selected').css("background", iconColor);
+					$overlay.find("#olDIBack").hide();
+				}
+			};
+
+			const updateSel = () => {
+				const noun = (isUpgrade && upgradeStep === 1) ? "renewal(s)" : "item(s)";
+				$overlay.find("#olDISelCount").text(selected.size + ` ${noun} selected`);
+			};
 
 			const renderBody = () => {
+				const currentData = isRenewalView() ? renewals : catalogue;
 				const q = ($overlay.find("#olDISearch").val() || "").toLowerCase();
 				const group = $overlay.find("#olDIGroup").val();
 				const brand = $overlay.find("#olDIBrand").val();
-				const filtered = data.filter((i) =>
-					(!q || (i.name || "").toLowerCase().includes(q) || (i.code || "").toLowerCase().includes(q)) &&
-					(!group || i.group === group) &&
-					(!brand || i.brand === brand) &&
-					(!selTenures.size || selTenures.has(i.tenure)) &&
-					(!selPeriods.size || [...selPeriods].some(n => periodMatch(i, parseInt(n, 10))))
-				);
-				if (!isRenewal) $body.css({ display: "flex", "flex-direction": "column", gap: "8px", "grid-template-columns": "" });
+				const filtered = currentData.filter((i) => {
+					if (isRenewalView()) {
+						return !q || (i.name || "").toLowerCase().includes(q) ||
+							(i.renewId || "").toLowerCase().includes(q) ||
+							(i.product_name || "").toLowerCase().includes(q);
+					}
+					return (!q || (i.name || "").toLowerCase().includes(q) || (i.code || "").toLowerCase().includes(q)) &&
+						(!group || i.group === group) &&
+						(!brand || i.brand === brand) &&
+						(!selTenures.size || selTenures.has(i.tenure)) &&
+						(!selPeriods.size || [...selPeriods].some(n => periodMatch(i, parseInt(n, 10))));
+				});
+
+				if (!isRenewalView()) $body.css({ display: "flex", "flex-direction": "column", gap: "8px", "grid-template-columns": "" });
 				else $body.css({ display: "block" });
 				$body.html(renderGrid(filtered));
 
 				$body.find(".ol-item-card").off("click").on("click", function () {
 					const id = parseInt($(this).data("iid"));
-					selected.has(id) ? selected.delete(id) : selected.add(id);
+					if (isUpgrade && upgradeStep === 2) {
+						selected.clear();
+						selected.add(id);
+					} else {
+						selected.has(id) ? selected.delete(id) : selected.add(id);
+					}
 					updateSel();
 					renderBody();
 				});
 				$body.find("[data-rid]").off("click").on("click", function (e) {
 					if ($(e.target).is("input")) return;
 					const id = parseInt($(this).data("rid"));
-					selected.has(id) ? selected.delete(id) : selected.add(id);
-					$(this).toggleClass("ol-r-selected", selected.has(id));
-					$(this).find("input[type=checkbox]").prop("checked", selected.has(id));
+					if (isUpgrade && upgradeStep === 1) {
+						selected.clear();
+						selected.add(id);
+					} else {
+						selected.has(id) ? selected.delete(id) : selected.add(id);
+					}
+					$(this).closest("tbody").find("tr").removeClass("ol-r-selected");
+					$(this).closest("tbody").find("input[type=checkbox], input[type=radio]").prop("checked", false);
+					if (selected.has(id)) {
+						$(this).addClass("ol-r-selected");
+						$(this).find("input").prop("checked", true);
+					}
 					updateSel();
 				});
-				$body.find("input[type=checkbox]").off("change").on("change", function () {
+				$body.find("input[type=checkbox], input[type=radio]").off("change").on("change", function () {
 					const id = parseInt($(this).closest("[data-rid]").data("rid"));
-					$(this).prop("checked") ? selected.add(id) : selected.delete(id);
-					$(this).closest("[data-rid]").toggleClass("ol-r-selected", selected.has(id));
+					if (isUpgrade && upgradeStep === 1) {
+						selected.clear();
+						if (this.checked) selected.add(id);
+					} else {
+						this.checked ? selected.add(id) : selected.delete(id);
+					}
+					$(this).closest("tbody").find("tr").removeClass("ol-r-selected");
+					if (selected.has(id)) $(this).closest("[data-rid]").addClass("ol-r-selected");
 					updateSel();
 				});
 			};
 
+			updateModalHeader();
+			updateSel();
 			renderBody();
+
 			$overlay.on("input change", "#olDISearch, #olDIGroup, #olDIBrand", renderBody);
 
 			$overlay.on("click", "[data-mf-trigger]", function (e) {
@@ -4273,8 +5426,95 @@ class OppListPage {
 			$overlay.on("click", "#olDIPopupClose, #olDICancel", closeIt);
 			$overlay.on("click", (e) => { if ($(e.target).is($overlay)) closeIt(); });
 
+			$overlay.on("click", "#olDIBack", () => {
+				if (isUpgrade && upgradeStep === 2) {
+					upgradeStep = 1;
+					selected.clear();
+					if (selectedUpgradeRenewal && selectedUpgradeRenewal.id !== -1) {
+						selected.add(selectedUpgradeRenewal.id);
+					}
+					$overlay.find("#olDISearch").val("");
+					updateModalHeader();
+					updateSel();
+					renderBody();
+				}
+			});
+
 			$overlay.on("click", "#olDIConfirm", async () => {
-				const rows = data.filter((i) => selected.has(i.id));
+				if (isUpgrade && upgradeStep === 1) {
+					if (!selected.size) {
+						frappe.show_alert({ message: "Please select a renewal to upgrade", indicator: "orange" });
+						return;
+					}
+					const renewalId = selected.values().next().value;
+					selectedUpgradeRenewal = renewals.find((r) => r.id === renewalId);
+					if (!selectedUpgradeRenewal) return;
+					upgradeStep = 2;
+					selected.clear();
+					$overlay.find("#olDISearch").val("");
+					updateModalHeader();
+					updateSel();
+					renderBody();
+					return;
+				}
+
+				if (isUpgrade && upgradeStep === 2) {
+					if (!selected.size) {
+						frappe.show_alert({ message: "Please select a catalogue item to upgrade to", indicator: "orange" });
+						return;
+					}
+					const catId = selected.values().next().value;
+					const item = catalogue.find((i) => i.id === catId);
+					if (!item) return;
+					const lookupKey = item.code || item.item_code || item.product_name || item.name || "";
+					const resolvedItem = await me.fetchERPItemByKey(lookupKey);
+					const resolvedCode = (resolvedItem && (resolvedItem.item_code || resolvedItem.name)) || item.code || item.item_code || "";
+					const resolvedName = (resolvedItem && (resolvedItem.item_name || resolvedItem.name)) || item.product_name || item.name || "";
+					const resolvedBrand = (resolvedItem && resolvedItem.brand) || item.brand || "—";
+					const resolvedDesc = (resolvedItem && resolvedItem.description) || item.description || "";
+					const resolvedUom = (resolvedItem && resolvedItem.stock_uom) || item.uom || "Nos";
+					const resolvedSP = Number((resolvedItem && resolvedItem.standard_rate) || item.sp || 0) || 0;
+					const resolvedGroup = (resolvedItem && resolvedItem.item_group) || item.group || "General";
+
+					if (!Array.isArray(me.detailItems)) me.detailItems = [];
+					const builtRow = {
+						id: `new-${Date.now()}-${Math.random()}`,
+						name: resolvedName,
+						code: resolvedCode,
+						brand: resolvedBrand,
+						group: resolvedGroup,
+						type: "upgrade",
+						qty: Number(selectedUpgradeRenewal.qty || 1),
+						sp: resolvedSP,
+						bp: Number(selectedUpgradeRenewal.bp || 0),
+						uom: resolvedUom,
+						discount: 0,
+						sales_stage: "Initial Analysis",
+						expected_date: selectedUpgradeRenewal.end_date || "",
+						description: resolvedDesc,
+						renewId: selectedUpgradeRenewal.renewId || "",
+						start_date: selectedUpgradeRenewal.start_date || "",
+						end_date: selectedUpgradeRenewal.end_date || "",
+						is_orc: false,
+						commission_type: "",
+						rate_value: 0,
+						forecast: "",
+						expanded: false,
+					};
+
+					if (Number.isFinite(replaceIdx) && me.detailItems[replaceIdx]) {
+						me.detailItems[replaceIdx] = builtRow;
+					} else {
+						me.detailItems.push(builtRow);
+					}
+					me.renderDetailItemsTable();
+					me.bindDetailItemCards();
+					frappe.show_alert({ message: `Upgraded item "${resolvedName}" added with Renewal ID ${selectedUpgradeRenewal.renewId}`, indicator: "green" });
+					closeIt();
+					return;
+				}
+
+				const rows = (isRenewalView() ? renewals : catalogue).filter((i) => selected.has(i.id));
 				if (!Array.isArray(me.detailItems)) me.detailItems = [];
 				for (const item of rows) {
 					let resolvedItem = null;
@@ -4311,7 +5551,7 @@ class OppListPage {
 						|| item.group
 						|| "General";
 
-					me.detailItems.push({
+					const builtRow = {
 						id: `new-${Date.now()}-${Math.random()}`,
 						name: resolvedName,
 						code: resolvedCode,
@@ -4334,7 +5574,13 @@ class OppListPage {
 						rate_value: 0,
 						forecast: "",
 						expanded: false,
-					});
+					};
+
+					if (Number.isFinite(replaceIdx) && me.detailItems[replaceIdx]) {
+						me.detailItems[replaceIdx] = builtRow;
+					} else {
+						me.detailItems.push(builtRow);
+					}
 				}
 				me.renderDetailItemsTable();
 				me.bindDetailItemCards();
@@ -4351,7 +5597,7 @@ class OppListPage {
 
 		const getAndOpen = (cat) => {
 			const existingRenewals = (me.selectedCustomerDoc && me.selectedCustomerDoc.renewals) || [];
-			if (existingRenewals.length || !customerName || !isRenewal) {
+			if (existingRenewals.length || !customerName || (!isRenewalOnly && !isUpgrade)) {
 				loadAndOpen(cat, existingRenewals);
 				return;
 			}
@@ -4533,7 +5779,43 @@ class OppListPage {
 
 			const oppId = record.name || me.detailRecord?.name || "";
 
+			// shared across all renewals from this opportunity
+			const rec = me.detailRecord || {};
+			const salesTeam = Array.isArray(rec.sales_team) ? rec.sales_team : [];
+			const salesUser = salesTeam.length ? (salesTeam[0].sales_person || "") : "";
+
+			// contacts → Renewal Contacts rows (same shape as opp contact_list)
+			const renewalContacts = (me._detailContacts || []).map((c, i) => ({
+				user_name: c.docname || "",
+				mobile_no: c.phone || "",
+				email_id: c.email || "",
+				designation: c.role || "",
+				poc: (i === (me._detailPrimaryIdx || 0)) ? 1 : 0,
+			}));
+
 			const creations = items.map(it => new Promise((resolve) => {
+				const qty  = Number(it.qty || 0);
+				const rate = Number(it.sp || 0);
+				const itemRow = {
+					item_code: it.code || "",
+					item_name: it.name || "",
+					item_group: it.group || "",
+					brand: (it.brand && it.brand !== "—") ? it.brand : "",
+					item_brand: (it.brand && it.brand !== "—") ? it.brand : "",
+					description: it.description || "",
+					qty: qty,
+					uom: it.uom || "Nos",
+					stock_uom: it.uom || "Nos",
+					rate: rate,
+					price_list_rate: rate,
+					amount: qty * rate,
+					new_add: it.type === "renewal" ? "Renewal"
+						: it.type === "additional" ? "Additional"
+						: it.type === "upgrade" ? "Upgrade" : "New",
+					start_date: startDate,
+					end_date: endDate,
+				};
+
 				frappe.call({
 					method: "frappe.client.insert",
 					args: {
@@ -4541,12 +5823,19 @@ class OppListPage {
 							doctype: "Renewal List",
 							opportunity_id: oppId,
 							customer_name: customerName,
+							company: rec.company || "",
 							product_name: it.name || "",
 							start_date: startDate,
 							end_date: endDate,
-							total_quantity: Number(it.qty || 0),
-							total_amount: Number(it.qty || 0) * Number(it.sp || 0),
+							total_quantity: qty,
+							total_amount: qty * rate,
 							status: "New",
+							subject: rec.title || rec.subject || "",
+							description: it.description || "",
+							sales_user: salesUser,
+							renewal_owner: frappe.session.user,
+							items: [itemRow],
+							contact_list: renewalContacts,
 						}
 					},
 					callback: (r) => resolve(r.message ? r.message.name : null),
@@ -4625,7 +5914,7 @@ class OppListPage {
 				spq_amount: Number(it.qty || 0) * Number(it.bp || 0),
 				sales_stage: it.sales_stage || "Initial Analysis",
 				expected_date: it.expected_date || "",
-				opportunity_type: it.type === "renewal" ? "Renewal" : it.type === "additional" ? "Additional" : "New",
+				opportunity_type: it.type === "renewal" ? "Renewal" : it.type === "additional" ? "Additional" : it.type === "upgrade" ? "Upgrade" : "New",
 				renewal_id: it.renewId || "",
 				commission_type: it.commission_type || "",
 				rate_value: Number(it.rate_value || 0),
@@ -4755,7 +6044,7 @@ class OppListPage {
 		}
 
 		// Close both on outside click
-		$(document).off("click.olD").on("click.olD", (e) => {
+		$(document).off("click.olDDropdown").on("click.olDDropdown", (e) => {
 			const createWrap = this.$content.find("#olCreateWrap").get(0);
 			if (!createWrap || !createWrap.contains(e.target))
 				this.$content.find("#olCreateDropdown").removeClass("open");
@@ -4766,6 +6055,22 @@ class OppListPage {
 			if ((!$dd || !$dd.contains(e.target)) && e.target.id !== "commentText")
 				this.$content.find("#mentionDropdown").addClass("hidden").hide();
 		});
+
+		// Close dropdowns on scroll so they don't float detached or overlap sticky headers
+		const closeDropdownsOnScroll = (e) => {
+			if (e && e.target && $(e.target).closest("#olConnDropdown, #olCreateDropdown").length) {
+				return;
+			}
+			me.$content.find("#olCreateDropdown, #olConnDropdown").removeClass("open");
+		};
+
+		if (me._closeDropdownsOnScroll) {
+			window.removeEventListener("scroll", me._closeDropdownsOnScroll, true);
+		}
+		me._closeDropdownsOnScroll = closeDropdownsOnScroll;
+		window.addEventListener("scroll", closeDropdownsOnScroll, true);
+		$(window).off("scroll.olD").on("scroll.olD", closeDropdownsOnScroll);
+		$("#support-page-content").off("scroll.olD").on("scroll.olD", closeDropdownsOnScroll);
 	}
 
 	loadConnections(oppId) {
@@ -4792,7 +6097,7 @@ class OppListPage {
 				key: "supplier_quotation",
 				label: "Supplier Quotations",
 				icon: "ti-building-store",
-				route: "supplier-quotations",
+				route: "supplier-quote-list",
 				doctype: "Supplier Quotation",
 				field: "opportunity",            // no standard opportunity link → show 0
 			},
@@ -5106,7 +6411,7 @@ class OppListPage {
 				<!-- Header -->
 				<div style="padding:18px 22px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;">
 					<div>
-						<div style="font-family:'Syne',sans-serif;font-size:16px;font-weight:700;color:#111827;">Create ${me.escapeAttr(createLabel)}</div>
+						<div style="font-size:16px;font-weight:700;color:#111827;">Create ${me.escapeAttr(createLabel)}</div>
 						<div style="font-size:12px;color:#9ca3af;margin-top:2px;">Select items to include</div>
 					</div>
 					<button id="olPopupClose" style="width:32px;height:32px;border:1px solid rgba(0,0,0,0.1);border-radius:8px;background:#f7f8fa;cursor:pointer;font-size:16px;color:#6b7280;display:flex;align-items:center;justify-content:center;">
@@ -5242,30 +6547,24 @@ class OppListPage {
 
 			const oppId = record?.name || "";
 			const custName = record?.customer_name || record?.party_name || "";
-
-			// stash selected items + source opp so the target form can pre-fill
-			frappe._createFromOpportunity = {
+			const payload = {
 				opportunity: oppId,
 				customer: custName,
 				items: selectedItems,
 			};
 
+			// stash selected items + source opp so the target form can pre-fill
+			frappe._createFromOpportunity = payload;
+
 			// route per target
 			if (createType === "quote-list") {
-				frappe._quoteFromOpportunity = oppId;       // existing custom-page hook
+				frappe._quoteFromOpportunity = payload;     // quotation page reads this payload
 				frappe.set_route("quote-list", "new");
 			} else if (createType === "orc-list") {
 				frappe.set_route("orc-list", "new");        // custom page (to build later)
-			} else if (createType === "supplier-quotations") {
-				// standard doctype — open new form pre-filled
-				frappe.new_doc("Supplier Quotation", {
-					items: selectedItems.map(it => ({
-						item_code: it.item_code,
-						item_name: it.item_name,
-						qty: it.qty,
-						rate: it.rate || it.price_list_rate || 0,
-					})),
-				});
+			} else if (createType === "supplier-quote-list") {
+				frappe._supplierQuoteFromOpportunity = payload;   // sq-list page reads this payload
+				frappe.set_route("supplier-quote-list", "new");
 			} else if (createType === "renewal-list") {
 				// standard doctype
 				frappe.new_doc("Renewal List", {
@@ -5560,7 +6859,23 @@ class OppListPage {
 		});
 
 		// ── Attachment upload ────────────────────────────────
-		me.$content.on("change.olNew", "#olFileInput", (e) => me.handleFiles(e.target.files));
+		me.$content.on("change.olNew", "#olFileInput", (e) => {
+			me.handleFiles(e.target.files);
+			$(e.target).val("");
+		});
+		me.$content.on("dragover.olNew", "#olUploadZone", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			$(e.currentTarget).css({ borderColor: "#3b7ef8", background: "rgba(59,126,248,0.04)" });
+		});
+		me.$content.on("dragleave.olNew drop.olNew", "#olUploadZone", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			$(e.currentTarget).css({ borderColor: "rgba(0,0,0,0.14)", background: "#f7f8fa" });
+			if (e.type === "drop" && e.originalEvent?.dataTransfer?.files) {
+				me.handleFiles(e.originalEvent.dataTransfer.files);
+			}
+		});
 
 		// ── Save draft / submit ──────────────────────────────
 		// me.$content.on("click.olNew", "#olSaveDraft", () => frappe.show_alert({ message: "Draft saved!", indicator: "blue" }));
@@ -5591,7 +6906,7 @@ class OppListPage {
 						display:flex;align-items:center;justify-content:center;margin:0 auto 14px;">
 						<i class="ti ti-trash" style="font-size:22px;color:#dc2626;"></i>
 					</div>
-					<div style="font-family:'Syne',sans-serif;font-size:16px;font-weight:700;
+					<div style="font-size:16px;font-weight:700;
 						color:#111827;margin-bottom:8px;">Remove Item?</div>
 					<div style="font-size:13px;color:#6b7280;line-height:1.6;">
 						Are you sure you want to remove<br>
@@ -6224,304 +7539,522 @@ class OppListPage {
 		const me = this;
 		$("#olNFItemOverlay").remove();
 
-		const isRenewal = type !== "new";
-		const title = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
-		const icon = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
-		const iconColor = type === "new" ? "#3b7ef8" : type === "renewal" ? "#16a34a" : "#d97706";
+		const isRenewalOnly = type === "renewal" || type === "additional";
+		const isUpgrade = type === "upgrade";
+		let upgradeStep = isUpgrade ? 1 : 0;
+		let selectedUpgradeRenewal = null;
 
-		// Use live ERPNext items if fetched, else fallback
-		const CATALOGUE = me.wizardERP_Items.length ? me.wizardERP_Items : [
-			{ id: 1, name: "Item 1", code: "ITEM-001", group: "General", brand: "—", sp: 0, bp: 0 }
-		];
-		// Use live customer renewals if available, fallback to empty
-		const RENEWAL_DATA = (me.selectedCustomerDoc && me.selectedCustomerDoc.renewals && me.selectedCustomerDoc.renewals.length)
-			? me.selectedCustomerDoc.renewals
-			: [];
+		if (isUpgrade && Number.isFinite(replaceIdx) && me.wizardItems && me.wizardItems[replaceIdx]?.renewId) {
+			selectedUpgradeRenewal = {
+				id: -1,
+				renewId: me.wizardItems[replaceIdx].renewId,
+				product_name: me.wizardItems[replaceIdx].name,
+				name: me.wizardItems[replaceIdx].name,
+				qty: me.wizardItems[replaceIdx].qty || 1,
+				bp: me.wizardItems[replaceIdx].bp || 0,
+				start_date: me.wizardItems[replaceIdx].start_date || "",
+				end_date: me.wizardItems[replaceIdx].end_date || "",
+			};
+			upgradeStep = 2;
+		}
 
-		const selected = new Set();
-		const data = isRenewal ? RENEWAL_DATA : CATALOGUE;
+		const isRenewalView = () => isRenewalOnly || (isUpgrade && upgradeStep === 1);
 
-		const groups = [...new Set(CATALOGUE.map(i => i.group).filter(Boolean))].sort();
-		const brands = [...new Set(CATALOGUE.map(i => i.brand).filter(g => g && g !== "—"))].sort();
+		const loadAndOpen = (catalogue, renewals) => {
+			const selected = new Set();
+			const groups = [...new Set(catalogue.map(i => i.group).filter(Boolean))].sort();
+			const brands = [...new Set(catalogue.map(i => i.brand).filter(g => g && g !== "—"))].sort();
+			const toNum = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
+			const periodMatch = (i, n) => {
+				const y = toNum(i.years), m = toNum(i.months);
+				return n <= 5 ? (y === n || m === n) : (m === n);
+			};
+			const tenures = [...new Set(catalogue.map(i => i.tenure).filter(Boolean))].sort();
+			const periodNums = [...new Set(catalogue.flatMap(i => [toNum(i.years), toNum(i.months)]).filter(n => n !== null && n > 0))].sort((a, b) => a - b);
+			const selTenures = new Set();
+			const selPeriods = new Set();
 
-		// Get unique groups and brands for filters
-		const toNum = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
-		const periodMatch = (i, n) => { const y = toNum(i.years), m = toNum(i.months); return n <= 5 ? (y === n || m === n) : (m === n); };
-		const tenures = [...new Set(CATALOGUE.map(i => i.tenure).filter(Boolean))].sort();
-		const periodNums = [...new Set(CATALOGUE.flatMap(i => [toNum(i.years), toNum(i.months)]).filter(n => n !== null && n > 0))].sort((a, b) => a - b);
-		const selTenures = new Set();
-		const selPeriods = new Set();  // holds numbers as strings
+			const groupOpts = groups.map(g => `<option value="${me.escapeAttr(g)}">${me.escapeAttr(g)}</option>`).join("");
+			const brandOpts = brands.map(b => `<option value="${me.escapeAttr(b)}">${me.escapeAttr(b)}</option>`).join("");
 
-		const renderGrid = (filtered) => {
-			if (!isRenewal) {
-				return filtered.length
-					? filtered.map(item => `
-						<div class="ol-item-card ${selected.has(item.id) ? "selected" : ""}" data-iid="${item.id}"
-							style="cursor:pointer;display:flex;align-items:center;gap:16px;width:100%;
-								padding:12px 18px;border:1.5px solid ${selected.has(item.id) ? "#3b7ef8" : "rgba(0,0,0,0.08)"};
-								border-radius:10px;background:${selected.has(item.id) ? "rgba(59,126,248,0.04)" : "#fff"};
-								transition:all .12s;box-sizing:border-box;">
+			const buildChecks = (arr, key) => arr.length
+				? arr.map(v => `
+					<label class="ol-nf-multi-opt" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
+						<input type="checkbox" class="ol-nf-mf-check" data-mf-check="${key}" value="${me.escapeAttr(v)}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
+						<span>${me.escapeAttr(v)}</span>
+					</label>`).join("")
+				: `<div style="padding:8px 10px;font-size:11px;color:#9ca3af;">No values</div>`;
+			const tenureChecks = buildChecks(tenures, "tenure");
+			const periodChecks = periodNums.length
+				? periodNums.map(n => {
+					const label = n <= 5 ? `${n} (Yr/Mo)` : `${n} Mo`;
+					return `
+						<label class="ol-nf-multi-opt" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
+							<input type="checkbox" class="ol-nf-mf-check" data-mf-check="period" value="${n}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
+							<span>${label}</span>
+						</label>`;
+				}).join("")
+				: `<div style="padding:8px 10px;font-size:11px;color:#9ca3af;">No values</div>`;
 
-							<!-- checkbox FIRST -->
-							<div class="ol-item-card-check" style="width:20px;height:20px;border-radius:5px;flex-shrink:0;position:static;opacity:1;
-								border:1.5px solid ${selected.has(item.id) ? "#3b7ef8" : "rgba(0,0,0,0.2)"};
-								background:${selected.has(item.id) ? "#3b7ef8" : "transparent"};
-								display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;">
-								${selected.has(item.id) ? '<i class="ti ti-check"></i>' : ""}
-							</div>
+			const renderGrid = (filtered) => {
+				if (!isRenewalView()) {
+					return filtered.length
+						? filtered.map(item => `
+							<div class="ol-item-card ${selected.has(item.id) ? "selected" : ""}" data-iid="${item.id}"
+								style="cursor:pointer;display:flex;align-items:center;gap:16px;width:100%;
+									padding:12px 18px;border:1.5px solid ${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "rgba(0,0,0,0.08)"};
+									border-radius:10px;background:${selected.has(item.id) ? (isUpgrade ? "rgba(139,92,246,0.06)" : "rgba(59,126,248,0.04)") : "#fff"};
+									transition:all .12s;box-sizing:border-box;">
 
-							<!-- item avatar -->
-							<!-- item avatar -->
-							<div style="width:38px;height:38px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:#3b7ef8;border:2px solid ${selected.has(item.id) ? "#2563eb" : "rgba(59,126,248,0.25)"};transition:all .12s;">
-								<span style="font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#fff;">${me.escapeAttr((item.name || "?").substring(0, 2).toUpperCase())}</span>
-							</div>
-
-							<!-- name full width + meta line -->
-							<div style="flex:1;min-width:0;">
-								<div style="font-size:13px;font-weight:600;color:#111827;white-space:normal;word-break:break-word;line-height:1.35;">${me.escapeAttr(item.name)}</div>
-								<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;font-size:11px;">
-									${item.code ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(107,114,128,0.1);color:#6b7280;font-weight:600;"><i class="ti ti-barcode" style="font-size:11px;"></i>${me.escapeAttr(item.code)}</span>` : ""}
-									${item.brand && item.brand !== "—" ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(124,58,237,0.1);color:#7c3aed;font-weight:600;"><i class="ti ti-tag" style="font-size:11px;"></i>${me.escapeAttr(item.brand)}</span>` : ""}
-									${item.group ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(59,126,248,0.1);color:#3b7ef8;font-weight:600;"><i class="ti ti-category" style="font-size:11px;"></i>${me.escapeAttr(item.group)}</span>` : ""}
-									${item.tenure ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(22,163,74,0.1);color:#16a34a;font-weight:600;"><i class="ti ti-clock" style="font-size:11px;"></i>${me.escapeAttr(item.tenure)}</span>` : ""}
-									${item.tenure_period ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(217,119,6,0.1);color:#d97706;font-weight:600;"><i class="ti ti-calendar" style="font-size:11px;"></i>${me.escapeAttr(item.tenure_period)}</span>` : ""}
+								<div class="ol-item-card-check" style="width:20px;height:20px;border-radius:5px;flex-shrink:0;position:static;opacity:1;
+									border:1.5px solid ${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "rgba(0,0,0,0.2)"};
+									background:${selected.has(item.id) ? (isUpgrade ? "#8b5cf6" : "#3b7ef8") : "transparent"};
+									display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;">
+									${selected.has(item.id) ? '<i class="ti ti-check"></i>' : ""}
 								</div>
-							</div>
 
+								<div style="width:38px;height:38px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};border:2px solid ${selected.has(item.id) ? (isUpgrade ? "#7c3aed" : "#2563eb") : "rgba(59,126,248,0.25)"};transition:all .12s;">
+									<span style="font-family:Syne,sans-serif;font-size:13px;font-weight:700;color:#fff;">${me.escapeAttr((item.name || "?").substring(0, 2).toUpperCase())}</span>
+								</div>
 
-						</div>`).join("")
-					: '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No items found</div>';
-			} else {
-				// Renewal List table — 3 cols: Renewal ID, product_name Name, End Date
-				if (!filtered.length) {
-					return '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No active renewals found for this customer.</div>';
+								<div style="flex:1;min-width:0;">
+									<div style="font-size:13px;font-weight:600;color:#111827;white-space:normal;word-break:break-word;line-height:1.35;">${me.escapeAttr(item.name)}</div>
+									<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;font-size:11px;">
+										${item.code ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(107,114,128,0.1);color:#6b7280;font-weight:600;"><i class="ti ti-barcode" style="font-size:11px;"></i>${me.escapeAttr(item.code)}</span>` : ""}
+										${item.brand && item.brand !== "—" ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(124,58,237,0.1);color:#7c3aed;font-weight:600;"><i class="ti ti-tag" style="font-size:11px;"></i>${me.escapeAttr(item.brand)}</span>` : ""}
+										${item.group ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(59,126,248,0.1);color:#3b7ef8;font-weight:600;"><i class="ti ti-category" style="font-size:11px;"></i>${me.escapeAttr(item.group)}</span>` : ""}
+										${item.tenure ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(22,163,74,0.1);color:#16a34a;font-weight:600;"><i class="ti ti-clock" style="font-size:11px;"></i>${me.escapeAttr(item.tenure)}</span>` : ""}
+										${item.tenure_period ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;background:rgba(217,119,6,0.1);color:#d97706;font-weight:600;"><i class="ti ti-calendar" style="font-size:11px;"></i>${me.escapeAttr(item.tenure_period)}</span>` : ""}
+									</div>
+								</div>
+							</div>`).join("")
+						: '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No items found</div>';
+				} else {
+					if (!filtered.length) {
+						return '<div style="text-align:center;padding:32px;color:#9ca3af;font-size:12px;"><i class="ti ti-search-off" style="font-size:28px;display:block;margin-bottom:8px;"></i>No active renewals found for this customer.</div>';
+					}
+					return `<table style="width:100%;border-collapse:collapse;font-size:13px;">
+						<thead><tr style="background:#f1f5f9;position:sticky;top:0;z-index:1;">
+							<th style="padding:10px 12px;width:40px;border-bottom:1px solid rgba(0,0,0,0.08);"></th>
+							<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Renewal ID</th>
+							<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Product Name</th>
+							<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">End Date</th>
+						</tr></thead>
+						<tbody>${filtered.map(item => `
+							<tr data-rid="${item.id}" class="${selected.has(item.id) ? "ol-r-selected" : ""}"
+								style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
+								<td style="padding:12px;">
+									<input type="${(isUpgrade && upgradeStep === 1) ? "radio" : "checkbox"}" name="olNFRenewalSelect" ${selected.has(item.id) ? "checked" : ""}
+										style="accent-color:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};width:15px;height:15px;cursor:pointer;">
+								</td>
+								<td style="padding:12px;">
+									<span style="font-size:12px;font-weight:700;color:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};font-family:Syne,sans-serif;letter-spacing:-.01em;">${me.escapeAttr(item.renewId || item.name)}</span>
+								</td>
+								<td style="padding:12px;">
+									<span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name || item.name)}</span>
+								</td>
+								<td style="padding:12px;">
+									<span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;">
+										<i class="ti ti-calendar-due" style="font-size:11px;"></i>
+										${item.end_date || "—"}
+									</span>
+								</td>
+							</tr>`).join("")}
+						</tbody>
+					</table>`;
 				}
-				return `<table style="width:100%;border-collapse:collapse;font-size:13px;">
-					<thead><tr style="background:#f1f5f9;position:sticky;top:0;z-index:1;">
-						<th style="padding:10px 12px;width:40px;border-bottom:1px solid rgba(0,0,0,0.08);"></th>
-						<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Renewal ID</th>
-						<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">Product Name</th>
-						<th style="padding:10px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;border-bottom:1px solid rgba(0,0,0,0.08);">End Date</th>
-					</tr></thead>
-					<tbody>${filtered.map(item => `
-						<tr data-rid="${item.id}" class="${selected.has(item.id) ? "ol-r-selected" : ""}"
-							style="cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.06);transition:background 0.12s;">
-							<td style="padding:12px;">
-								<input type="checkbox" ${selected.has(item.id) ? "checked" : ""}
-									style="accent-color:#3b7ef8;width:15px;height:15px;cursor:pointer;">
-							</td>
-							<td style="padding:12px;">
-								<span style="font-size:12px;font-weight:700;color:#3b7ef8;font-family:Syne,sans-serif;letter-spacing:-.01em;">${me.escapeAttr(item.renewId || item.name)}</span>
-							</td>
-							<td style="padding:12px;">
-								<span style="font-size:13px;font-weight:600;color:#111827;">${me.escapeAttr(item.product_name || item.name)}</span>
-							</td>
-							<td style="padding:12px;">
-								<span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#d97706;background:rgba(217,119,6,0.1);padding:4px 10px;border-radius:20px;">
-									<i class="ti ti-calendar-due" style="font-size:11px;"></i>
-									${item.end_date || "—"}
-								</span>
-							</td>
-						</tr>`).join("")}
-					</tbody>
-				</table>`;
-			}
-		};
+			};
 
-		// Build group options
-		const groupOpts = groups.map(g => `<option value="${me.escapeAttr(g)}">${me.escapeAttr(g)}</option>`).join("");
-		const brandOpts = brands.map(b => `<option value="${me.escapeAttr(b)}">${me.escapeAttr(b)}</option>`).join("");
-
-		const buildChecks = (arr, key) => arr.length
-			? arr.map(v => `
-				<label class="ol-nf-multi-opt" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
-					<input type="checkbox" class="ol-nf-mf-check" data-mf-check="${key}" value="${me.escapeAttr(v)}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-					<span>${me.escapeAttr(v)}</span>
-				</label>`).join("")
-			: `<div style="padding:8px 10px;font-size:11px;color:#9ca3af;">No values</div>`;
-		const tenureChecks = buildChecks(tenures, "tenure");
-		const periodChecks = periodNums.length
-			? periodNums.map(n => {
-				const label = n <= 5 ? `${n} (Yr/Mo)` : `${n} Mo`;
-				return `
-					<label class="ol-di-multi-opt" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;color:#374151;">
-						<input type="checkbox" class="ol-di-mf-check" data-mf-check="period" value="${n}" style="accent-color:#3b7ef8;width:14px;height:14px;cursor:pointer;">
-						<span>${label}</span>
-					</label>`;
-			}).join("")
-			: `<div style="padding:8px 10px;font-size:11px;color:#9ca3af;">No values</div>`;
-
-		const $overlay = $(`
-		<div id="olNFItemOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
-			<div style="background:#fff;border-radius:16px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
-				<!-- Header -->
-				<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:flex-start;justify-content:space-between;">
-					<div>
-						<div style="font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"><i class="ti ${icon}" style="color:${iconColor};"></i>${title}</div>
-						<div style="font-size:11px;color:#9ca3af;margin-top:3px;">${isRenewal ? "Select from customer renewals" : "Search and select from item catalogue"}</div>
+			const $overlay = $(`
+			<div id="olNFItemOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
+				<div style="background:#fff;border-radius:16px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,0.18);">
+					<!-- Header -->
+					<div style="padding:18px 22px 14px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:flex-start;justify-content:space-between;">
+						<div>
+							<div id="olNFPopupTitle" style="font-family:Syne,sans-serif;font-size:16px;font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;"></div>
+							<div id="olNFPopupSub" style="font-size:11px;color:#9ca3af;margin-top:3px;"></div>
+						</div>
+						<button id="olNFPopupClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
 					</div>
-					<button id="olNFPopupClose" style="width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,0.1);background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;"><i class="ti ti-x"></i></button>
-				</div>
-				<!-- Filters -->
-				<div style="display:flex;gap:8px;padding:10px 22px;border-bottom:1px solid rgba(0,0,0,0.08);background:#f8fafc;flex-wrap:wrap;">
-					<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:6px;padding:0 10px;height:32px;">
-						<i class="ti ti-search" style="font-size:14px;color:#9ca3af;flex-shrink:0;"></i>
-						<input id="olNFSearch" placeholder="Search item name or code..." style="flex:1;border:none;background:transparent;outline:none;font-family:'DM Sans',sans-serif;font-size:12px;color:#111827;">
+					<!-- Filters -->
+					<div id="olNFToolbar" style="display:flex;gap:8px;padding:10px 22px;border-bottom:1px solid rgba(0,0,0,0.08);background:#f8fafc;flex-wrap:wrap;">
+						<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:6px;padding:0 10px;height:32px;">
+							<i class="ti ti-search" style="font-size:14px;color:#9ca3af;flex-shrink:0;"></i>
+							<input id="olNFSearch" placeholder="Search item name or code..." style="flex:1;border:none;background:transparent;outline:none;font-family:'DM Sans',sans-serif;font-size:12px;color:#111827;">
+						</div>
+						<select id="olNFGroup" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;">
+							<option value="">All Groups</option>${groupOpts}
+						</select>
+						<select id="olNFBrand" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;">
+							<option value="">All Brands</option>${brandOpts}
+						</select>
+						<div class="ol-nf-multi" data-mf="tenure" style="position:relative;">
+							<button type="button" class="ol-nf-multi-trigger" data-mf-trigger="tenure" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:#111827;">
+								<span data-mf-label="tenure">All Tenure</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+							</button>
+							<div class="ol-nf-multi-menu" data-mf-menu="tenure" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:160px;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;">${tenureChecks}</div>
+						</div>
+						<div class="ol-nf-multi" data-mf="period" style="position:relative;">
+							<button type="button" class="ol-nf-multi-trigger" data-mf-trigger="period" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:130px;outline:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:#111827;">
+								<span data-mf-label="period">All Year/Months</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
+							</button>
+							<div class="ol-nf-multi-menu" data-mf-menu="period" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:160px;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;">${periodChecks}</div>
+						</div>
 					</div>
-					<select id="olNFGroup" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;">
-						<option value="">All Groups</option>${groupOpts}
-					</select>
-					<select id="olNFBrand" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;">
-						<option value="">All Brands</option>${brandOpts}
-					</select>
-					<div class="ol-nf-multi" data-mf="tenure" style="position:relative;">
-						<button type="button" class="ol-nf-multi-trigger" data-mf-trigger="tenure" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:120px;outline:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:#111827;">
-							<span data-mf-label="tenure">All Tenure</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
-						</button>
-						<div class="ol-nf-multi-menu" data-mf-menu="tenure" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:160px;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;">${tenureChecks}</div>
-					</div>
-					<div class="ol-nf-multi" data-mf="period" style="position:relative;">
-						<button type="button" class="ol-nf-multi-trigger" data-mf-trigger="period" style="height:32px;padding:0 10px;border:1px solid rgba(0,0,0,0.1);border-radius:6px;background:#fff;font-size:12px;min-width:130px;outline:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:#111827;">
-							<span data-mf-label="period">All Year/Months</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
-						</button>
-						<div class="ol-nf-multi-menu" data-mf-menu="period" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:160px;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;">${periodChecks}</div>
+					<!-- Body -->
+					<div id="olNFItemBody" style="flex:1;overflow-y:auto;padding:16px 22px;"></div>
+					<!-- Footer -->
+					<div style="padding:14px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
+						<span id="olNFSelCount" style="font-size:12px;font-weight:500;color:#6b7280;">0 items selected</span>
+						<div style="display:flex;gap:8px;">
+							<button id="olNFBack" style="display:none;padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;"><i class="ti ti-arrow-left" style="margin-right:4px;"></i> Back</button>
+							<button id="olNFCancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;">Cancel</button>
+							<button id="olNFConfirm" style="padding:8px 20px;border-radius:6px;border:none;background:${isUpgrade ? "#8b5cf6" : "#3b7ef8"};color:#fff;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;"></button>
+						</div>
 					</div>
 				</div>
-				<!-- Body -->
-				<div id="olNFItemBody" style="flex:1;overflow-y:auto;padding:16px 22px;"></div>
-				<!-- Footer -->
-				<div style="padding:14px 22px;border-top:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
-					<span id="olNFSelCount" style="font-size:12px;font-weight:500;color:#6b7280;">0 items selected</span>
-					<div style="display:flex;gap:8px;">
-						<button id="olNFCancel" style="padding:8px 16px;border-radius:6px;border:1px solid rgba(0,0,0,0.1);background:#fff;font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;">Cancel</button>
-						<button id="olNFConfirm" style="padding:8px 20px;border-radius:6px;border:none;background:#3b7ef8;color:#fff;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;"><i class="ti ti-check" style="margin-right:4px;"></i> Add Selected</button>
-					</div>
-				</div>
-			</div>
-		</div>`);
+			</div>`);
 
-		$("body").append($overlay);
+			$("body").append($overlay);
 
-		const $body = $overlay.find("#olNFItemBody");
-		const updateSel = () => $overlay.find("#olNFSelCount").text(selected.size + " item(s) selected");
+			const $body = $overlay.find("#olNFItemBody");
 
-		const renderBody = () => {
-			const q = ($overlay.find("#olNFSearch").val() || "").toLowerCase();
-			const group = $overlay.find("#olNFGroup").val();
-			const brand = $overlay.find("#olNFBrand").val();
-			const filtered = data.filter(i =>
-				(!q || i.name.toLowerCase().includes(q) || (i.code || "").toLowerCase().includes(q) || i.brand.toLowerCase().includes(q)) &&
-				(!group || i.group === group) &&
-				(!brand || i.brand === brand) &&
-				(!selTenures.size || selTenures.has(i.tenure)) &&
-				(!selPeriods.size || [...selPeriods].some(n => periodMatch(i, parseInt(n, 10))))
-			);
-			if (!isRenewal) {
-				$body.css({ display: "flex", "flex-direction": "column", gap: "8px", "grid-template-columns": "" });
-			} else {
-				$body.css({ display: "block" });
-			}
-			$body.html(renderGrid(filtered));
+			const updateModalHeader = () => {
+				if (isUpgrade) {
+					if (upgradeStep === 1) {
+						$overlay.find("#olNFPopupTitle").html('<i class="ti ti-circle-arrow-up" style="color:#8b5cf6;"></i> Upgrade Item - Select Renewal');
+						$overlay.find("#olNFPopupSub").text("Step 1 of 2: Select the existing renewal contract to upgrade");
+						$overlay.find("#olNFGroup, #olNFBrand, .ol-nf-multi").hide();
+						$overlay.find("#olNFSearch").val("").attr("placeholder", "Search renewals by ID or product...");
+						$overlay.find("#olNFConfirm").html('<i class="ti ti-arrow-right" style="margin-right:4px;"></i> Next: Select Product').css("background", "#8b5cf6");
+						$overlay.find("#olNFBack").hide();
+					} else {
+						$overlay.find("#olNFPopupTitle").html('<i class="ti ti-circle-arrow-up" style="color:#8b5cf6;"></i> Upgrade Item - Select New Product');
+						$overlay.find("#olNFPopupSub").text(`Step 2 of 2: Upgrading from ${selectedUpgradeRenewal?.product_name || selectedUpgradeRenewal?.name || "renewal"} (Renewal ID: ${selectedUpgradeRenewal?.renewId || "—"})`);
+						$overlay.find("#olNFGroup, #olNFBrand, .ol-nf-multi").show();
+						$overlay.find("#olNFSearch").val("").attr("placeholder", "Search item name or code to upgrade to...");
+						$overlay.find("#olNFConfirm").html('<i class="ti ti-check" style="margin-right:4px;"></i> Add Upgraded Item').css("background", "#8b5cf6");
+						$overlay.find("#olNFBack").show();
+					}
+				} else {
+					const title = type === "new" ? "Add Item" : type === "renewal" ? "Renewal Items" : "Additional Items";
+					const icon = type === "new" ? "ti-box" : type === "renewal" ? "ti-refresh" : "ti-stack-2";
+					const iconColor = type === "new" ? "#3b7ef8" : type === "renewal" ? "#16a34a" : "#d97706";
+					$overlay.find("#olNFPopupTitle").html(`<i class="ti ${icon}" style="color:${iconColor};"></i> ${title}`);
+					$overlay.find("#olNFPopupSub").text(isRenewalView() ? "Select from customer renewals" : "Search and select from item catalogue");
+					if (isRenewalView()) {
+						$overlay.find("#olNFGroup, #olNFBrand, .ol-nf-multi").hide();
+						$overlay.find("#olNFSearch").attr("placeholder", "Search renewals...");
+					} else {
+						$overlay.find("#olNFGroup, #olNFBrand, .ol-nf-multi").show();
+						$overlay.find("#olNFSearch").attr("placeholder", "Search item name or code...");
+					}
+					$overlay.find("#olNFConfirm").html('<i class="ti ti-check" style="margin-right:4px;"></i> Add Selected').css("background", iconColor);
+					$overlay.find("#olNFBack").hide();
+				}
+			};
 
-			// Card click (new items)
-			$body.find(".ol-item-card").off("click").on("click", function () {
-				const id = parseInt($(this).data("iid"));
-				selected.has(id) ? selected.delete(id) : selected.add(id);
-				updateSel();
+			const updateSel = () => {
+				const noun = (isUpgrade && upgradeStep === 1) ? "renewal(s)" : "item(s)";
+				$overlay.find("#olNFSelCount").text(selected.size + ` ${noun} selected`);
+			};
+
+			const renderBody = () => {
+				const currentData = isRenewalView() ? renewals : catalogue;
+				const q = ($overlay.find("#olNFSearch").val() || "").toLowerCase();
+				const group = $overlay.find("#olNFGroup").val();
+				const brand = $overlay.find("#olNFBrand").val();
+				const filtered = currentData.filter((i) => {
+					if (isRenewalView()) {
+						return !q || (i.name || "").toLowerCase().includes(q) ||
+							(i.renewId || "").toLowerCase().includes(q) ||
+							(i.product_name || "").toLowerCase().includes(q);
+					}
+					return (!q || (i.name || "").toLowerCase().includes(q) || (i.code || "").toLowerCase().includes(q)) &&
+						(!group || i.group === group) &&
+						(!brand || i.brand === brand) &&
+						(!selTenures.size || selTenures.has(i.tenure)) &&
+						(!selPeriods.size || [...selPeriods].some(n => periodMatch(i, parseInt(n, 10))));
+				});
+
+				if (!isRenewalView()) $body.css({ display: "flex", "flex-direction": "column", gap: "8px", "grid-template-columns": "" });
+				else $body.css({ display: "block" });
+				$body.html(renderGrid(filtered));
+
+				// Card click
+				$body.find(".ol-item-card").off("click").on("click", function () {
+					const id = parseInt($(this).data("iid"));
+					if (isUpgrade && upgradeStep === 2) {
+						selected.clear();
+						selected.add(id);
+					} else {
+						selected.has(id) ? selected.delete(id) : selected.add(id);
+					}
+					updateSel();
+					renderBody();
+				});
+
+				// Card double-click
+				$body.find(".ol-item-card").off("dblclick").on("dblclick", function () {
+					if (isUpgrade && upgradeStep === 2) {
+						const id = parseInt($(this).data("iid"));
+						selected.clear();
+						selected.add(id);
+						$overlay.find("#olNFConfirm").click();
+					}
+				});
+
+				// Row click (renewal)
+				$body.find("[data-rid]").off("click").on("click", function (e) {
+					if ($(e.target).is("input")) return;
+					const id = parseInt($(this).data("rid"));
+					if (isUpgrade && upgradeStep === 1) {
+						selected.clear();
+						selected.add(id);
+					} else {
+						selected.has(id) ? selected.delete(id) : selected.add(id);
+					}
+					$(this).closest("tbody").find("tr").removeClass("ol-r-selected");
+					$(this).closest("tbody").find("input[type=checkbox], input[type=radio]").prop("checked", false);
+					if (selected.has(id)) {
+						$(this).addClass("ol-r-selected");
+						$(this).find("input").prop("checked", true);
+					}
+					updateSel();
+				});
+
+				// Row double-click
+				$body.find("[data-rid]").off("dblclick").on("dblclick", function () {
+					if (isUpgrade && upgradeStep === 1) {
+						const id = parseInt($(this).data("rid"));
+						selected.clear();
+						selected.add(id);
+						$overlay.find("#olNFConfirm").click();
+					}
+				});
+
+				$body.find("input[type=checkbox], input[type=radio]").off("change").on("change", function () {
+					const id = parseInt($(this).closest("[data-rid]").data("rid"));
+					if (isUpgrade && upgradeStep === 1) {
+						selected.clear();
+						if (this.checked) selected.add(id);
+					} else {
+						this.checked ? selected.add(id) : selected.delete(id);
+					}
+					$(this).closest("tbody").find("tr").removeClass("ol-r-selected");
+					if (selected.has(id)) $(this).closest("[data-rid]").addClass("ol-r-selected");
+					updateSel();
+				});
+			};
+
+			updateModalHeader();
+			updateSel();
+			renderBody();
+
+			$overlay.on("input change", "#olNFSearch, #olNFGroup, #olNFBrand", renderBody);
+
+			// multiselect: toggle menu open/close
+			$overlay.on("click", "[data-mf-trigger]", function (e) {
+				e.stopPropagation();
+				const key = $(this).data("mfTrigger");
+				const $menu = $overlay.find(`[data-mf-menu='${key}']`);
+				const isOpen = $menu.is(":visible");
+				$overlay.find(".ol-nf-multi-menu").hide();
+				if (!isOpen) $menu.show();
+			});
+			// multiselect: checkbox change updates the set + label, re-renders
+			$overlay.on("change", ".ol-nf-mf-check", function () {
+				const key = $(this).data("mfCheck");
+				const val = String($(this).val());
+				const set = key === "tenure" ? selTenures : selPeriods;
+				this.checked ? set.add(val) : set.delete(val);
+				const base = key === "tenure" ? "Tenure" : "Year/Months";
+				$overlay.find(`[data-mf-label='${key}']`).text(set.size ? `${base} (${set.size})` : `All ${base}`);
 				renderBody();
 			});
-			// Row click (renewal)
-			$body.find("[data-rid]").off("click").on("click", function (e) {
-				if ($(e.target).is("input")) return;
-				const id = parseInt($(this).data("rid"));
-				selected.has(id) ? selected.delete(id) : selected.add(id);
-				$(this).toggleClass("ol-r-selected", selected.has(id));
-				$(this).find("input[type=checkbox]").prop("checked", selected.has(id));
-				updateSel();
+			// close menus when clicking outside them (but keep popup open)
+			$overlay.on("click", function (e) {
+				if (!$(e.target).closest(".ol-nf-multi").length) $overlay.find(".ol-nf-multi-menu").hide();
 			});
-			$body.find("input[type=checkbox]").off("change").on("change", function () {
-				const id = parseInt($(this).closest("[data-rid]").data("rid"));
-				$(this).prop("checked") ? selected.add(id) : selected.delete(id);
-				$(this).closest("[data-rid]").toggleClass("ol-r-selected", selected.has(id));
-				updateSel();
+
+			const closeIt = () => $overlay.remove();
+			$overlay.on("click", "#olNFPopupClose, #olNFCancel", closeIt);
+			$overlay.on("click", (e) => { if ($(e.target).is($overlay)) closeIt(); });
+
+			$overlay.on("click", "#olNFBack", () => {
+				if (isUpgrade && upgradeStep === 2) {
+					upgradeStep = 1;
+					selected.clear();
+					if (selectedUpgradeRenewal && selectedUpgradeRenewal.id !== -1) {
+						selected.add(selectedUpgradeRenewal.id);
+					}
+					$overlay.find("#olNFSearch").val("");
+					updateModalHeader();
+					updateSel();
+					renderBody();
+				}
+			});
+
+			$overlay.on("click", "#olNFConfirm", async () => {
+				if (isUpgrade && upgradeStep === 1) {
+					if (!selected.size) {
+						frappe.show_alert({ message: "Please select a renewal to upgrade", indicator: "orange" });
+						return;
+					}
+					const renewalId = selected.values().next().value;
+					selectedUpgradeRenewal = renewals.find((r) => r.id === renewalId);
+					if (!selectedUpgradeRenewal) return;
+					upgradeStep = 2;
+					selected.clear();
+					$overlay.find("#olNFSearch").val("");
+					updateModalHeader();
+					updateSel();
+					renderBody();
+					return;
+				}
+
+				if (isUpgrade && upgradeStep === 2) {
+					if (!selected.size) {
+						frappe.show_alert({ message: "Please select a catalogue item to upgrade to", indicator: "orange" });
+						return;
+					}
+					const catId = selected.values().next().value;
+					const item = catalogue.find((i) => i.id === catId);
+					if (!item) return;
+					const lookupKey = item.code || item.item_code || item.product_name || item.name || "";
+					const resolvedItem = await me.fetchERPItemByKey(lookupKey);
+					const resolvedCode = (resolvedItem && (resolvedItem.item_code || resolvedItem.name)) || item.code || item.item_code || "";
+					const resolvedName = (resolvedItem && (resolvedItem.item_name || resolvedItem.name)) || item.product_name || item.name || "";
+					const resolvedBrand = (resolvedItem && resolvedItem.brand) || item.brand || "—";
+					const resolvedDesc = (resolvedItem && resolvedItem.description) || item.description || "";
+					const resolvedUom = (resolvedItem && resolvedItem.stock_uom) || item.uom || "Nos";
+					const resolvedSP = Number((resolvedItem && resolvedItem.standard_rate) || item.sp || 0) || 0;
+					const resolvedGroup = (resolvedItem && resolvedItem.item_group) || item.group || "General";
+
+					const builtRow = {
+						name: resolvedName,
+						code: resolvedCode,
+						brand: resolvedBrand,
+						group: resolvedGroup,
+						description: resolvedDesc,
+						type: "upgrade",
+						qty: Number(selectedUpgradeRenewal.qty || 1) || 1,
+						uom: resolvedUom,
+						sp: resolvedSP,
+						bp: Number(selectedUpgradeRenewal.bp || 0) || 0,
+						discount: 0,
+						rate_value: 0,
+						is_orc: false,
+						forecast: "",
+						sales_stage: "",
+						expected_date: selectedUpgradeRenewal.end_date || "",
+						renewId: selectedUpgradeRenewal.renewId || "",
+						start_date: selectedUpgradeRenewal.start_date || "",
+						end_date: selectedUpgradeRenewal.end_date || "",
+						commission_type: "",
+						expanded: false,
+					};
+
+					if (Number.isFinite(replaceIdx) && me.wizardItems[replaceIdx]) {
+						me.wizardItems[replaceIdx] = builtRow;
+					} else {
+						me.wizardItems.push(builtRow);
+					}
+					me.renderItemsTable();
+					frappe.show_alert({ message: `Upgraded item "${resolvedName}" added with Renewal ID ${selectedUpgradeRenewal.renewId}`, indicator: "green" });
+					closeIt();
+					return;
+				}
+
+				const isReplace = Number.isFinite(replaceIdx);
+				const selectedRows = (isRenewalView() ? renewals : catalogue).filter((i) => selected.has(i.id));
+				if (isReplace && selectedRows.length === 0) { closeIt(); return; }
+				// In replace mode, only the first selected item is used
+				const rowsToUse = isReplace ? selectedRows.slice(0, 1) : selectedRows;
+
+				const built = [];
+				for (const item of rowsToUse) {
+					let resolvedItem = null;
+					if (type !== "new") {
+						const lookupKey = item.code || item.item_code || item.product_name || item.name || "";
+						resolvedItem = await me.fetchERPItemByKey(lookupKey);
+					}
+					const resolvedCode = (resolvedItem && (resolvedItem.item_code || resolvedItem.name)) || item.code || item.item_code || "";
+					const resolvedName = item.product_name || (resolvedItem && (resolvedItem.item_name || resolvedItem.name)) || item.name || "";
+					const resolvedBrand = (resolvedItem && resolvedItem.brand) || item.brand || "—";
+					const resolvedDesc = (resolvedItem && resolvedItem.description) || item.description || "";
+					const resolvedUom = (resolvedItem && resolvedItem.stock_uom) || item.uom || "Nos";
+					const resolvedSP = Number((resolvedItem && resolvedItem.standard_rate) || item.sp || 0) || 0;
+
+					built.push({
+						name: resolvedName, code: resolvedCode, brand: resolvedBrand,
+						group: (resolvedItem && resolvedItem.item_group) || item.group || "General",
+						description: resolvedDesc, type: type,
+						qty: Number(item.qty || 1) || 1, uom: resolvedUom,
+						sp: resolvedSP, bp: Number(item.bp || 0) || 0,
+						discount: 0, rate_value: 0, is_orc: false, forecast: "",
+						sales_stage: "",
+						expected_date: item.expected_date || item.end_date || "",
+						renewId: item.renewId || "", start_date: item.start_date || "", end_date: item.end_date || "",
+						commission_type: "", expanded: false,
+					});
+				}
+
+				if (isReplace) {
+					// reset = overwrite the slot entirely with the new item's defaults
+					if (built.length) me.wizardItems[replaceIdx] = built[0];
+				} else {
+					built.forEach(b => me.wizardItems.push(b));
+				}
+				me.renderItemsTable();
+				closeIt();
 			});
 		};
 
-		renderBody();
-		$overlay.on("input change", "#olNFSearch, #olNFGroup, #olNFBrand", renderBody);
+		const catalogue = (me.wizardERP_Items && me.wizardERP_Items.length)
+			? me.wizardERP_Items
+			: [{ id: 1, name: "Item 1", code: "ITEM-001", group: "General", brand: "—", sp: 0, bp: 0 }];
 
+		const existingRenewals = (me.selectedCustomerDoc && me.selectedCustomerDoc.renewals) || [];
+		const customerName = (me.selectedCustomerDoc && (me.selectedCustomerDoc.name || me.selectedCustomerDoc.customer_name))
+			|| (me.$content.find("#olNFCustomer").val() || "").trim();
 
-		// multiselect: toggle menu open/close
-		$overlay.on("click", "[data-mf-trigger]", function (e) {
-			e.stopPropagation();
-			const key = $(this).data("mfTrigger");
-			const $menu = $overlay.find(`[data-mf-menu='${key}']`);
-			const isOpen = $menu.is(":visible");
-			$overlay.find(".ol-nf-multi-menu").hide();
-			if (!isOpen) $menu.show();
-		});
-		// multiselect: checkbox change updates the set + label, re-renders
-		$overlay.on("change", ".ol-nf-mf-check", function () {
-			const key = $(this).data("mfCheck");
-			const val = String($(this).val());
-			const set = key === "tenure" ? selTenures : selPeriods;
-			this.checked ? set.add(val) : set.delete(val);
-			const base = key === "tenure" ? "Tenure" : "Year/Months";
-			$overlay.find(`[data-mf-label='${key}']`).text(set.size ? `${base} (${set.size})` : `All ${base}`);
-			renderBody();
-		});
-		// close menus when clicking outside them (but keep popup open)
-		$overlay.on("click", function (e) {
-			if (!$(e.target).closest(".ol-nf-multi").length) $overlay.find(".ol-nf-multi-menu").hide();
-		});
+		if (existingRenewals.length || !customerName || (!isRenewalOnly && !isUpgrade)) {
+			loadAndOpen(catalogue, existingRenewals);
+			return;
+		}
 
-		const closeIt = () => $overlay.remove();
-		$overlay.on("click", "#olNFPopupClose, #olNFCancel", closeIt);
-		$overlay.on("click", (e) => { if ($(e.target).is($overlay)) closeIt(); });
-
-		$overlay.on("click", "#olNFConfirm", async () => {
-			const isReplace = Number.isFinite(replaceIdx);
-			const selectedRows = data.filter((i) => selected.has(i.id));
-			if (isReplace && selectedRows.length === 0) { closeIt(); return; }
-			// In replace mode, only the first selected item is used
-			const rowsToUse = isReplace ? selectedRows.slice(0, 1) : selectedRows;
-
-			const built = [];
-			for (const item of rowsToUse) {
-				let resolvedItem = null;
-				if (type !== "new") {
-					const lookupKey = item.code || item.item_code || item.product_name || item.name || "";
-					resolvedItem = await me.fetchERPItemByKey(lookupKey);
-				}
-				const resolvedCode = (resolvedItem && (resolvedItem.item_code || resolvedItem.name)) || item.code || item.item_code || "";
-				const resolvedName = item.product_name || (resolvedItem && (resolvedItem.item_name || resolvedItem.name)) || item.name || "";
-				const resolvedBrand = (resolvedItem && resolvedItem.brand) || item.brand || "—";
-				const resolvedDesc = (resolvedItem && resolvedItem.description) || item.description || "";
-				const resolvedUom = (resolvedItem && resolvedItem.stock_uom) || item.uom || "Nos";
-				const resolvedSP = Number((resolvedItem && resolvedItem.standard_rate) || item.sp || 0) || 0;
-
-				built.push({
-					name: resolvedName, code: resolvedCode, brand: resolvedBrand,
-					group: (resolvedItem && resolvedItem.item_group) || item.group || "General",
-					description: resolvedDesc, type: type,
-					qty: Number(item.qty || 1) || 1, uom: resolvedUom,
-					sp: resolvedSP, bp: Number(item.bp || 0) || 0,
-					discount: 0, rate_value: 0, is_orc: false, forecast: "",
-					sales_stage: "",
-					expected_date: item.expected_date || item.end_date || "",
-					renewId: item.renewId || "", start_date: item.start_date || "", end_date: item.end_date || "",
-					commission_type: "", expanded: false,
-				});
-			}
-
-			if (isReplace) {
-				// reset = overwrite the slot entirely with the new item's defaults
-				if (built.length) me.wizardItems[replaceIdx] = built[0];
-			} else {
-				built.forEach(b => me.wizardItems.push(b));
-			}
-			me.renderItemsTable();
-			closeIt();
+		frappe.call({
+			method: "frappe.client.get_list",
+			args: {
+				doctype: "Renewal List",
+				fields: ["name", "customer_name", "start_date", "end_date",
+					"product_name", "description", "total_amount", "total_quantity"],
+				filters: [["Renewal List", "customer_name", "=", customerName]],
+				limit_page_length: 100,
+				order_by: "end_date asc",
+			},
+			callback: (r) => {
+				const renewals = (r.message || []).map((s, i) => ({
+					id: 1000 + i,
+					renewId: s.name,
+					name: s.product_name || s.name,
+					product_name: s.product_name || "",
+					customer: s.customer_name || "",
+					start_date: s.start_date || "",
+					end_date: s.end_date || "",
+					brand: "—",
+					group: "Renewal",
+					qty: Number(s.total_quantity) || 1,
+					sp: Number(s.total_amount) || 0,
+					bp: 0,
+				}));
+				if (me.selectedCustomerDoc) me.selectedCustomerDoc.renewals = renewals;
+				loadAndOpen(catalogue, renewals);
+			},
+			error: () => {
+				loadAndOpen(catalogue, []);
+			},
 		});
 	}
 
@@ -6587,7 +8120,7 @@ class OppListPage {
 	renderItemsTable() {
 		const me = this;
 		const $wrap = me.$content.find("#olItemsTbody");
-		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706" };
+		const typeColor = { new: "#3b7ef8", renewal: "#16a34a", additional: "#d97706", upgrade: "#8b5cf6" };
 
 		if (!me.wizardItems.length) {
 			$wrap.html(`<div class="ol-items-empty" style="text-align:center;padding:36px;color:#9ca3af;font-size:12px;">
@@ -6598,8 +8131,8 @@ class OppListPage {
 			return;
 		}
 
-		const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional" };
-		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
+		const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional", upgrade: "ol-type-upgrade" };
+		const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional", upgrade: "Upgrade" };
 		const fmtINR = n => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		const stageList = ["Initial Analysis", "POC/Demos/Webinar/Session", "Proposal", "Negotiation", "Order Expected", "Closed Won", "Closed Lost", "Dead"];
 
@@ -6673,6 +8206,13 @@ class OppListPage {
 
 	<!-- ROW 2: ORC + forecast + stage + date + description -->
 	<div class="ol-ic-row2">
+		${(item.type === "renewal" || item.type === "additional" || item.type === "upgrade") && item.renewId ? `
+		<div class="ol-ic-field" style="width:130px;">
+			<label class="ol-ic-label">Renewal ID</label>
+			<div class="ol-ic-input" style="display:flex;align-items:center;background:rgba(139,92,246,0.06);border-color:rgba(139,92,246,0.3);color:#8b5cf6;font-weight:700;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+				<i class="ti ti-refresh" style="font-size:11px;margin-right:4px;flex-shrink:0;"></i>${me.escapeAttr(item.renewId)}
+			</div>
+		</div>` : ""}
 		<div class="ol-ic-field" style="width:auto;align-items:flex-start;">
 			<label class="ol-ic-label">ORC</label>
 			<label class="ol-ic-orc-toggle">
@@ -7020,13 +8560,13 @@ class OppListPage {
 				if (!Number.isFinite(idx) || !me.wizardItems[idx]) return;
 				me.wizardItems[idx].type = $(e.currentTarget).val();
 				// Update the type badge in the compact row live
-				const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional" };
-				const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" };
+				const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional", upgrade: "ol-type-upgrade" };
+				const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional", upgrade: "Upgrade" };
 				const newType = me.wizardItems[idx].type;
 				const $badge = me.$content.find(`#olItemsTbody .ol-drag-row[data-idx="${idx}"] .ol-type-badge`);
 				$badge.attr("class", `ol-type-badge ${typeCls[newType] || "ol-type-new"}`).text(typeLabel[newType] || "New");
 				// Show/hide Renewal ID field in Step 1 Schedule block
-				const showRenew = (newType === "renewal" || newType === "additional") && me.wizardItems[idx].renewId;
+				const showRenew = (newType === "renewal" || newType === "additional" || newType === "upgrade") && me.wizardItems[idx].renewId;
 				const $renewWrap = $expRow.find(".ol-item-renewid").closest(".ol-exp-field");
 				$renewWrap.toggle(!!showRenew);
 			});
@@ -7336,22 +8876,48 @@ class OppListPage {
 
 	handleFiles(files) {
 		const me = this;
+		if (!files || !files.length) return;
 		[...files].forEach(f => {
+			const exists = me.wizardFiles.some(existing => existing.name === f.name && existing.size === f.size);
+			if (exists) return;
 			me.wizardFiles.push(f);
 			const ext = f.name.split(".").pop().toLowerCase();
-			const imap = { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo" };
+			const imap = { pdf: "ti-file-type-pdf", doc: "ti-file-type-doc", docx: "ti-file-type-doc", xls: "ti-file-spreadsheet", xlsx: "ti-file-spreadsheet", png: "ti-photo", jpg: "ti-photo", jpeg: "ti-photo" };
 			me.$content.find("#olAttPreview").append(`
 				<div class="ol-att-item" data-fname="${me.escapeAttr(f.name)}">
 					<i class="ti ${imap[ext] || "ti-file"}" style="font-size:18px;color:#3b7ef8;flex-shrink:0;"></i>
-					<span style="font-size:11px;font-weight:500;color:#111827;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${me.escapeAttr(f.name)}</span>
+					<span style="font-size:11px;font-weight:500;color:#111827;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${me.escapeAttr(f.name)}">${me.escapeAttr(f.name)}</span>
 					<i class="ti ti-x" style="font-size:13px;color:#9ca3af;cursor:pointer;flex-shrink:0;" data-del-file="${me.escapeAttr(f.name)}"></i>
 				</div>`);
 		});
-		me.$content.on("click.olNew", "[data-del-file]", function () {
+		me.$content.off("click.olNewDel", "[data-del-file]").on("click.olNewDel", "[data-del-file]", function () {
 			const name = $(this).data("delFile");
 			me.wizardFiles = me.wizardFiles.filter(f => f.name !== name);
 			$(this).closest(".ol-att-item").remove();
 		});
+	}
+
+	async uploadWizardFiles(doctype, docname) {
+		const me = this;
+		if (!me.wizardFiles || !me.wizardFiles.length) return;
+		for (const file of me.wizardFiles) {
+			try {
+				const formData = new FormData();
+				formData.append("file", file, file.name);
+				formData.append("is_private", 1);
+				formData.append("doctype", doctype);
+				formData.append("docname", docname);
+				formData.append("folder", "Home/Attachments");
+
+				await fetch("/api/method/upload_file", {
+					method: "POST",
+					headers: { "X-Frappe-CSRF-Token": frappe.csrf_token },
+					body: formData,
+				});
+			} catch (err) {
+				console.error("Failed to upload wizard attachment:", file.name, err);
+			}
+		}
 	}
 
 	buildReview() {
@@ -7405,8 +8971,8 @@ class OppListPage {
 				<tbody>${me.wizardItems.map((item, i) => {
 				const sp = item.sp * (1 - (item.discount || 0) / 100);
 				const amt = item.qty * sp;
-				const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional" }[item.type] || "ol-type-new";
-				const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional" }[item.type] || "New";
+				const typeCls = { new: "ol-type-new", renewal: "ol-type-renewal", additional: "ol-type-additional", upgrade: "ol-type-upgrade" }[item.type] || "ol-type-new";
+				const typeLabel = { new: "New", renewal: "Renewal", additional: "Additional", upgrade: "Upgrade" }[item.type] || "New";
 				return `<tr style="border-bottom:1px solid rgba(0,0,0,0.06);">
 						<td style="padding:8px 10px;color:#9ca3af;font-size:11px;">${i + 1}</td>
 						<td style="padding:8px 10px;">
@@ -7421,7 +8987,7 @@ class OppListPage {
 			}).join("")}</tbody>
 				<tfoot><tr style="background:#f8fafc;">
 					<td colspan="5" style="padding:10px;text-align:right;font-weight:700;font-size:13px;color:#111827;">Total Amount</td>
-					<td style="padding:10px;text-align:right;font-weight:700;font-size:15px;color:#3b7ef8;font-family:Syne,sans-serif;">${fmt(tots.totalSell)}</td>
+					<td style="padding:10px;text-align:right;font-weight:700;font-size:15px;color:#3b7ef8;">${fmt(tots.totalSell)}</td>
 				</tr></tfoot>
 			</table>`
 			: '<div style="padding:20px;text-align:center;color:#9ca3af;font-size:12px;">No items added</div>';
@@ -7542,7 +9108,8 @@ class OppListPage {
 				expected_date: it.expected_date || validTill,
 				brand: (it.brand && it.brand !== "—") ? it.brand : "",
 				opportunity_type: it.type === "renewal" ? "Renewal" :
-					it.type === "additional" ? "Additional" : "New",
+					it.type === "additional" ? "Additional" :
+					it.type === "upgrade" ? "Upgrade" : "New",
 				renewal_id: it.renewId || "",
 				commission_type: it.commission_type || "",
 				rate_value: it.rate_value || 0,
@@ -7582,16 +9149,30 @@ class OppListPage {
 			sales_team: salesTeam,
 			items: items,
 		};
+		const $submitBtn = me.$content.find("#olSubmitForm");
+		$submitBtn.prop("disabled", true).addClass("disabled").html('<i class="ti ti-loader" style="margin-right:6px;"></i> Submitting...');
+
 		frappe.call({
 			method: "frappe.client.insert",
 			args: { doc },
-			callback: (r) => {
+			callback: async (r) => {
 				if (r.message) {
+					const oppName = r.message.name;
+					if (me.wizardFiles && me.wizardFiles.length) {
+						$submitBtn.html('<i class="ti ti-loader" style="margin-right:6px;"></i> Uploading attachments...');
+						await me.uploadWizardFiles("Opportunity", oppName);
+					}
 					me.hasFetched = false;
+					me.wizardFiles = [];
 					frappe.show_alert({ message: "Opportunity created!", indicator: "green" });
-					frappe.set_route("opp-list", r.message.name);
+					frappe.set_route("opp-list", oppName);
+				} else {
+					$submitBtn.prop("disabled", false).removeClass("disabled").html('<i class="ti ti-check" style="margin-right:6px;"></i> Submit Opportunity');
 				}
 			},
+			error: () => {
+				$submitBtn.prop("disabled", false).removeClass("disabled").html('<i class="ti ti-check" style="margin-right:6px;"></i> Submit Opportunity');
+			}
 		});
 	}
 }
@@ -7607,7 +9188,7 @@ frappe.opp_list_page_template = {
 		<div class="page-wrap">
  
 			<!-- ← FIX 1: Breadcrumb with CRM / Opportunities / ID -->
-			<div class="doctype-band" style="position:sticky;top:0;z-index:50;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#3b7ef8 0%,#2563eb 100%);box-shadow:0 4px 14px rgba(59,126,248,0.25);">
+			<div class="doctype-band" style="position:sticky;top:0;z-index:1000;width:100%;display:flex;align-items:center;gap:14px;padding:16px 22px;margin-bottom:16px;border-radius:12px;background:linear-gradient(135deg,#3b7ef8 0%,#2563eb 100%);box-shadow:0 4px 14px rgba(59,126,248,0.25);">
 				<div style="width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,0.18);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
 					<i class="ti ti-target-arrow" style="font-size:22px;color:#fff;"></i>
 				</div>
@@ -7690,7 +9271,7 @@ frappe.opp_list_page_template = {
 								<div class="ol-create-item" data-route="quote-list">
 									<i class="ti ti-file-invoice"></i><span>Quotation</span>
 								</div>
-								<div class="ol-create-item" data-route="supplier-quotations">
+								<div class="ol-create-item" data-route="supplier-quote-list">
 									<i class="ti ti-building-store"></i><span>Supplier Quotation</span>
 								</div>
 								<div class="ol-create-item" data-route="orc-list">
@@ -7820,6 +9401,10 @@ frappe.opp_list_page_template = {
 								<div class="ol-aim-icon" style="background:rgba(217,119,6,0.12);color:#d97706;"><i class="ti ti-stack-2"></i></div>
 								<div><div class="ol-aim-label">Additional Item</div><div class="ol-aim-sub">Add-on to existing</div></div>
 							</div>
+							<div class="ol-aim-item" data-detail-item-popup="upgrade">
+								<div class="ol-aim-icon" style="background:rgba(139,92,246,0.12);color:#8b5cf6;"><i class="ti ti-circle-arrow-up"></i></div>
+								<div><div class="ol-aim-label">Upgrade Item</div><div class="ol-aim-sub">Upgrade existing subscription</div></div>
+							</div>
 						</div>
 					</div>
 				</div>
@@ -7888,7 +9473,7 @@ frappe.opp_list_page_template = {
  
 				<!-- Tabs -->
 				<div id="actTabs"
-					style="display:flex;gap:0;overflow-x:auto;scrollbar-width:none;flex:1;margin-bottom:-2px;">
+					style="display:flex;gap:0;flex:1;">
 					<div class="act-tab" data-tab="notes"
 						style="padding:12px 14px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;margin-bottom:-2px;transition:all .15s;flex-shrink:0;">Notes</div>
 					<div class="act-tab" data-tab="calls"
@@ -8132,7 +9717,7 @@ frappe.opp_list_page_template = {
 								<button type="button" id="taskAssignTrigger" class="act-input" style="text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;">
 									<span id="taskAssignLabel" style="color:#9ca3af;">Select users…</span><i class="ti ti-chevron-down" style="font-size:13px;color:#9ca3af;"></i>
 								</button>
-								<div id="taskAssignMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;width:100%;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;padding:4px;"></div>
+								<div id="taskAssignMenu" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:220px;overflow-y:auto;background:#fff;border:1px solid rgba(0,0,0,0.1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:600;padding:6px;"></div>
 								<div id="taskAssignChips" style="margin-top:8px;display:flex;flex-wrap:wrap;"></div>
 							</div>
 						</div>
@@ -8348,6 +9933,10 @@ frappe.opp_list_page_template = {
 									<div class="ol-aim-icon" style="background:rgba(217,119,6,0.12);color:#d97706;"><i class="ti ti-stack-2"></i></div>
 									<div><div class="ol-aim-label">Additional Item</div><div class="ol-aim-sub">Add-on to existing subscription</div></div>
 								</div>
+								<div class="ol-aim-item" data-item-popup="upgrade">
+									<div class="ol-aim-icon" style="background:rgba(139,92,246,0.12);color:#8b5cf6;"><i class="ti ti-circle-arrow-up"></i></div>
+									<div><div class="ol-aim-label">Upgrade Item</div><div class="ol-aim-sub">Upgrade existing subscription</div></div>
+								</div>
 							</div>
 						</div>
 					</div>
@@ -8366,11 +9955,11 @@ frappe.opp_list_page_template = {
 					<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">
 						<div style="display:flex;align-items:center;gap:16px;">
 							<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af;">Total Qty</span>
-							<span id="olSumQtyLabel" style="font-family:Syne,sans-serif;font-size:20px;font-weight:700;color:#111827;">0</span>
+							<span id="olSumQtyLabel" style="font-size:20px;font-weight:700;color:#111827;">0</span>
 						</div>
 						<div style="text-align:right;">
 							<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af;margin-bottom:4px;">Total Amount</div>
-							<div id="olSumGrand" style="font-family:Syne,sans-serif;font-size:22px;font-weight:700;color:#3b7ef8;">₹ 0.00</div>
+							<div id="olSumGrand" style="font-size:22px;font-weight:700;color:#3b7ef8;">₹ 0.00</div>
 							<div id="olSumSell" style="font-size:11px;color:#6b7280;margin-top:2px;display:none;"></div>
 						</div>
 					</div>

@@ -33,7 +33,7 @@ def execute(filters=None):
         value.update({"sales_person": key[0], "category_type": key[1], "category":key[2],"target_uom":key[3]})
 
         data.append(value)
-    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(data)))	
+    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(data))) 
 
     currency = filters.presentation_currency or frappe.get_cached_value(
         "Company", filters.company, "default_currency"
@@ -87,20 +87,20 @@ def get_columns(filters):
         {
             "fieldname":"topline_target",
             "label":_("Topline Target"),
-            "fieldtype": "Data",	    
+            "fieldtype": "Data",        
             "width":180
         },
         {
             "fieldname":"bottomline_target",
             "label":_("Bottomline Target"),
-            "fieldtype": "Data",	    
+            "fieldtype": "Data",        
             "width":180
         },
         
         {
             "fieldname":"topline_achieved",
             "label":_("Topline Achieved"),
-            "fieldtype": "Float",		    
+            "fieldtype": "Float",           
             "width":180
         },
         
@@ -149,7 +149,7 @@ def get_category_target_data(filters, sales_data):
             # sales_user_wise_item_groups[d.parent].append(d.custom_brand)
             
         if d.category_type == "Brand" and d.category:
-            sales_user_wise_brand[d.parent].append(d.category)	
+            sales_user_wise_brand[d.parent].append(d.category)  
 
     date_field = "posting_date"
 
@@ -183,16 +183,16 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
     time_span = 0
     if filters.get("timespan") in ("last month","this month","next month"):
         time_span = 1
-    if	filters.get("timespan") in ("last quarter","this quarter","next quarter"):
+    if  filters.get("timespan") in ("last quarter","this quarter","next quarter"):
         time_span = 3
     if filters.get("timespan") in ("last 6 months","next 6 months"):
         time_span = 6
     if filters.get("timespan") in ("this year","last year"):
-        time_span = 12		
+        time_span = 12      
     if filters.get("timespan") in ("last week","this week","next week"):
        time_span = 1/4
 
-    fy=""	   
+    fy=""      
     if filters.get("timespan") == "custom":
         date1 = filters.get("from_date")
         date2 = filters.get("to_date")
@@ -216,7 +216,7 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
         # months=frappe.utils.format_duration(diff)
         # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(diff)))
     
-    for d in sales_users_data:	
+    for d in sales_users_data:  
         # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_user_wise_item_groups.get(d))))
         key = (d.parent, d.category_type, d.category, d.target_uom)
         if key not in rows:
@@ -254,10 +254,10 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
                         else:
                             details["topline_achieved"] += r.get("sales_amount",0)
                         if d.bottomline_target == 0 :
-                            pass	
+                            pass    
                         
                         else:
-                            details["achieved_value"] += r.get("profit",0)	
+                            details["achieved_value"] += r.get("profit",0)  
                     details["shortfall"] = details.get("bottomline_target") - details.get("achieved_value")
                     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(sales_user_wise_item_groups.get(d.parent))))
                 elif( r.sales_person == d.parent.split("-")[0] and (not sales_user_wise_brand.get(d.parent) or (d.category_type == "Brand" and r.brand == d.category)) and (d.category_type != "Item Group")):
@@ -270,12 +270,12 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
                         if d.topline_target == 0:
                             pass
                         else:
-                            #details["topline_achieved"]	+= r.get("sales_amount",0)
+                            #details["topline_achieved"]    += r.get("sales_amount",0)
                             details["topline_achieved"] += r.get("sales_amount") or 0
                         if d.bottomline_target == 0:
                             pass
                         else:
-                            #details["achieved_value"] += r.get("profit",0)	
+                            #details["achieved_value"] += r.get("profit",0) 
                             details["achieved_value"] += r.get("profit") or 0
                         # if d.topline_target != 0:
                         # details["topline_achieved"] += r.get("sales_amount",0)
@@ -296,15 +296,15 @@ def prepare_data(filters,sales_users_data,sales_user_wise_item_groups,sales_user
                             details["achieved_value"] += r.get("profit", 0)
 
                         # if d.topline_target == 0 :
-                        # 	details["topline_achieved"] += r.get("sales_amount", 0)
+                        #   details["topline_achieved"] += r.get("sales_amount", 0)
                     details["shortfall"] =  details.get("bottomline_target") - details.get("achieved_value")
-                    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(details)))		
+                    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(details)))      
                 
                     
 
             details["shortfall"] = details.get("bottomline_target") - details.get("achieved_value")
         # else:
-            # frappe.msgprint("There is No Data")	
+            # frappe.msgprint("There is No Data")   
 
     return rows
 
@@ -362,8 +362,8 @@ def get_parents_data(filters, partner_doctype):
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_dict)))
     # if filters.get("sales_person") :
     #     if 'COF Approval' in frappe.get_roles(frappe.session.user) and 'System Manager' not in frappe.get_roles(frappe.session.user):
-    #     	filters_dict["parent"] = filters.get("sales_person")[0]				
-    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_dict)))  		
+    #       filters_dict["parent"] = filters.get("sales_person")[0]             
+    # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_dict)))         
 
     result= frappe.get_all(
         "Sub Target Details List",
@@ -384,7 +384,7 @@ def get_chart_data(filters, columns, data):
     bottomline_target , achieved_value, shortfall = 0.0, 0.0, 0.0
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(data)))
     
-    # labels = ["prospecting" , "proposal_price_quote", "negotiation_review" , "closed_lost", "closed_won", "dead"]	
+    # labels = ["prospecting" , "proposal_price_quote", "negotiation_review" , "closed_lost", "closed_won", "dead"] 
     labels = [f"Target ({date1} to {date2})"]
 
     for p in data:
@@ -393,7 +393,7 @@ def get_chart_data(filters, columns, data):
         achieved_value += p["achieved_value"]
         shortfall += p["shortfall"]
         # if p.sales_stage == "Prospecting":
-        # 	prospecting += p.amount
+        #   prospecting += p.amount
                 
         
 
@@ -403,7 +403,7 @@ def get_chart_data(filters, columns, data):
     ]
     
     # if prospecting:
-    # 	datasets[0]["values"] = [prospecting]
+    #   datasets[0]["values"] = [prospecting]
     
     datasets[0]["values"] = [bottomline_target]
     datasets[1]["values"] = [achieved_value]

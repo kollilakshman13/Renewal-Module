@@ -44,7 +44,18 @@ def get_user_notifications(offset=0, limit=10):
     notifications = frappe.get_all(
         "Notification Log",
         filters={"for_user": user},
-        fields=["name", "subject", "email_content", "creation", "read"],
+        fields=[
+            "name",
+            "subject",
+            "email_content",
+            "document_type",
+            "document_name",
+            "link",
+            "type",
+            "from_user",
+            "creation",
+            "read",
+        ],
         order_by="creation desc",
         limit_start=int(offset),
         limit_page_length=int(limit)
@@ -518,45 +529,45 @@ def get_contact_emails(customer=None):
 
 @frappe.whitelist()
 def get_closed_by_for_issue(issue_name):
-	"""Return full name of the user who closed the given Issue."""
-	if not issue_name:
-		return {}
+    """Return full name of the user who closed the given Issue."""
+    if not issue_name:
+        return {}
 
-	closed_by = None
+    closed_by = None
 
-	# Try to get from Communication
-	comm = frappe.db.get_value(
-		"Communication",
-		{
-			"reference_doctype": "Issue",
-			"reference_name": issue_name,
-			"content": ["like", "%<p>Status: <b>Closed</b></p>%"]
-		},
-		["owner"],
-		order_by="creation desc"
-	)
+    # Try to get from Communication
+    comm = frappe.db.get_value(
+        "Communication",
+        {
+            "reference_doctype": "Issue",
+            "reference_name": issue_name,
+            "content": ["like", "%<p>Status: <b>Closed</b></p>%"]
+        },
+        ["owner"],
+        order_by="creation desc"
+    )
 
-	if comm:
-		user_fullname = frappe.db.get_value("User", comm, "full_name")
-		closed_by = user_fullname or comm
+    if comm:
+        user_fullname = frappe.db.get_value("User", comm, "full_name")
+        closed_by = user_fullname or comm
 
-	# If still not found, fallback to Comment (System Log)
-	if not closed_by:
-		comment_owner = frappe.db.get_value(
-			"Comment",
-			{
-				"reference_doctype": "Issue",
-				"reference_name": issue_name,
-				"content": ["like", "%Status changed to Closed%"]
-			},
-			["owner"],
-			order_by="creation desc"
-		)
-		if comment_owner:
-			user_fullname = frappe.db.get_value("User", comment_owner, "full_name")
-			closed_by = user_fullname or comment_owner
+    # If still not found, fallback to Comment (System Log)
+    if not closed_by:
+        comment_owner = frappe.db.get_value(
+            "Comment",
+            {
+                "reference_doctype": "Issue",
+                "reference_name": issue_name,
+                "content": ["like", "%Status changed to Closed%"]
+            },
+            ["owner"],
+            order_by="creation desc"
+        )
+        if comment_owner:
+            user_fullname = frappe.db.get_value("User", comment_owner, "full_name")
+            closed_by = user_fullname or comment_owner
 
-	return {"closed_by": closed_by or ""}
+    return {"closed_by": closed_by or ""}
 
 
 @frappe.whitelist()

@@ -530,8 +530,7 @@ async function applyStatusFilterImmediately() {
 	else newUrl.searchParams.delete("priority");
 	if (workingAgentVals.length) newUrl.searchParams.set("working_agent", workingAgentVals.join(","));
 	else newUrl.searchParams.delete("working_agent");
-	if (activeTicketType) newUrl.searchParams.set("ticket_type", activeTicketType);
-	else newUrl.searchParams.delete("ticket_type");
+
 	if (filtersEncoded) newUrl.searchParams.set("filters", filtersEncoded);
 	window.history.replaceState({}, "", newUrl.toString());
 }
@@ -732,11 +731,7 @@ async function applyWorkingAgentFilterImmediately() {
 	} else {
 		newUrl.searchParams.delete("working_agent");
 	}
-	if (activeTicketType) {
-		newUrl.searchParams.set("ticket_type", activeTicketType);
-	} else {
-		newUrl.searchParams.delete("ticket_type");
-	}
+
 	if (filtersEncoded) {
 		newUrl.searchParams.set("filters", filtersEncoded);
 	}
@@ -995,7 +990,6 @@ function bindFilterEvents() {
 	const statusFilter = document.getElementById("filterstatus");
 	const priorityFilter = document.getElementById("filterPriority");
 	const workingAgentFilter = document.getElementById("filterworkingagent");
-	const ticketTypeFilter = document.getElementById("filterTicketType");
 	const filterButton = document.querySelector('.filter-button');
 	const clearFilterButton = document.querySelector('.filter-x-button');
 
@@ -1004,24 +998,6 @@ function bindFilterEvents() {
 		$(priorityFilter).off("change").on("change", () => {
 			syncPlaceholder(priorityFilter);
 			active_priority = priorityFilter.value || "";
-			clearKpiHighlights();
-			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
-			updateUrlWithFilters(saved_filters);
-		});
-	}
-
-	if (ticketTypeFilter) {
-		syncPlaceholder(ticketTypeFilter);
-		$(ticketTypeFilter).off("change").on("change", () => {
-			syncPlaceholder(ticketTypeFilter);
-			activeTicketType = ticketTypeFilter.value || "";
-			try {
-				if (activeTicketType) {
-					localStorage.setItem("ticket_list_active_tab", activeTicketType);
-				} else {
-					localStorage.removeItem("ticket_list_active_tab");
-				}
-			} catch (e) {}
 			clearKpiHighlights();
 			loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
 			updateUrlWithFilters(saved_filters);
@@ -1054,11 +1030,7 @@ function bindFilterEvents() {
 				newUrl.searchParams.delete("working_agent");
 			}
 
-			if (activeTicketType) {
-				newUrl.searchParams.set("ticket_type", activeTicketType);
-			} else {
-				newUrl.searchParams.delete("ticket_type");
-			}
+
 
 			if (filters && filters.length) {
 				const encoded = encodeURIComponent(JSON.stringify(filters));
@@ -1354,12 +1326,6 @@ function bindFilterEvents() {
 			selectedAgents = [];
 			updateWorkingAgentDisplay();
 
-			const ticketTypeFilter = document.getElementById("filterTicketType");
-			if (ticketTypeFilter) {
-				ticketTypeFilter.value = "";
-				syncPlaceholder(ticketTypeFilter);
-			}
-
 			clearKpiHighlights();
 
 			active_status = [];
@@ -1409,17 +1375,6 @@ async function applyUrlFilters() {
 	}
 
 	const params = new URLSearchParams(window.location.search);
-	const ticketTypeFromUrl = params.get("ticket_type");
-	if (ticketTypeFromUrl !== null) {
-		activeTicketType = ticketTypeFromUrl;
-	} else {
-		activeTicketType = "";
-	}
-	const ticketTypeFilter = document.getElementById("filterTicketType");
-	if (ticketTypeFilter) {
-		ticketTypeFilter.value = activeTicketType || "";
-		syncPlaceholder(ticketTypeFilter);
-	}
 
 	const statusRaw = params.get("status") || "";
 	const statusList = statusRaw ? statusRaw.split(",").map(v => v.trim()).filter(v => v) : [];
@@ -1745,15 +1700,10 @@ function openDetail(id) {
 }
 window.openDetail = openDetail;
 
-/** Switches the SPA to the ticket list / dashboard panel and syncs active ticket type filter. */
+/** Switches the SPA to the ticket list / dashboard panel. */
 function showDashboardView(options = {}) {
 	goTo("page-dashboard");
 	setPageTitle("Ticket List");
-	const ticketTypeFilter = document.getElementById("filterTicketType");
-	if (ticketTypeFilter) {
-		ticketTypeFilter.value = activeTicketType || "";
-		syncPlaceholder(ticketTypeFilter);
-	}
 	if (!options.skipFetch) {
 		loadIssueDashboardData({ reset: true });
 	}
@@ -2300,11 +2250,7 @@ function applyTicketSavedFilter(filterId) {
 				newUrl.searchParams.delete("working_agent");
 			}
 
-			if (activeTicketType) {
-				newUrl.searchParams.set("ticket_type", activeTicketType);
-			} else {
-				newUrl.searchParams.delete("ticket_type");
-			}
+
 
 			if (saved_filters && saved_filters.length) {
 				const encoded = encodeURIComponent(JSON.stringify(saved_filters));
@@ -3781,12 +3727,7 @@ async function initTicketListPage() {
 async function loadKpiCounts() {
 	// Fetch accurate server-side KPI counts (not limited by page size)
 	try {
-		const ticketTypeEl = document.getElementById("filterTicketType");
-		const currentTicketType = (ticketTypeEl ? ticketTypeEl.value : activeTicketType) || "";
 		const args = {};
-		if (currentTicketType) {
-			args.ticket_type = currentTicketType;
-		}
 		if (typeof active_status !== "undefined" && active_status && active_status.length) {
 			args.status = JSON.stringify(active_status);
 		}
@@ -3853,7 +3794,6 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
 		const statusEl = document.getElementById("filterstatus");
 		const priorityEl = document.getElementById("filterPriority");
 		const workingAgentEl = document.getElementById("filterworkingagent");
-		const ticketTypeEl = document.getElementById("filterTicketType");
 
 		const normalizeAgents = (val) => {
 			if (!val) return [];
@@ -3877,7 +3817,7 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
 			: (workingAgentEl ? getSelectValues(workingAgentEl) : (active_working_agent || []));
 		activeTicketType = override_filters.hasOwnProperty('ticket_type')
 			? override_filters.ticket_type
-			: (ticketTypeEl ? ticketTypeEl.value : (activeTicketType || ""));
+			: "";
 
 		const activeSavedFilters = (passed_saved_filters !== null && passed_saved_filters !== undefined) ? passed_saved_filters : saved_filters;
 		const filtersPayload = (activeSavedFilters || []).map(f => {
@@ -3898,8 +3838,7 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
 			status: active_status,
 			priority: active_priority,
 			working_agent: active_working_agent,
-			filters: filtersPayload,
-			ticket_type: activeTicketType
+			filters: filtersPayload
 		});
 
 		const issues = Array.isArray(payload.data) ? payload.data : [];
@@ -3944,7 +3883,7 @@ async function loadIssueDashboardData({ append = false, saved_filters: passed_sa
  * @param {Array|null}    [options.filters=null]                - Advanced filter tuples.
  * @returns {Promise<{issues: Object[], total_count: number, status_counts: Object}>}
  */
-async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, status = null, priority = null, working_agent = null, filters = null, ticket_type = null } = {}) {
+async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, status = null, priority = null, working_agent = null, filters = null } = {}) {
 	try {
 		const args = {
 			start,
@@ -3954,7 +3893,6 @@ async function fetchIssueList({ start = 0, pageLength = DEFAULT_PAGE_LENGTH, sta
 		if (priority) args.priority = priority;
 		if (working_agent && working_agent.length) args.working_agent = JSON.stringify(working_agent);
 		if (filters && filters.length) args.filters = JSON.stringify(filters);
-		if (ticket_type) args.ticket_type = ticket_type;
 
 		const response = await frappe.call({
 			method: "renewal_module.custom_module.page.ticket_list.ticket_list.get_dashboard_tickets",
@@ -8888,11 +8826,6 @@ function bindTicketListTemplateEvents() {
 		$root.find(".kpi").removeClass("kpi-active");
 
 		activeTicketType = "";
-		const ticketTypeFilter = document.getElementById("filterTicketType");
-		if (ticketTypeFilter) {
-			ticketTypeFilter.value = "";
-			syncPlaceholder(ticketTypeFilter);
-		}
 		const newUrl = new URL(window.location.href);
 		newUrl.searchParams.delete("status");
 		newUrl.searchParams.delete("priority");
@@ -9074,11 +9007,7 @@ async function handleKpiCardClick(id) {
 		newUrl.searchParams.delete("working_agent");
 	}
 
-	if (activeTicketType) {
-		newUrl.searchParams.set("ticket_type", activeTicketType);
-	} else {
-		newUrl.searchParams.delete("ticket_type");
-	}
+
 
 	if (saved_filters.length) {
 		newUrl.searchParams.set("filters", encodeURIComponent(JSON.stringify(saved_filters)));
@@ -9093,8 +9022,7 @@ async function handleKpiCardClick(id) {
 		override_filters: {
 			status: selectedStatuses,
 			priority: active_priority,
-			working_agent: selectedAgents,
-			ticket_type: activeTicketType
+			working_agent: selectedAgents
 		}
 	});
 }
@@ -19356,11 +19284,6 @@ window.resetWiz = function () {
 /* ─── TICKET TYPE TAB & WIZARD HELPERS ─── */
 window.switchTicketTypeTab = function (type, el) {
 	activeTicketType = type || "";
-	const ticketTypeFilter = document.getElementById("filterTicketType");
-	if (ticketTypeFilter) {
-		ticketTypeFilter.value = activeTicketType;
-		syncPlaceholder(ticketTypeFilter);
-	}
 	clearKpiHighlights();
 	loadIssueDashboardData({ reset: true, saved_filters: saved_filters });
 	try {

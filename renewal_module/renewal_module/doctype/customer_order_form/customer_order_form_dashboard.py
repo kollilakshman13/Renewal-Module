@@ -8,7 +8,7 @@ def get_data():
                 "internal_links": {
                         "Supplier Quotation": ["items", "supplier_quotation"],
                         "ORC List":["items","orc_id"]
-		 },
+         },
                 "transactions": [
                         {"label": _("Reference"), "items": ["Supplier Quotation", "ORC List"]},
                         # {"label": _("Reference"), "items": ["ORC List"]}

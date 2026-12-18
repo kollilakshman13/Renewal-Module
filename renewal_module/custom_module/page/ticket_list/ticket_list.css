@@ -1804,6 +1804,11 @@ body[data-route^="ticket-list"] {
     flex: 1;
 }
 
+[data-route^="ticket-list"] .tl-email-meta-from .tl-email-meta-value {
+    color: var(--text);
+    font-weight: 500;
+}
+
 [data-route^="ticket-list"] .tl-email-meta-subject .tl-email-meta-label {
     color: var(--accent);
 }

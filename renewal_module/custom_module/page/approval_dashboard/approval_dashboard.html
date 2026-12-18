@@ -1,0 +1,57 @@
+<!-- Approval Dashboard: same layout as the Supplier Quotation Dashboard -->
+<div id="approval-dashboard-root" class="apprd-root">
+	<main class="apprd-main">
+		<div class="apprd-head">
+			<div>
+				<div class="apprd-crumb">Approvals <span>›</span> Dashboard</div>
+				<h2 class="apprd-title">Approval Dashboard</h2>
+				<div class="apprd-sub" data-ref="subtitle">Loading…</div>
+			</div>
+			<div class="apprd-actions">
+				<div class="apprd-seg" data-ref="scopes"></div>
+				<button type="button" class="apprd-btn apprd-refresh" data-act="refresh"><span class="apprd-rf">↻</span>
+					Refresh</button>
+			</div>
+		</div>
+
+		<div class="apprd-fbar" data-ref="fbar"></div>
+
+		<div class="apprd-kpis" data-ref="kpis"></div>
+
+		<div class="apprd-row">
+			<section class="apprd-card" data-ref="actions">
+				<div class="apprd-card-h"><b>Action needed</b><span data-ref="actions-sub">as of today</span></div>
+				<div class="apprd-card-body"></div>
+			</section>
+			<section class="apprd-card" data-ref="types">
+				<div class="apprd-card-h"><b>By request type</b><span>amount · share of period</span></div>
+				<div class="apprd-card-body"></div>
+			</section>
+		</div>
+
+		<div class="apprd-row apprd-row-2">
+			<section class="apprd-card" data-ref="chart">
+				<div class="apprd-card-h"><b data-ref="chart-title">Requested value</b><span data-ref="chart-sub">by request date</span>
+					<div class="apprd-segs" data-ref="chart-segs"></div>
+				</div>
+				<div class="apprd-card-body"></div>
+			</section>
+			<section class="apprd-card" data-ref="status">
+				<div class="apprd-card-h"><b>Requests by status</b><span>raised in the period</span></div>
+				<div class="apprd-card-body"></div>
+			</section>
+		</div>
+
+		<section class="apprd-card apprd-flush" data-ref="table">
+			<div class="apprd-card-h"><b>Comparison by</b>
+				<div class="apprd-seg" data-ref="groups"></div><span class="apprd-hint" data-ref="table-hint"></span>
+			</div>
+			<div class="apprd-card-body"></div>
+		</section>
+
+		<section class="apprd-card" data-ref="oldest">
+			<div class="apprd-card-h"><b>Waiting longest</b><span data-ref="oldest-sub">as of today</span></div>
+			<div class="apprd-card-body"></div>
+		</section>
+	</main>
+</div>

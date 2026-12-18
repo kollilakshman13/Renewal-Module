@@ -27,6 +27,21 @@ window.initSupportTheme = function () {
     if (window.__supportThemeHamburgerEl && window.__supportThemeHamburgerClickHandler) {
         window.__supportThemeHamburgerEl.removeEventListener("click", window.__supportThemeHamburgerClickHandler);
     }
+    if (window.__supportThemeNotifBtnEl && window.__supportThemeNotifBtnHandler) {
+        window.__supportThemeNotifBtnEl.removeEventListener("click", window.__supportThemeNotifBtnHandler);
+    }
+    if (window.__supportThemeNotifDropdownEl && window.__supportThemeNotifDropdownHandler) {
+        window.__supportThemeNotifDropdownEl.removeEventListener("click", window.__supportThemeNotifDropdownHandler);
+    }
+    if (window.__supportThemeUserBtnEl && window.__supportThemeUserBtnHandler) {
+        window.__supportThemeUserBtnEl.removeEventListener("click", window.__supportThemeUserBtnHandler);
+    }
+    if (window.__supportThemeUserDropdownEl && window.__supportThemeUserDropdownHandler) {
+        window.__supportThemeUserDropdownEl.removeEventListener("click", window.__supportThemeUserDropdownHandler);
+    }
+    if (window.__supportThemeSeeMoreEl && window.__supportThemeSeeMoreHandler) {
+        window.__supportThemeSeeMoreEl.removeEventListener("click", window.__supportThemeSeeMoreHandler);
+    }
 
     const notifBtn = document.getElementById('notifBtn');
     const notifDropdown = document.getElementById('notifDropdown');
@@ -53,44 +68,72 @@ window.initSupportTheme = function () {
         closeDropdown(userDropdown);
     }
 
+    // Always reset to closed state on init / re-init
+    closeAll();
+
+    // Attach single, deduplicated handlers
     if (notifBtn && notifDropdown) {
-        notifBtn.addEventListener('click', e => {
+        window.__supportThemeNotifBtnEl = notifBtn;
+        window.__supportThemeNotifBtnHandler = function (e) {
             if (e.target.closest("#notifDropdown")) return;
             e.stopPropagation();
             if (isOpen(notifDropdown)) {
-                closeDropdown(notifDropdown);          // ✅ double click closes
+                closeDropdown(notifDropdown); // double click closes
             } else {
-                closeDropdown(userDropdown);           // ✅ close other
+                closeDropdown(userDropdown); // close other dropdown
                 openDropdown(notifDropdown);
             }
-            //notifDropdown.classList.toggle('open');
-        });
-        notifDropdown.addEventListener("click", e => {
-            e.stopPropagation(); // keep open
-        });
+        };
+        notifBtn.addEventListener('click', window.__supportThemeNotifBtnHandler);
+
+        window.__supportThemeNotifDropdownEl = notifDropdown;
+        window.__supportThemeNotifDropdownHandler = function (e) {
+            e.stopPropagation(); // keep open when clicking inside
+        };
+        notifDropdown.addEventListener("click", window.__supportThemeNotifDropdownHandler);
     }
 
     if (userBtn && userDropdown) {
-        userBtn.addEventListener('click', e => {
+        window.__supportThemeUserBtnEl = userBtn;
+        window.__supportThemeUserBtnHandler = function (e) {
             e.stopPropagation();
-            // userDropdown.classList.toggle('open');
             if (isOpen(userDropdown)) {
-                closeDropdown(userDropdown);           // ✅ double click closes
+                closeDropdown(userDropdown); // double click closes
             } else {
-                closeDropdown(notifDropdown);          // ✅ close other
+                closeDropdown(notifDropdown); // close other dropdown
                 openDropdown(userDropdown);
             }
-        });
-        userDropdown.addEventListener("click", e => {
-            e.stopPropagation();
-        });
+        };
+        userBtn.addEventListener('click', window.__supportThemeUserBtnHandler);
 
+        window.__supportThemeUserDropdownEl = userDropdown;
+        window.__supportThemeUserDropdownHandler = function (e) {
+            e.stopPropagation();
+        };
+        userDropdown.addEventListener("click", window.__supportThemeUserDropdownHandler);
     }
 
     window.__supportThemeDocClick = () => {
         closeAll();
     };
     document.addEventListener("click", window.__supportThemeDocClick);
+
+    // Ensure dropdowns are cleanly closed if user navigates back/forward
+    if (!window.__supportThemePopstateBound) {
+        window.__supportThemePopstateBound = true;
+        window.addEventListener("popstate", function () {
+            const notif = document.getElementById("notifDropdown");
+            const user = document.getElementById("userDropdown");
+            if (notif) {
+                notif.classList.remove("open");
+                notif.setAttribute("aria-hidden", "true");
+            }
+            if (user) {
+                user.classList.remove("open");
+                user.setAttribute("aria-hidden", "true");
+            }
+        });
+    }
 
     // ========================================
     // SIDEBAR & MENU HANDLER - Clean Model
@@ -443,13 +486,142 @@ window.initSupportTheme = function () {
     let totalUnread = 0;
     let isLoadingNotifications = false;
 
+    // DocType to Custom Page mapping for in-app navigation
+    // (Note: Sales Order routes to standard Form/Sales Order, Customer Order Form to cof-list)
+    const DEFAULT_CUSTOM_PAGE_MAP = {
+        "Customer": "customer-list",
+        "Contact": "contact-list",
+        "Address": "address-list",
+        "Opportunity": "opp-list",
+        "Quotation": "quote-list",
+        "Customer Order Form": "cof-list",
+        "Supplier Quotation": "supplier-quote-list",
+        "Issue": "ticket-list",
+        "Task": "tasks",
+        "Appointment": "appointments",
+        "Call List": "call-lists",
+        "Renewal List":"renewals"
+    };
+
+    /* ----------------------------------
+     * Show Notification Modal Dialog
+     * (For notifications without document link)
+     * ---------------------------------- */
+    function showNotificationModal(notification) {
+        const safeSubject = typeof DOMPurify !== "undefined"
+            ? DOMPurify.sanitize(String(notification.subject || __("Notification")))
+            : frappe.utils.escape_html(String(notification.subject || __("Notification")));
+
+        let rawContent = notification.email_content || notification.subject || "";
+        const safeContent = typeof DOMPurify !== "undefined"
+            ? DOMPurify.sanitize(rawContent)
+            : frappe.utils.escape_html(rawContent);
+
+        const timeStr = notification.creation
+            ? frappe.datetime.prettyDate(notification.creation)
+            : "";
+        const senderStr = notification.from_user
+            ? frappe.utils.escape_html(notification.from_user)
+            : "";
+
+        const modalHtml = `
+            <div class="notification-dialog-body" style="padding: 6px 2px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid #e5e7eb; font-size: 12px; color: #6b7280;">
+                    <div>${senderStr ? `<strong>From:</strong> ${senderStr}` : ""}</div>
+                    <div><i class="fa fa-clock-o me-1"></i>${timeStr}</div>
+                </div>
+                <div style="font-size: 13.5px; line-height: 1.6; color: #1f2937; word-break: break-word;">
+                    ${safeContent || "<p class='text-muted'>No additional content.</p>"}
+                </div>
+            </div>
+        `;
+
+        const d = new frappe.ui.Dialog({
+            title: safeSubject,
+            fields: [
+                {
+                    fieldname: "content_html",
+                    fieldtype: "HTML",
+                    options: modalHtml
+                }
+            ],
+            primary_action_label: __("Close"),
+            primary_action: () => d.hide()
+        });
+        d.show();
+    }
+
+    /* ----------------------------------
+     * Open Notification (Navigate or Show Modal)
+     * ---------------------------------- */
+    function openNotification(notification, element) {
+        // 1. Mark as read immediately
+        markAsRead(notification, element);
+
+        // 2. Close notification dropdown
+        closeDropdown(notifDropdown);
+
+        const customPageMap = Object.assign({}, DEFAULT_CUSTOM_PAGE_MAP, window.NOTIFICATION_CUSTOM_PAGE_MAP || {});
+        const docType = notification.document_type;
+        const docName = notification.document_name;
+        const link = notification.link;
+
+        // 3. Direct URL link
+        if (link && typeof link === "string") {
+            const trimmedLink = link.trim();
+            if (/^https?:\/\//i.test(trimmedLink)) {
+                window.open(trimmedLink, "_blank");
+                return;
+            } else {
+                const internalRoute = trimmedLink.replace(/^\/?(app\/)?/, "").replace(/^#/, "");
+                frappe.set_route(internalRoute);
+                return;
+            }
+        }
+
+        // Permission check before routing to prevent landing on "No Permission" page
+        if (docType && typeof frappe !== "undefined" && frappe.model && typeof frappe.model.can_read === "function") {
+            if (!frappe.model.can_read(docType)) {
+                if (typeof frappe.show_alert === "function") {
+                    frappe.show_alert({
+                        message: __("You do not have permission to view {0} records.", [docType]),
+                        indicator: "orange"
+                    }, 5);
+                }
+                showNotificationModal(notification);
+                return;
+            }
+        }
+
+        // 4. Custom Page mapping
+        if (docType && customPageMap[docType]) {
+            const page = customPageMap[docType];
+            if (docName) {
+                frappe.set_route(page, docName);
+            } else {
+                frappe.set_route(page);
+            }
+            return;
+        }
+
+        // 5. Standard Desk Form or List routing
+        if (docType) {
+            if (docName) {
+                frappe.set_route("Form", docType, docName);
+            } else {
+                frappe.set_route("List", docType);
+            }
+            return;
+        }
+
+        // 6. No document or link -> open standard modal dialog
+        showNotificationModal(notification);
+    }
+
     /* ----------------------------------
      * Load Notifications
      * ---------------------------------- */
     function loadNotifications(reset = false) {
-
-        //console.log("[Notifications] loadNotifications | reset:", reset);
-
         if (isLoadingNotifications) {
             console.warn("[Notifications] Already loading, skipping");
             return;
@@ -464,16 +636,11 @@ window.initSupportTheme = function () {
             if (list) list.innerHTML = "";
         }
 
-        //console.log("[Notifications] Calling API with offset:", notificationOffset);
-
         frappe.call({
             method: "renewal_module.api.get_user_notifications",
             args: { offset: notificationOffset, limit: pageLength },
             callback: (r) => {
-
                 isLoadingNotifications = false;
-
-                // console.log("[Notifications] API response:", r.message);
 
                 const notifications = r.message || [];
                 const container = document.getElementById("notification-list");
@@ -490,10 +657,7 @@ window.initSupportTheme = function () {
                     return;
                 }
 
-                notifications.forEach((n, idx) => {
-
-                    //console.log("[Notifications] Render item", idx, n.name);
-
+                notifications.forEach((n) => {
                     const safeHtml =
                         typeof DOMPurify !== "undefined"
                             ? DOMPurify.sanitize(String(n.subject || ""))
@@ -501,40 +665,69 @@ window.initSupportTheme = function () {
 
                     const item = document.createElement("div");
                     item.className = "notification-item text-wrap";
+                    item.setAttribute("role", "button");
+                    item.setAttribute("tabindex", "0");
+
+                    // Build reference label if document info exists
+                    let docInfoHtml = "";
+                    if (n.document_type) {
+                        const safeDocType = frappe.utils.escape_html(n.document_type);
+                        const safeDocName = n.document_name ? ` · ${frappe.utils.escape_html(n.document_name)}` : "";
+                        docInfoHtml = `<div class="notif-doc-ref text-muted">
+                            <i class="fa fa-file-text-o me-1"></i>${safeDocType}${safeDocName}
+                        </div>`;
+                    }
+
                     item.innerHTML = `
-                        <span class="notif-dot ${n.read ? "read" : "unread"}"></span>
-                        <div>
-                        <div class="notif-title">${safeHtml}</div>
-                        <div class="notif-time">${frappe.datetime.prettyDate(n.creation)}</div>
+                        <span class="notif-dot ${n.read ? "read" : "unread"}" title="${n.read ? "Read" : "Mark as read"}"></span>
+                        <div class="notif-body flex-grow-1">
+                            <div class="notif-title">${safeHtml}</div>
+                            ${docInfoHtml}
+                            <div class="notif-time">${frappe.datetime.prettyDate(n.creation)}</div>
                         </div>
                     `;
-                    //console.log("item", item);
 
+                    // Dot click: marks as read ONLY (does not navigate)
+                    const dotEl = item.querySelector(".notif-dot");
+                    if (dotEl) {
+                        dotEl.addEventListener("click", (e) => {
+                            e.stopPropagation();
+                            markAsRead(n, item);
+                        });
+                    }
+
+                    // Main item click: marks as read AND navigates to custom page / standard model / modal
                     item.addEventListener("click", (e) => {
-                        e.stopPropagation(); // prevent button toggle
-                        //console.log("[Notifications] Clicked:", n.name);
-                        markAsRead(n, item);
+                        e.stopPropagation();
+                        openNotification(n, item);
+                    });
+
+                    // Keyboard access: Enter / Space triggers navigation
+                    item.addEventListener("keydown", (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openNotification(n, item);
+                        }
                     });
 
                     container.appendChild(item);
                 });
 
-                // ✅ Update offset correctly
+                // Update offset correctly
                 notificationOffset += notifications.length;
-                //console.log("[Notifications] New offset:", notificationOffset);
 
-                // ✅ Update unread count
+                // Update unread count
                 const unreadCount = notifications.filter(n => !n.read).length;
                 totalUnread += unreadCount;
                 updateBadge(totalUnread);
 
-                // ✅ Update total text
+                // Update total text
                 const totalEl = document.getElementById("total-notifications");
                 if (totalEl) {
                     totalEl.innerText = `${notificationOffset}`;
                 }
 
-                // ✅ Show / hide See More
+                // Show / hide See More
                 if (seeMoreBtn) {
                     seeMoreBtn.style.display =
                         notifications.length < pageLength ? "none" : "block";
@@ -544,28 +737,24 @@ window.initSupportTheme = function () {
     }
 
     function markAsRead(notification, element) {
-
         if (notification.read) return;
 
-        //console.log("[Notifications] Marking read:", notification.name);
+        // Optimistically update UI immediately
+        notification.read = 1;
+        if (element) {
+            const dot = element.querySelector(".notif-dot");
+            if (dot) {
+                dot.classList.remove("unread");
+                dot.classList.add("read");
+                dot.setAttribute("title", __("Read"));
+            }
+        }
+        if (totalUnread > 0) totalUnread--;
+        updateBadge(totalUnread);
 
         frappe.call({
             method: "renewal_module.api.mark_notification_as_read",
-            args: { notification_name: notification.name },
-            callback: () => {
-
-                const dot = element.querySelector(".notif-dot");
-                if (dot) {
-                    dot.classList.remove("unread");
-                    dot.classList.add("read");
-                }
-
-                notification.read = 1;
-                if (totalUnread > 0) totalUnread--;
-                updateBadge(totalUnread);
-
-                //console.log("[Notifications] Marked read:", notification.name);
-            }
+            args: { notification_name: notification.name }
         });
     }
 
@@ -587,12 +776,14 @@ window.initSupportTheme = function () {
     const seeMoreBtn = document.getElementById("see-more-btn");
 
     if (seeMoreBtn) {
-        seeMoreBtn.addEventListener("click", (e) => {
+        window.__supportThemeSeeMoreEl = seeMoreBtn;
+        window.__supportThemeSeeMoreHandler = function (e) {
             e.preventDefault();
             e.stopPropagation(); // 🔥 VERY IMPORTANT (inside button)
             //console.log("[Notifications] See More clicked");
             loadNotifications(false);
-        });
+        };
+        seeMoreBtn.addEventListener("click", window.__supportThemeSeeMoreHandler);
     }
 
     frappe.after_ajax(() => {

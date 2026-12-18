@@ -1,19 +1,26 @@
+// SaleIQ Tasks — list, detail and 3-step new-task wizard.
+// Routes:  /app/tasks            list
+//          /app/tasks/new        wizard (prefill: ?reference=&reference_to=&subject=&type=, or frappe.route_options)
+//          /app/tasks/<name>     detail
+//          /app/tasks/<name>/edit  detail (fields are edited inline there)
+// Linked records open in their SaleIQ page where one exists (see TQ_RECORD_PAGES).
+// The previous implementation is kept in ./tasksv1 for reference.
+
 frappe.pages['tasks'].on_page_load = function (wrapper) {
-	localStorage.removeItem('task_page_length');
 	new taskspage(wrapper);
 };
 
 frappe.pages['tasks'].on_page_show = function (wrapper) {
-	console.log("🔄 Tasks page showing");
 	const pageWrapper = wrapper || $(".page")[0] || document.body;
+	// all page styles are scoped to [data-route^="tasks"], same as Opp list v3
+	if (!String($("body").attr("data-route") || "").startsWith("tasks")) $("body").attr("data-route", "tasks");
+	tqLoadFonts();
 	const ensureSupportLayoutLoaded = (cb) => {
 		if (typeof loadSupportLayout === "function") return cb();
 		frappe.require(["/assets/renewal_module/js/issue_themes/support_layout2.js"], () => {
 			setTimeout(cb, 10);
 		});
-		frappe.require([
-			"/assets/renewal_module/css/issue_themes/support_theme2.css",
-		]);
+		frappe.require(["/assets/renewal_module/css/issue_themes/support_theme2.css"]);
 	};
 	ensureSupportLayoutLoaded(() => {
 		loadSupportLayout(pageWrapper, () => {
@@ -25,28 +32,244 @@ frappe.pages['tasks'].on_page_show = function (wrapper) {
 	});
 };
 
+/* ------------------------------------------------------------------ */
+/* constants & helpers                                                  */
+/* ------------------------------------------------------------------ */
+
+const TQ_API = "renewal_module.custom_module.page.tasks.tasks.";
+const TQ_FLOW = ["Open", "Working", "Pending Review", "Completed"];
+const TQ_FLOW_LABEL = { "Open": "Open", "Working": "Working", "Pending Review": "Pending review", "Completed": "Completed" };
+const TQ_OPEN = ["Open", "Working", "Pending Review", "Overdue"];
+const TQ_TYPE_STYLE = {
+	"Demo": ["#f3e8ff", "#6b21a8"], "Pricing": ["#fef3c7", "#92400e"], "Follow-up": ["#e0f2fe", "#075985"],
+	"Site survey": ["#dcfce7", "#166534"], "Proposal": ["#eef2ff", "#3730a3"], "Meeting": ["#fce7f3", "#9d174d"],
+	"Other": ["#f1f3f8", "#2a3050"],
+};
+// same colours whatever the spelling ("Follow Up", "Follow-up", "site survey")
+const tqTypeStyle = (t) => { const k = String(t || "").toLowerCase().replace(/[^a-z0-9]/g, ""); const hit = Object.keys(TQ_TYPE_STYLE).find((x) => x.toLowerCase().replace(/[^a-z0-9]/g, "") === k); return hit ? TQ_TYPE_STYLE[hit] : null; };
+const TQ_AV = [["#e0e7ff", "#3730a3"], ["#dcfce7", "#166534"], ["#fee2e2", "#991b1b"], ["#fce7f3", "#9d174d"],
+	["#ffedd5", "#9a3412"], ["#e0f2fe", "#075985"], ["#f3e8ff", "#6b21a8"], ["#fef3c7", "#92400e"]];
+// status pill colours [background, text, dot]
+const TQ_STATUS_PILL = {
+	"Open": ["#eef2ff", "#2f4de0", "#2f4de0"], "Working": ["#fffbeb", "#b45309", "#f59e0b"],
+	"Pending Review": ["#fff7ed", "#c2410c", "#f97316"], "Overdue": ["#fff1f2", "#be123c", "#e11d48"],
+	"Template": ["#f5f3ff", "#6d28d9", "#7c3aed"], "Completed": ["#ecfdf5", "#047857", "#10b981"],
+	"Cancelled": ["#f1f5f9", "#475569", "#94a3b8"],
+};
+const tqStatusPill = (s) => TQ_STATUS_PILL[s] || ["#f1f3f8", "#2a3050", "#9ca3af"];
+const TQ_STATUS_DOT = { "Open": "#2f4de0", "Working": "#f59e0b", "Pending Review": "#d97706", "Overdue": "#be123c", "Completed": "#10b981", "Cancelled": "#9ca3af", "Template": "#9ca3af" };
+const TQ_STATUS_TEXT = { "Pending Review": "#b45309", "Overdue": "#be123c", "Completed": "#047857", "Cancelled": "#6b7190" };
+const TQ_PRIO = { "Urgent": "#be123c", "High": "#be123c", "Medium": "#b45309", "Low": "#4b5270" };
+const TQ_PRIO_PILL = { "Urgent": ["#fff1f2", "#be123c"], "High": ["#fff1f2", "#be123c"], "Medium": ["#fffbeb", "#b45309"], "Low": ["#f1f3f8", "#4b5270"] };
+// activity panel: [background, colour, icon path] (same palette as Quote list v3)
+const TQA_TYPES = {
+	Note: ["#eef2ff", "#4338ca", "M14 3v4a1 1 0 0 0 1 1h4M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2zM9 13h6M9 17h4"],
+	Call: ["#d9f7ea", "#047857", "M5 4h4l2 5l-2.5 1.5a11 11 0 0 0 5 5l1.5 -2.5l5 2v4a2 2 0 0 1 -2 2a16 16 0 0 1 -15 -15a2 2 0 0 1 2 -2"],
+	Appointment: ["#fff0e2", "#c2410c", "M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2zM16 3v4M8 3v4M4 11h16"],
+	Task: ["#ffe4e6", "#be123c", "M9 11l3 3l8 -8M20 12v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h9"],
+	Comment: ["#f1f3f9", "#4b5270", "M8 9h8M8 13h6M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12z"],
+};
+const TQ_PRIOS_FALLBACK = ["Low", "Medium", "High", "Urgent"];
+const TQ_DUE = [["", "Any time"], ["today", "Today"], ["week", "This week"], ["next7", "Next 7 days"], ["none", "No due date"]];
+const TQ_DURS = [["30 min", 30], ["1 hour", 60], ["2 hours", 120], ["Half day", 240], ["Full day", 540]];
+// quick filter buttons: [kind, label, state key, search placeholder]
+const TQ_QUICK = [
+	["id", "ID", "ids", "Search task ID or subject"],
+	["assigned", "Assigned to", "assigned", "Search person, designation"],
+	["status", "Status", "statuses", "Search status"],
+	["priority", "Priority", "priorities", "Search priority"],
+];
+// due is set only by the "Due today" summary tile (there is no Due filter button)
+const tqEmptyQuick = () => ({ ids: [], assigned: [], statuses: [], priorities: [], due: "" });
+const TQ_SPANS = [
+	["today", "Today"], ["yesterday", "Yesterday"], ["tomorrow", "Tomorrow"],
+	["this week", "This Week"], ["last week", "Last Week"], ["next week", "Next Week"],
+	["this month", "This Month"], ["last month", "Last Month"], ["next month", "Next Month"],
+	["last 7 days", "Last 7 Days"], ["last 30 days", "Last 30 Days"], ["last 60 days", "Last 60 Days"], ["last 90 days", "Last 90 Days"],
+	["next 7 days", "Next 7 Days"], ["next 30 days", "Next 30 Days"],
+	["this quarter", "This Fiscal Quarter"], ["last quarter", "Last Fiscal Quarter"], ["next quarter", "Next Fiscal Quarter"],
+	["this fiscal year", "This Fiscal Year"], ["last fiscal year", "Last Fiscal Year"], ["next fiscal year", "Next Fiscal Year"],
+	["this calendar year", "This Calendar Year"], ["last calendar year", "Last Calendar Year"],
+];
+
+const TQ_I = {
+	back: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+	plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+	search: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8a90ad" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+	chev: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+	filter: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>',
+	edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+	box: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2f4de0" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>',
+	user: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
+	trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>',
+	chev: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+	more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+};
+
+const tqEsc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+
+function tqLoadFonts() {
+	// same font files as Opp list v3, so both pages render identically
+	if (document.querySelector('link[data-opp-list-v3-fonts="1"]') || document.getElementById("tq-fonts")) return;
+	const l = document.createElement("link");
+	l.id = "tq-fonts";
+	l.rel = "stylesheet";
+	l.href = "https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap";
+	l.setAttribute("data-opp-list-v3-fonts", "1");
+	document.head.appendChild(l);
+}
+
+function tqInitials(name) {
+	const parts = String(name || "?").replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+	if (!parts.length) return "?";
+	if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+	return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function tqColor(seed) {
+	let h = 0;
+	const s = String(seed || "");
+	for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+	return TQ_AV[h % TQ_AV.length];
+}
+
+function tqAvatar(name, size = 24, seed = null, image = null) {
+	const [bg, fg] = tqColor(seed || name);
+	const fs = size >= 30 ? 11 : 10;
+	const inner = image ? `<img src="${tqEsc(image)}" alt="">` : tqEsc(tqInitials(name));
+	return `<span class="tq-av" style="width:${size}px;height:${size}px;background:${bg};color:${fg};font-size:${fs}px">${inner}</span>`;
+}
+
+function tqTypeChip(type) {
+	if (!type) return '<span class="tq-type" style="background:#f1f3f9;color:#9aa1bd">No type</span>';
+	const t = type;
+	const [bg, fg] = tqTypeStyle(t) || tqColor(t);
+	return `<span class="tq-type" style="background:${bg};color:${fg}">${tqEsc(t)}</span>`;
+}
+
+function tqDt(v) { return v ? moment(v) : null; }
+
+function tqWindow(t) {
+	// Task has a Date start + Datetime end; the wizard stores the duration in expected_time (hours).
+	const end = tqDt(t.end_dt || t.exp_end_date);
+	let start = t.start_dt ? tqDt(t.start_dt) : null;
+	let startHasTime = !!t.start_dt;
+	if (!start && end && Number(t.expected_time)) {
+		const derived = end.clone().subtract(Number(t.expected_time) * 60, "minutes");
+		// older tasks use expected_time as a work estimate; only trust it when it matches the start date
+		if (!t.exp_start_date || derived.isSame(moment(t.exp_start_date), "day")) {
+			start = derived;
+			startHasTime = true;
+		}
+	}
+	if (!start && t.exp_start_date) start = tqDt(t.exp_start_date);
+	if (t.start_dt && start && end && !end.clone().subtract(Number(t.expected_time || 0) * 60, "minutes").isSame(start)) startHasTime = false;
+	if (t.start_dt && !Number(t.expected_time)) startHasTime = false;
+	return { start, end, startHasTime };
+}
+
+function tqIsOverdue(t) {
+	if (t.status === "Overdue") return true;
+	if (!["Open", "Working", "Pending Review"].includes(t.status)) return false;
+	return !!(t.exp_end_date && moment(t.exp_end_date).isBefore(moment()));
+}
+
+function tqDisplayStatus(t) { return tqIsOverdue(t) ? "Overdue" : (t.status || "Open"); }
+
+function tqStatusHTML(status) {
+	const label = TQ_FLOW_LABEL[status] || status;
+	const color = TQ_STATUS_TEXT[status] ? `color:${TQ_STATUS_TEXT[status]}` : "";
+	return `<span class="tq-status" style="${color}"><span class="tq-dot" style="background:${TQ_STATUS_DOT[status] || "#9ca3af"}"></span>${tqEsc(label)}</span>`;
+}
+
+function tqWhen(m) {
+	if (!m) return "";
+	const now = moment();
+	if (m.isSame(now, "day")) return "today " + m.format("HH:mm");
+	if (m.isSame(now.clone().subtract(1, "day"), "day")) return "yesterday " + m.format("HH:mm");
+	return m.format(m.isSame(now, "year") ? "DD MMM HH:mm" : "DD MMM YYYY HH:mm");
+}
+
+function tqDuration(mins) {
+	if (!mins || mins <= 0) return "—";
+	const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = Math.round(mins % 60);
+	const out = [];
+	if (d) out.push(d + (d === 1 ? " day" : " days"));
+	if (h) out.push(h + (h === 1 ? " hour" : " hours"));
+	if (m) out.push(m + " min");
+	return out.join(" ");
+}
+
+// records that have their own SaleIQ page open there; everything else opens the standard form
+const TQ_RECORD_PAGES = {
+	"Opportunity": "opp-list-v3",
+	"Quotation": "quote-list-v3",
+	"Customer Order Form": "cof-list-v3",
+	"Supplier Quotation": "supplier-quote-list-",
+	"Renewal List": "renewals-v3",
+	"ORC List": "orc-list-v3",
+	"Task": "tasks",
+};
+function tqRecordUrl(dt, dn) {
+	const page = TQ_RECORD_PAGES[dt];
+	return page ? `/app/${page}/${encodeURIComponent(dn)}` : `/app/${frappe.router ? frappe.router.slug(dt) : String(dt).toLowerCase().replace(/ /g, "-")}/${encodeURIComponent(dn)}`;
+}
+function tqOpenRecord(dt, dn, e) {
+	if (!dt || !dn) return;
+	if (e && (e.ctrlKey || e.metaKey || e.button === 1)) { window.open(tqRecordUrl(dt, dn), "_blank"); return; }
+	const page = TQ_RECORD_PAGES[dt];
+	if (page) frappe.set_route(page, dn);
+	else frappe.set_route("Form", dt, dn);
+}
+
+function tqPlural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+
+function tqSanitize(html) {
+	const tpl = document.createElement("template");
+	tpl.innerHTML = html || "";
+	tpl.content.querySelectorAll("script,style,iframe,object,embed,link,meta,form").forEach((n) => n.remove());
+	tpl.content.querySelectorAll("*").forEach((n) => {
+		[...n.attributes].forEach((a) => {
+			const name = a.name.toLowerCase();
+			if (name.startsWith("on") || ((name === "href" || name === "src") && /^\s*javascript:/i.test(a.value))) n.removeAttribute(a.name);
+		});
+	});
+	return tpl.innerHTML;
+}
+
+function tqHtmlToText(html) {
+	if (!html) return "";
+	const div = document.createElement("div");
+	div.innerHTML = String(html).replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>\s*<p[^>]*>/gi, "\n").replace(/<\/(div|li)>/gi, "\n");
+	return (div.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function tqTextToHtml(text) {
+	if (!text) return "";
+	return String(text).split(/\n{2,}/).map((p) => `<p>${tqEsc(p).replace(/\n/g, "<br>")}</p>`).join("");
+}
+
+function tqLocalInput(m) { return m ? m.format("YYYY-MM-DDTHH:mm") : ""; }
+
+/* ------------------------------------------------------------------ */
+/* page                                                                 */
+/* ------------------------------------------------------------------ */
+
 class taskspage {
 	constructor(wrapper) {
 		this.wrapper = wrapper;
-
-		this.page = frappe.ui.make_app_page({
-			parent: wrapper,
-			title: '',
-			single_column: true
+		this.page = frappe.ui.make_app_page({ parent: wrapper, title: "", single_column: true });
+		this.meta = null;
+		this.list = {
+			scope: localStorage.getItem("tq_scope") || "my",
+ q: tqEmptyQuick(), qLabel: {},
+			adv: [], advLabels: [], activeSaved: null, activeSig: null, page: 1, page_length: 20,
+			rows: [], total: 0, counts: {}, kpis: {},
+		};
+		this._req = 0;
+		$(document).on("mousedown.tqmenu", (e) => {
+			if (!$(e.target).closest(".tq-menu, [data-tq-menu]").length) this.closeMenu();
 		});
-		const savedPageLength = localStorage.getItem('task_page_length');
-		this.page_length = savedPageLength ? parseInt(savedPageLength, 10) : 20;
-		this.all_tasks = [];
-		this.total_records = 0;
-		this.visible_count = 0;
-		this.selected_tasks = new Set();
-		this._permission_cache = null;
-		this._tasks_enabled_users_cache = null;
-		this._task_panel_assign_control = null;
-		this._task_panel_apt_participants_control = null;
-		this._task_panel_call_name_control = null;
-		this._task_panel_call_selected_customer = "";
-		this._current_task_details = null;
 	}
 
 	render() {
@@ -56,7 +279,9 @@ class taskspage {
 				setTimeout(waitForContent, 50);
 				return;
 			}
-			$content.empty().append(frappe.tasks_page_template.body);
+			tqLoadFonts();
+			$content.empty().append('<div class="tq-root"></div>');
+			this.$root = $content.find(".tq-root");
 			this.handleRoute();
 		};
 		waitForContent();
@@ -64,17 +289,12 @@ class taskspage {
 
 	handleRoute() {
 		const route = frappe.get_route();
-		console.log("handleRoute:", route);
-		if (route.length === 1) {
-			return this.show_list();
-		}
-		if (route.length === 2 && route[1] === "new") {
-			return this.show_new();
-		}
-		if (route.length === 2) {
-			const task_id = route[1];
-			return this.show_details(task_id);
-		}
+		this.closeMenu();
+		this.setActiveSidebar();
+		if (route[1] === "new") return this.show_wizard(null);
+		if (route[1] && route[2] === "edit") return this.show_detail(route[1], { edit: true });
+		if (route[1]) return this.show_detail(route[1]);
+		return this.show_list();
 	}
 
 	setPageTitle(title) {
@@ -83,4219 +303,2508 @@ class taskspage {
 	}
 
 	setActiveSidebar() {
-		const route = frappe.get_route();
-		const baseRoute = route[0];
+		const baseRoute = frappe.get_route()[0];
 		$(".side-nav-link").removeClass("active-menu");
 		$(".side-nav-item").removeClass("active-menu-item");
 		$(".menu-parent").removeClass("active");
-
 		$(".side-nav-link[data-page]").each(function () {
-			const linkPage = $(this).data("page");
-			if (!linkPage) return;
-			if (linkPage === baseRoute) {
-				$(this).addClass("active-menu");
-				const $item = $(this).closest(".side-nav-item");
-				$item.addClass("active-menu-item");
-				const $parent = $(this).closest(".menu-parent");
-				if ($parent.length) {
-					$parent.addClass("active");
-					$parent.closest(".sub-menu").each((idx, el) => {
-						const $ancestor = $(el).closest(".menu-parent");
-						if ($ancestor.length) {
-							$ancestor.addClass("active");
-						}
-					});
-				}
+			if ($(this).data("page") !== baseRoute) return;
+			$(this).addClass("active-menu");
+			$(this).closest(".side-nav-item").addClass("active-menu-item");
+			const $parent = $(this).closest(".menu-parent");
+			if ($parent.length) {
+				$parent.addClass("active");
+				$parent.closest(".sub-menu").each((idx, el) => $(el).closest(".menu-parent").addClass("active"));
 			}
 		});
-
-		if (window.syncSupportSidebarArrows) {
-			window.syncSupportSidebarArrows();
-		}
+		if (window.syncSupportSidebarArrows) window.syncSupportSidebarArrows();
 	}
 
-	// ===================== LIST VIEW =====================
-	show_list() {
-		$(".task-list-view").removeClass("d-none");
-		$(".task-details-view").addClass("d-none");
-		$(".new-tasks").addClass("d-none");
-		setTimeout(async () => {
-			try {
-				this.setPageTitle("Tasks");
-				this.setActiveSidebar();
-				this.bindListHeaderActions();
-				this.bindPaginationEvents();
-				this.bindFilterEvents();
-				this.bindRowSelectionHandler();
-				this.bindActionDropdownHandler();
-				this.applyRoleBasedActionVisibility("list");
-				this.applyUrlFilters();
-			} catch (err) {
-				console.error("taskspage.show_list error:", err);
-			}
-		}, 200);
+	async getMeta() {
+		if (this.meta) return this.meta;
+		const r = await frappe.call({ method: TQ_API + "get_board_meta" });
+		this.meta = r.message || { types: [], departments: [], link_doctypes: [], people: [], teams: [] };
+		this.meta.peopleMap = {};
+		(this.meta.people || []).forEach((p) => { this.meta.peopleMap[p.user] = p; });
+		return this.meta;
 	}
 
-	bindListHeaderActions() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const $newTaskBtn = $(wrapper).find("#new-task-btn");
+	/* ---------------- dropdown menu ---------------- */
 
-		if (!$newTaskBtn.length) {
-			return;
-		}
-
-		$newTaskBtn.off("click.tasks_new").on("click.tasks_new", (e) => {
-			e.preventDefault();
-			frappe.set_route("tasks", "new");
-		});
-	}
-
-	async fetch_list_data({ reset = false } = {}) {
-		if (this._fetch_in_progress) return;
-		this._fetch_in_progress = true;
-
-		try {
-			if (reset) {
-				this.all_tasks = [];
-				this.visible_count = 0;
-			}
-
-			const status = this.active_status || "";
-			const id = this.active_id || "";
-			const advFiltersJson = (this.saved_filters && this.saved_filters.length > 0)
-				? JSON.stringify(this.saved_filters)
-				: "";
-
-			const r = await frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_list_data",
-				args: {
-					start: reset ? 0 : (this.all_tasks ? this.all_tasks.length : 0),
-					page_length: this.page_length,
-					status: status,
-					id: id,
-					filters: advFiltersJson
-				}
-			});
-
-			//console.log("[Tasks] get_list_data response:", r && r.message);
-			if (!r || !r.message) {
-				if (reset) { this.all_tasks = []; this.visible_count = 0; this.total_records = 0; }
-				this.render_rows();
-				return;
-			}
-
-			const { data = [], total = 0 } = r.message || {};
-			this.total_records = parseInt(total, 10) || 0;
-
-			if (reset) {
-				this.all_tasks = Array.isArray(data) ? data.slice() : [];
-			} else if (Array.isArray(data) && data.length > 0) {
-				this.all_tasks = [...(this.all_tasks || []), ...data];
-			}
-
-			this.visible_count = Math.min(this.all_tasks.length, this.total_records);
-
-			const wrapper = this.page.wrapper[0] || this.page.wrapper;
-			const visibleEl = wrapper.querySelector("#task-visible-count");
-			const totalEl = wrapper.querySelector("#task-total-count");
-			if (visibleEl) visibleEl.textContent = this.visible_count.toLocaleString();
-			if (totalEl) totalEl.textContent = this.total_records.toLocaleString();
-
-			this.render_rows();
-		} catch (e) {
-			console.error("fetch_list_data error:", e);
-		} finally {
-			this._fetch_in_progress = false;
-		}
-	}
-
-	render_rows() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const tbody = wrapper.querySelector(".tasks-table tbody");
-		if (!tbody) return;
-		tbody.innerHTML = "";
-
-		const data = this.all_tasks || [];
-
-		if (!Array.isArray(data) || data.length === 0) {
-			tbody.insertAdjacentHTML("beforeend", `
-				<tr><td colspan="8" class="text-center text-muted py-4">No tasks found.</td></tr>
-			`);
-			const loadMoreBtn = wrapper.querySelector(".task-btn-more");
-			if (loadMoreBtn) loadMoreBtn.style.display = "none";
-			return;
-		}
-
-		data.forEach(task => {
-			const tr = document.createElement("tr");
-			tr.innerHTML = `
-				<td class="checkbox-cell">
-					<input class="form-check-input form-check-input-light fs-14 product-item-check" type="checkbox" data-task-name="${task.name}">
-				</td>
-				<td>
-					<a href="/app/tasks/${task.name}" class="task-id-link link-reset task-link text-decoration-none"
-					   data-task-name="${task.name}" title="${task.name}">${task.name}</a>
-				</td>
-				<td class="ellipsis" title="${escapeHtml(task.subject)}">${escapeHtml(task.subject)}</td>
-				<td>
-					<span class="pill ${getStatusPillClass(task.status)}" title="${escapeHtml(task.status)}">${escapeHtml(task.status)}</span>
-				</td>
-				<td>
-					<span class="priority-pill priority-${(task.priority || '').toLowerCase()}" title="${escapeHtml(task.priority)}">${escapeHtml(task.priority)}</span>
-				</td>
-				<td class="ellipsis" title="${escapeHtml(task.exp_start_date)}">${formatCustomDate(task.exp_start_date)}</td>
-				<td class="ellipsis" title="${escapeHtml(task.exp_end_date)}">${formatCustomDate(task.exp_end_date)}</td>
-				<td>
-					<div class="d-flex align-items-center justify-content-center gap-1 task-link"
-					     data-task-name="${task.name}" style="cursor:pointer;">
-						<span title="${escapeHtml(task.modified || '')}">${formatRelativeDate(task.modified)}</span>
-						<span class="d-flex align-items-center gap-1 ml-1" title="${task.comment_count || 0}">
-								<i class="fa fa-comment fs-lg"></i>
-								${task.comment_count || 0}
-							</span>
-					</div>
-				</td>
-			`;
-			tbody.appendChild(tr);
-
-			const taskCheckbox = tr.querySelector('input[type="checkbox"]');
-			if (this.selected_tasks.has(task.name)) {
-				taskCheckbox.checked = true;
-			}
-		});
-
-		const loadMoreBtn = wrapper.querySelector(".task-btn-more");
-		if (loadMoreBtn) {
-			loadMoreBtn.style.display = (this.visible_count >= (this.total_records || 0)) ? "none" : "inline-block";
-		}
-
-		$(wrapper).off("click", ".task-link").on("click", ".task-link", function (e) {
-			e.preventDefault();
-			const taskName = $(this).data("task-name");
-			if (!taskName) return;
-			frappe.set_route("tasks", taskName);
-		});
-
-		function escapeHtml(s) {
-			if (s == null) return "";
-			return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-		}
-
-		function getStatusPillClass(status) {
-			switch (status) {
-				case "Open": return "task-pill-open";
-				case "Working": return "task-pill-working";
-				case "Pending Review": return "task-pill-pending-review";
-				case "Overdue": return "task-pill-overdue";
-				case "Completed": return "task-pill-completed";
-				case "Cancelled": return "task-pill-cancelled";
-				default: return "task-pill-cancelled";
-			}
-		}
-
-		function formatCustomDate(dateStr) {
-			if (!dateStr) return "";
-			const d = new Date(dateStr);
-			if (isNaN(d.getTime())) return dateStr;
-			const day = String(d.getDate()).padStart(2, '0');
-			const month = String(d.getMonth() + 1).padStart(2, '0');
-			const year = String(d.getFullYear()).slice(-2);
-			return `${day}-${month}-${year}`;
-		}
-
-		function formatRelativeDate(dateString) {
-			if (!dateString) return "";
-			const modifiedDate = new Date(dateString);
-			const now = new Date();
-			const diffMs = now - modifiedDate;
-			const seconds = Math.floor(diffMs / 1000);
-			const minutes = Math.floor(seconds / 60);
-			const hours = Math.floor(minutes / 60);
-			const days = Math.floor(hours / 24);
-			const months = Math.floor(days / 30);
-			const years = Math.floor(days / 365);
-			if (years > 0) return years + "Y";
-			if (months > 0) return months + "M";
-			if (days > 0) return days + "d";
-			if (hours > 0) return hours + "h";
-			if (minutes > 0) return minutes + "m";
-			return seconds + "s";
-		}
-
-		const table = wrapper.querySelector(".tasks-table");
-		const newTaskBtn = wrapper.querySelector("#new-task-btn");
-		const actionsDropdownEl = wrapper.querySelector("#task-actions-dropdown");
-		if (table) {
-			const all = table.querySelectorAll('tbody input[type="checkbox"]').length;
-			const checked = table.querySelectorAll('tbody input[type="checkbox"]:checked').length;
-			const selectAll = table.querySelector('#selectAllTasks');
-			if (selectAll) selectAll.checked = (all > 0 && all === checked);
-			this.updateActionBarState(table, newTaskBtn, actionsDropdownEl);
-		}
-	}
-
-	bindRowSelectionHandler() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const table = wrapper.querySelector(".tasks-table");
-		const newTaskBtn = wrapper.querySelector("#new-task-btn");
-		const actionsDropdown = wrapper.querySelector("#task-actions-dropdown");
-
-		if (!table || !newTaskBtn || !actionsDropdown) return;
-		if (table.dataset.selectionHandlerBound === "1") return;
-		table.dataset.selectionHandlerBound = "1";
-
-		const selectAllCheckbox = table.querySelector("#selectAllTasks");
-
-		if (selectAllCheckbox) {
-			selectAllCheckbox.addEventListener("change", (e) => {
-				const allRowCheckboxes = table.querySelectorAll('tbody input[type="checkbox"]');
-				allRowCheckboxes.forEach(cb => {
-					cb.checked = e.target.checked;
-					const taskName = cb.dataset.taskName;
-					if (taskName) {
-						if (e.target.checked) this.selected_tasks.add(taskName);
-						else this.selected_tasks.delete(taskName);
-					}
-				});
-				this.updateActionBarState(table, newTaskBtn, actionsDropdown);
-			});
-		}
-
-		table.addEventListener("change", (e) => {
-			if (e.target.matches('tbody input[type="checkbox"]')) {
-				const taskName = e.target.dataset.taskName;
-				if (taskName) {
-					if (e.target.checked) this.selected_tasks.add(taskName);
-					else this.selected_tasks.delete(taskName);
-				}
-				if (selectAllCheckbox) {
-					const all = table.querySelectorAll('tbody input[type="checkbox"]').length;
-					const checked = table.querySelectorAll('tbody input[type="checkbox"]:checked').length;
-					selectAllCheckbox.checked = (all > 0 && all === checked);
-				}
-				this.updateActionBarState(table, newTaskBtn, actionsDropdown);
-			}
-		});
-	}
-
-	updateActionBarState(table, newBtn, actionsDropdown) {
-		const selectedCount = table.querySelectorAll('tbody input[type="checkbox"]:checked').length;
-		const hasVisibleActions = this.hasVisibleActionItems(actionsDropdown);
-		if (selectedCount > 0 && hasVisibleActions) {
-			newBtn.classList.add("d-none");
-			actionsDropdown.classList.remove("d-none");
-		} else {
-			newBtn.classList.remove("d-none");
-			actionsDropdown.classList.add("d-none");
-		}
-	}
-
-	hasVisibleActionItems(dropdownEl) {
-		if (!dropdownEl) return false;
-		const actionItems = dropdownEl.querySelectorAll(".dropdown-item[data-task-action]");
-		for (const item of actionItems) {
-			if (item.style.display !== "none") return true;
-		}
-		return false;
-	}
-
-	bindActionDropdownHandler() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const actionsDropdown = wrapper.querySelector("#task-actions-dropdown");
-
-		if (!actionsDropdown) return;
-
-		const $actionsDropdown = $(actionsDropdown);
-		$actionsDropdown.off("click").on("click", async (e) => {
-			const item = e.target.closest(".dropdown-item");
-			if (!item) return;
-
-			e.preventDefault();
-			const action = item.dataset.taskAction || item.dataset.action;
-			const table = wrapper.querySelector(".tasks-table");
-			const checkedBoxes = table ? table.querySelectorAll('tbody input[type="checkbox"]:checked') : [];
-
-			if (!checkedBoxes.length) {
-				frappe.msgprint(__("Please select at least one Task"));
-				return;
-			}
-
-			const taskNames = Array.from(checkedBoxes)
-				.map(cb => cb.dataset.taskName)
-				.filter(Boolean);
-
-			if (!taskNames.length) {
-				frappe.msgprint(__("No valid Task IDs found."));
-				return;
-			}
-
-			const me = this;
-
-			if (action === "set_completed") {
-				me.bulkUpdate(taskNames, { fieldname: "status", value: "Completed" });
-			} else if (action === "delete") {
-				frappe.confirm(__("Delete {0} selected Task(s)?", [taskNames.length]), () => {
-					frappe.dom.freeze(__("Deleting..."));
-					Promise.all(taskNames.map(name =>
-						frappe.call({ method: "frappe.client.delete", args: { doctype: "Task", name } })
-					)).then(() => {
-						frappe.dom.unfreeze();
-						frappe.show_alert({ message: __("Deleted successfully"), indicator: "red" });
-						me.resetActionBar();
-						me.refreshAllData();
-					}).catch(() => {
-						frappe.dom.unfreeze();
-					});
-				});
-			} else {
-				frappe.msgprint(__("Action '{0}' not implemented yet", [action]));
-			}
-		});
-	}
-
-	getTaskPermissions(forceRefresh = false) {
-		if (!forceRefresh && this._permission_cache) {
-			return Promise.resolve(this._permission_cache);
-		}
-
-		return new Promise((resolve) => {
-			frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_task_permissions",
-				callback: (r) => {
-					const permissions = {
-						write: !!r?.message?.write,
-						delete: !!r?.message?.delete,
-						export: !!r?.message?.export,
-						print: !!r?.message?.print
-					};
-					this._permission_cache = permissions;
-					resolve(permissions);
-				},
-				error: () => {
-					// Fallback keeps UI stable even when permission API fails.
-					const fallback = { write: false, delete: false, export: false, print: false };
-					this._permission_cache = fallback;
-					resolve(fallback);
-				}
-			});
-		});
-	}
-
-	cleanupDropdownDividers(dropdownMenu) {
-		if (!dropdownMenu) return;
-		const children = Array.from(dropdownMenu.children);
-		let lastVisibleWasDivider = true;
-
-		children.forEach((child) => {
-			const divider = child.querySelector(".dropdown-divider");
-			if (divider) {
-				if (lastVisibleWasDivider) {
-					child.style.display = "none";
-				} else {
-					child.style.display = "";
-					lastVisibleWasDivider = true;
-				}
-				return;
-			}
-
-			const hasVisibleAction = !!Array.from(
-				child.querySelectorAll(".dropdown-item[data-task-action]")
-			).find((item) => item.style.display !== "none");
-
-			if (hasVisibleAction) {
-				child.style.display = "";
-				lastVisibleWasDivider = false;
-			} else {
-				child.style.display = "none";
-			}
-		});
-
-		for (let i = children.length - 1; i >= 0; i--) {
-			if (children[i].style.display === "none") continue;
-			if (children[i].querySelector(".dropdown-divider")) {
-				children[i].style.display = "none";
-			}
-			break;
-		}
-	}
-
-	async applyRoleBasedActionVisibility(view = "all") {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const perm = await this.getTaskPermissions();
-
-		const permissionMap = {
-			"set_completed": perm.write,
-			"delete": perm.delete
+	openMenu(anchor, items, { searchable = false, onPick } = {}) {
+		this.closeMenu();
+		const $m = $('<div class="tq-menu" role="menu"></div>').appendTo(document.body);
+		const draw = (q = "") => {
+			const ql = q.toLowerCase();
+			const html = items.filter((it) => it.sep || !ql || (it.label || "").toLowerCase().includes(ql)).map((it, i) => {
+				if (it.sep) return '<div class="tq-menu-sep"></div>';
+				const cls = ["tq-menu-item", it.on ? "on" : "", it.danger ? "danger" : ""].join(" ");
+				const x = it.removable ? `<span class="tq-menu-x" data-remove="${i}" title="Remove">×</span>` : "";
+				return `<button type="button" class="${cls}" data-idx="${items.indexOf(it)}"><span>${tqEsc(it.label)}</span>${it.hint ? `<span class="tq-muted">${tqEsc(it.hint)}</span>` : ""}${x}</button>`;
+			}).join("");
+			$m.find(".tq-menu-list").html(html || '<div class="tq-muted" style="padding:8px 10px">No matches</div>');
 		};
-
-		if (view === "list" || view === "all") {
-			const actionsDropdown = wrapper.querySelector("#task-actions-dropdown");
-			if (actionsDropdown) {
-				Object.keys(permissionMap).forEach(action => {
-					const items = actionsDropdown.querySelectorAll(`.dropdown-item[data-task-action="${action}"]`);
-					items.forEach(item => { item.style.display = permissionMap[action] ? "" : "none"; });
-				});
-				const menu = actionsDropdown.querySelector(".dropdown-menu");
-				this.cleanupDropdownDividers(menu);
-				if (!this.hasVisibleActionItems(actionsDropdown)) {
-					actionsDropdown.classList.add("d-none");
-				}
-			}
-			const table = wrapper.querySelector(".tasks-table");
-			const newBtn = wrapper.querySelector("#new-task-btn");
-			if (table && newBtn && actionsDropdown) this.updateActionBarState(table, newBtn, actionsDropdown);
-		}
-
-		if (view === "details" || view === "all") {
-			const editButtons = wrapper.querySelectorAll("#edit-task-details-btn, .edit-inline-task-btn, .edit-inline-btn[data-task-edit]");
-			editButtons.forEach((btn) => {
-				btn.style.display = perm.write ? "" : "none";
-			});
-		}
-	}
-
-	resetActionBar() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const newTaskBtn = wrapper.querySelector("#new-task-btn");
-		const actionsDropdown = wrapper.querySelector("#task-actions-dropdown");
-
-		if (newTaskBtn && actionsDropdown) {
-			newTaskBtn.classList.remove("d-none");
-			actionsDropdown.classList.add("d-none");
-		}
-
-		this.selected_tasks.clear();
-
-		const table = wrapper.querySelector(".tasks-table");
-		if (table) {
-			const selectAllCheckbox = table.querySelector('#selectAllTasks');
-			if (selectAllCheckbox) selectAllCheckbox.checked = false;
-			table.querySelectorAll('tbody input[type="checkbox"]').forEach(cb => (cb.checked = false));
-		}
-	}
-
-	bulkUpdate(taskNames, updates) {
-		return new Promise((resolve, reject) => {
-			if (!taskNames.length) return resolve();
-
-			frappe.dom.freeze(__("Updating..."));
-
-			Promise.all(taskNames.map(name =>
-				frappe.call({
-					method: "frappe.client.set_value",
-					args: { doctype: "Task", name, fieldname: updates.fieldname, value: updates.value }
-				})
-			)).then(async () => {
-				frappe.dom.unfreeze();
-				frappe.show_alert({ message: __("Updated successfully"), indicator: "green" });
-				this.resetActionBar();
-				await this.refreshAllData();
-				resolve();
-			}).catch((err) => {
-				frappe.dom.unfreeze();
-				console.error("Bulk update failed:", err);
-				reject(err);
-			});
+		$m.html((searchable ? '<input type="text" placeholder="Search…">' : "") + '<div class="tq-menu-list"></div>');
+		draw();
+		const r = anchor.getBoundingClientRect();
+		const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 310);
+		$m.css({ top: r.bottom + window.scrollY + 4, left: Math.max(8, left) });
+		if (searchable) $m.find("input").on("input", (e) => draw(e.target.value)).trigger("focus");
+		$m.on("click", ".tq-menu-x", (e) => {
+			e.stopPropagation();
+			const it = items[$(e.currentTarget).closest(".tq-menu-item").data("idx")];
+			if (it && it.onRemove) it.onRemove();
+			this.closeMenu();
 		});
-	}
-
-	async refreshAllData() {
-		try {
-			await this.fetch_list_data({ reset: true });
-			setTimeout(() => { this.applyRoleBasedActionVisibility(); }, 100);
-		} catch (err) {
-			console.error("[refreshAllData] Failed to refresh:", err);
-		}
-	}
-
-	bindPaginationEvents() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		let pageButtons = wrapper.querySelectorAll(".task-btn-paging");
-
-		pageButtons.forEach(btn => btn.replaceWith(btn.cloneNode(true)));
-		pageButtons = wrapper.querySelectorAll(".task-btn-paging");
-
-		pageButtons.forEach(btn => {
-			btn.addEventListener("click", async () => {
-				pageButtons.forEach(b => {
-					b.classList.remove("active-pagination");
-					b.style.backgroundColor = "";
-					b.style.color = "";
-				});
-				btn.classList.add("active-pagination");
-				btn.style.backgroundColor = "#6C5CE7";
-				btn.style.color = "white";
-				this.page_length = parseInt(btn.dataset.value, 10);
-				localStorage.setItem('task_page_length', this.page_length);
-				await this.fetch_list_data({ reset: true });
-			});
+		$m.on("click", ".tq-menu-item", (e) => {
+			const it = items[$(e.currentTarget).data("idx")];
+			this.closeMenu();
+			if (it && it.action) it.action();
+			else if (it && onPick) onPick(it.value, it);
 		});
-
-		const defaultBtn = wrapper.querySelector(`.task-btn-paging[data-value="${this.page_length}"]`);
-		if (defaultBtn && !wrapper.querySelector(".active-pagination")) {
-			defaultBtn.classList.add("active-pagination");
-			defaultBtn.style.backgroundColor = "#6C5CE7";
-			defaultBtn.style.color = "white";
-		}
-
-		const loadMoreBtn = wrapper.querySelector(".task-btn-more");
-		if (loadMoreBtn) {
-			loadMoreBtn.addEventListener("click", async () => {
-				loadMoreBtn.style.backgroundColor = "#E7E5F9";
-				await this.fetch_list_data({ reset: false });
-				setTimeout(() => { loadMoreBtn.style.backgroundColor = ""; }, 500);
-			});
-		}
+		this.$menu = $m;
 	}
 
-	updateFilterUrl() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const statusEl = wrapper.querySelector('[data-task-filter="status"]');
-		const idEl = wrapper.querySelector('[data-task-filter="ID"]');
-
-		const status = statusEl ? statusEl.value : "";
-		const id = idEl ? idEl.value.trim() : "";
-
-		const params = new URLSearchParams();
-		if (status) params.set("status", status);
-		if (id) params.set("id", id);
-		if (this.saved_filters && this.saved_filters.length) {
-			params.set("filters", encodeURIComponent(JSON.stringify(this.saved_filters)));
-		}
-
-		const qs = params.toString() ? "?" + params.toString() : "";
-		window.history.replaceState({}, "", window.location.pathname + window.location.hash.split("?")[0] + qs);
-
-		if (qs) localStorage.setItem("task_last_filters", qs);
-		else localStorage.removeItem("task_last_filters");
+	closeMenu() {
+		if (this.$menu) { this.$menu.remove(); this.$menu = null; }
 	}
 
-	applyUrlFilters() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const savedQs = localStorage.getItem("task_last_filters") || "";
-		if (!window.location.search && savedQs) {
-			window.history.replaceState({}, "", window.location.pathname + savedQs);
-		}
+	/* ================================================================ */
+	/* LIST                                                              */
+	/* ================================================================ */
 
+	readUrlState() {
+		const L = this.list;
 		const params = new URLSearchParams(window.location.search);
-		const status = params.get("status") || "";
-		const id = params.get("id") || "";
-		const filters_encoded = params.get("filters") || "";
-
-		const statusEl = wrapper.querySelector('[data-task-filter="status"]');
-		const idEl = wrapper.querySelector('[data-task-filter="ID"]');
-		if (statusEl) statusEl.value = status;
-		if (idEl) idEl.value = id;
-
-		this.active_status = status;
-		this.active_id = id;
-
-		let restored_saved_filters = [];
-		if (filters_encoded) {
+		const raw = params.get("filters");
+		if (raw) {
 			try {
-				const parsed = JSON.parse(decodeURIComponent(filters_encoded));
-				restored_saved_filters = parsed.map(f => {
-					if (f[2] === "Equals") f[2] = "=";
-					if (f[2] === "Not Equal") f[2] = "!=";
-					return [f[0], f[1], f[2], f[3], f[4] ?? false];
-				});
-			} catch (e) { console.warn("applyUrlFilters: failed to parse advanced filters:", e); }
-		}
-		this.saved_filters = restored_saved_filters;
-
-		const filterButton = wrapper.querySelector('.filter-button');
-		if (filterButton && restored_saved_filters.length > 0) {
-			const $label = $(filterButton).find(".button-label");
-			if ($label.length) $label.text(`Filters (${restored_saved_filters.length})`);
-		}
-
-		this.fetch_list_data({ reset: true });
-	}
-
-	bindFilterEvents() {
-		const me = this;
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-
-		const statusFilter = wrapper.querySelector('[data-task-filter="status"]');
-		const idFilter = wrapper.querySelector('[data-task-filter="ID"]');
-		const filterButton = wrapper.querySelector('.filter-button');
-		const clearFilterButton = wrapper.querySelector('.filter-x-button');
-
-		me.saved_filters = me.saved_filters || [];
-
-		function update_filter_button_count($btn, count) {
-			let $label = $btn.find(".button-label");
-			$label.text(count > 0 ? `Filters (${count})` : "Filters");
-		}
-
-		function updateUrlWithFilters(advancedFilters) {
-			try {
-				const newUrl = new URL(window.location.href);
-				const status = statusFilter ? statusFilter.value : "";
-				const id = idFilter ? idFilter.value.trim() : "";
-
-				if (status) newUrl.searchParams.set("status", status);
-				else newUrl.searchParams.delete("status");
-
-				if (id) newUrl.searchParams.set("id", id);
-				else newUrl.searchParams.delete("id");
-
-				if (advancedFilters && advancedFilters.length) {
-					newUrl.searchParams.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
-				} else {
-					newUrl.searchParams.delete("filters");
+				let parsed = raw;
+				for (let i = 0; i < 2 && typeof parsed === "string"; i++) {
+					try { parsed = JSON.parse(parsed); } catch (e) { parsed = JSON.parse(decodeURIComponent(parsed)); }
 				}
-
-				window.history.replaceState({}, "", newUrl.toString());
-				const qs = newUrl.search;
-				if (qs) localStorage.setItem("task_last_filters", qs);
-				else localStorage.removeItem("task_last_filters");
+				// deep links from other pages (e.g. Opportunity → tasks of this record) become filters here
+				this.applyFilterArray(parsed || []);
 			} catch (e) {
-				console.warn("updateUrlWithFilters error:", e);
+				console.warn("tasks: could not read ?filters=", e);
 			}
 		}
-
-		// Show filter count badge on page load if saved_filters exist
-		setTimeout(() => {
-			if (filterButton) {
-				update_filter_button_count($(filterButton), me.saved_filters.length);
-			}
-		}, 100);
-
-		if (statusFilter) {
-			statusFilter.addEventListener("change", () => {
-				me.active_status = statusFilter.value;
-				updateUrlWithFilters(me.saved_filters);
-				me.fetch_list_data({ reset: true });
-			});
-		}
-
-		if (idFilter) {
-			let debounceTimer;
-			idFilter.addEventListener("input", () => {
-				clearTimeout(debounceTimer);
-				debounceTimer = setTimeout(() => {
-					me.active_id = idFilter.value.trim();
-					updateUrlWithFilters(me.saved_filters);
-					me.fetch_list_data({ reset: true });
-				}, 400);
-			});
-		}
-
-		if (clearFilterButton) {
-			clearFilterButton.addEventListener("click", () => {
-				if (me._filter_group) me._filter_group.clear_filters();
-				me.saved_filters = [];
-				me.active_status = "";
-				me.active_id = "";
-				if (statusFilter) statusFilter.value = "";
-				if (idFilter) idFilter.value = "";
-				me._fetch_in_progress = false;
-				localStorage.removeItem("task_last_filters");
-				updateUrlWithFilters([]);
-				if (filterButton) update_filter_button_count($(filterButton), 0);
-				me.fetch_list_data({ reset: true });
-			});
-		}
-
-		if (filterButton) {
-			$(filterButton).on("click", async function (e) {
-				me._suspend_on_change = true;
-				e.preventDefault();
-				e.stopPropagation();
-
-				const $btn = $(this);
-
-				if ($btn.data("bs.popover")) {
-					teardownGuards($btn);
-					$btn.popover("dispose");
-					return;
-				}
-
-				let popover_content = $('<div class="filter-area">');
-				await frappe.model.with_doctype("Task");
-
-				me._filter_group = new frappe.ui.FilterGroup({
-					parent: popover_content,
-					doctype: "Task",
-					on_change: function () {
-						if (me._suspend_on_change) return;
-						me.saved_filters = me._filter_group.get_filters();
-						me.fetch_list_data({ reset: true });
-						update_filter_button_count($btn, me.saved_filters.length);
-						updateUrlWithFilters(me.saved_filters);
-					}
-				});
-				me._filter_group.update_filter_button = function () { };
-
-				let lastDownInsidePopover = false;
-				let lastDownOnRemove = false;
-
-				function isDatepickerNode(node) {
-					if (!node) return false;
-					return !!node.closest && !!node.closest(
-						'.flatpickr-calendar, .ui-datepicker, .datepicker, .pika-single, .daterangepicker'
-					);
-				}
-
-				function onDocMouseDownCapture(ev) {
-					const inside = !!ev.target.closest(".filter-popover");
-					const onRemove = !!ev.target.closest(".filter-popover .filter-remove, .filter-popover .remove-filter");
-					const clickedDatepicker = isDatepickerNode(ev.target) ||
-						(ev.composedPath && ev.composedPath().some(n => n && n.classList && (
-							n.classList.contains('flatpickr-calendar') ||
-							n.classList.contains('ui-datepicker') ||
-							n.classList.contains('datepicker') ||
-							n.classList.contains('pika-single') ||
-							n.classList.contains('daterangepicker')
-						)));
-					lastDownInsidePopover = inside || clickedDatepicker;
-					lastDownOnRemove = onRemove;
-				}
-				function onDatepickerPointerDown(ev) {
-					if (isDatepickerNode(ev.target)) lastDownInsidePopover = true;
-				}
-				document.addEventListener("mousedown", onDocMouseDownCapture, true);
-				document.addEventListener("pointerdown", onDatepickerPointerDown, true);
-
-				popover_content.on("pointerdown", ".filter-remove, .remove-filter", function (ev) {
-					ev.stopPropagation();
-					lastDownInsidePopover = true;
-					lastDownOnRemove = true;
-				});
-
-				setTimeout(() => {
-					if (me.saved_filters.length) {
-						me._filter_group.add_filters(me.saved_filters);
-					} else {
-						me._filter_group.add_filter("Task", "name", "=", "", false);
-					}
-				}, 0);
-
-				let footer = $(`
-					<div class="filter-action-buttons mt-1 flex justify-between items-center">
-						<button class="text-muted add-filter btn btn-xs">+ Add a Filter</button>
-						<div>
-							<button class="btn btn-secondary btn-xs clear-filters mr-2">Clear</button>
-							<button class="btn btn-primary btn-xs apply-filters">Apply</button>
-						</div>
-					</div>
-				`);
-				popover_content.find(".filter-action-buttons").remove();
-				popover_content.append(footer);
-
-				footer.find('.add-filter').on("click", () =>
-					me._filter_group.add_filter("Task", "name", "=", "", false)
-				);
-
-				footer.find('.clear-filters').on("click", () => {
-					if (me._filter_group) me._filter_group.clear_filters();
-					me.saved_filters = [];
-					me._suspend_on_change = false;
-					me.fetch_list_data({ reset: true });
-					update_filter_button_count($btn, 0);
-					updateUrlWithFilters([]);
-					closePopover($btn);
-				});
-
-				footer.find('.apply-filters').on("click", () => {
-					if (me._filter_group) {
-						me.saved_filters = me._filter_group.get_filters();
-						me._suspend_on_change = false;
-						me.fetch_list_data({ reset: true });
-						update_filter_button_count($btn, me.saved_filters.length);
-						updateUrlWithFilters(me.saved_filters);
-					}
-					closePopover($btn);
-				});
-
-				$btn.popover({
-					html: true,
-					placement: "bottom",
-					content: popover_content,
-					trigger: "manual",
-					container: document.body,
-					template: `
-						<div class="popover filter-popover fade bs-popover-bottom" role="tooltip">
-							<div class="arrow"></div>
-							<div class="popover-body popover-content"></div>
-						</div>`,
-					popperConfig: {
-						modifiers: [
-							{ name: 'offset', options: { offset: [0, 4] } },
-							{ name: 'arrow', options: { element: '.arrow', padding: 6 } },
-							{ name: 'preventOverflow', options: { padding: 10, altBoundary: true, tether: false } }
-						]
-					}
-				}).popover("show");
-
-				const onDocClick = function (event) {
-					const pathInside = $(event.target).closest(".filter-popover, .filter-button").length ||
-						(event.composedPath && event.composedPath().some(n => n && n.classList &&
-							(n.classList.contains('filter-popover') || n.classList.contains('filter-button') || n.classList.contains('flatpickr-calendar'))
-						));
-					if (lastDownOnRemove || lastDownInsidePopover || pathInside) {
-						lastDownOnRemove = false;
-						return;
-					}
-					closePopover($btn);
-				};
-				$(document).on("click.taskFilterPopover", onDocClick);
-				$btn.data("guardHandlers", { onDocClick, onDocMouseDownCapture, onDatepickerPointerDown });
-
-				function closePopover($btn) {
-					teardownGuards($btn);
-					$btn.popover("dispose");
-				}
-				function teardownGuards($btn) {
-					const guards = $btn.data("guardHandlers");
-					if (guards) {
-						$(document).off("click.taskFilterPopover", guards.onDocClick);
-						document.removeEventListener("mousedown", guards.onDocMouseDownCapture, true);
-						document.removeEventListener("pointerdown", guards.onDatepickerPointerDown, true);
-						$btn.removeData("guardHandlers");
-					}
-				}
-			});
-		}
-
-		this._updateUrlWithFilters = updateUrlWithFilters;
+		const status = params.get("status");
+		if (status) L.q.statuses = status.split(",").map((x) => x.trim()).filter(Boolean);
+		if (params.get("id")) L.q.ids = [params.get("id")];
 	}
 
-	// ===================== DETAILS VIEW =====================
-	async show_details(task_id) {
-		$(".task-list-view").addClass("d-none");
-		$(".task-details-view").removeClass("d-none");
-		$(".new-tasks").addClass("d-none");
-		this.setPageTitle(`tasks/${task_id}`);
-		this.setActiveSidebar();
+	writeUrlState() {
+		const f = this.listFilters();
+		const qs = f.length ? "?" + new URLSearchParams({ filters: JSON.stringify(f) }).toString() : "";
+		window.history.replaceState({}, "", window.location.pathname + qs);
+	}
 
-		try {
-			// Always clear the permission cache before fetching details so
-			// stale cached values never hide/show buttons incorrectly.
-			this._permission_cache = null;
+	show_list() {
+		this.setPageTitle("Tasks");
+		this.readUrlState();
+		const L = this.list;
+		// layout lives in tasks.html (view "list"); the JS fills its data-el placeholders
+		this.$root.html(frappe.render_template("tasks", {
+			view: "list", scope: L.scope, icons: TQ_I,
+			scopes: [["my", "My tasks"], ["team", "My team"], ["all", "All"]],
+		}));
 
-			// Fetch fresh permissions first so we can pass canEdit into render
-			const perm = await this.getTaskPermissions(true);
-			const canEdit = !!perm.write;
+		this.bindList();
+		this.drawFilterBar();
+		this.loadList(true);
+		// labels for filters that came in through the URL
+		this.advFieldList().then(() => { this.relabelAdv(); this.drawChips(); }).catch(() => { });
+	}
 
+	bindList() {
+		const L = this.list;
+		const $r = this.$root;
+		$r.on("click", "[data-scope]", (e) => {
+			L.scope = $(e.currentTarget).data("scope");
+			localStorage.setItem("tq_scope", L.scope);
+			$r.find("[data-scope]").removeClass("on");
+			$(e.currentTarget).addClass("on");
+			this.loadList(true);
+		});
+		$r.on("click", "[data-act='new']", () => frappe.set_route("tasks", "new"));
+		$r.on("click", "[data-kpi-status]", (e) => {
+			const st = String($(e.currentTarget).data("kpi-status"));
+			// a tile filters by its status; clicking the active tile again clears it
+			L.q.statuses = $(e.currentTarget).hasClass("is-active") ? [] : [st];
+			L.q.due = "";
+			this.filtersChanged();
+		});
+		$r.on("click", "[data-kpi-due]", (e) => {
+			const due = $(e.currentTarget).data("kpi-due");
+			L.q.due = L.q.due === due ? "" : due;
+			this.filtersChanged();
+		});
+		$r.on("click", "[data-pg]", (e) => {
+			const p = Number($(e.currentTarget).data("pg"));
+			const pages = Math.max(1, Math.ceil(L.total / L.page_length));
+			if (p >= 1 && p <= pages && p !== L.page) {
+				L.page = p;
+				this.loadList(false);
+				const wrap = this.$root.find(".tq-table-wrap")[0];
+				if (wrap) wrap.scrollTop = 0;
+			}
+		});
+		$r.on("click", "[data-act='refresh']", async (e) => {
+			const $b = $(e.currentTarget).addClass("is-refreshing");
+			try { await this.loadList(false); } finally { $b.removeClass("is-refreshing"); }
+		});
+		$r.on("click", "[data-link-dt]", (e) => {
+			e.stopPropagation();
+			e.preventDefault();
+			tqOpenRecord(String($(e.currentTarget).data("link-dt")), String($(e.currentTarget).data("link-dn")), e);
+		});
+		$r.on("click", "tr[data-task]", (e) => {
+			if ($(e.target).closest("a[data-link-dt]").length) return;
+			const name = $(e.currentTarget).data("task");
+			if (e.ctrlKey || e.metaKey) window.open(`/app/tasks/${encodeURIComponent(name)}`, "_blank");
+			else frappe.set_route("tasks", name);
+		});
+		// filter popups: a click anywhere else closes them (and applies a pending pick, like Opp list v3)
+		$(document).off("click.tqpop").on("click.tqpop", (e) => {
+			if (!$(e.target).closest(".tq-fbw").length) this.closePopups(true);
+		});
+	}
+
+	// any filter changed: back to page 1, refresh bar + chips + URL + data
+	filtersChanged() {
+		const L = this.list;
+		const sig = JSON.stringify(this.listFilters());
+		if (L.activeSaved && L.activeSig !== sig) L.activeSaved = null;
+		this.drawFilterBar();
+		this.writeUrlState();
+		this.loadList(true);
+	}
+
+	/* ---------------- quick filter buttons ---------------- */
+
+	drawFilterBar() {
+		const L = this.list;
+		const bd = (n) => (n ? `<span class="bd">${n}</span>` : "");
+		const btn = (kind, label, n, on) => `<span class="tq-fbw"><button type="button" class="tq-fbtn ${on ? "on" : ""}" data-pick="${kind}" title="${tqEsc(label)}"><span class="lbl">${tqEsc(label)}</span>${bd(n)}${TQ_I.chev}</button></span>`;
+		this.$root.find("[data-el='fbtns']").html(
+			TQ_QUICK.map(([kind, label, key]) => btn(kind, label, L.q[key].length, L.q[key].length)).join(""),
+		);
+		const n = L.adv.length;
+		this.$root.find("[data-el='more']").html(`
+			<span class="tq-fbw" data-el="advwrap"><button type="button" class="tq-fbtn ${n ? "on" : ""}" data-pick="adv">${TQ_I.filter}<span class="lbl">Filter</span>${bd(n)}${TQ_I.chev}</button></span>
+			<span class="tq-fbw" data-el="svwrap"><button type="button" class="tq-fbtn ${L.activeSaved ? "on" : ""}" data-pick="saved">
+				<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4z"/></svg>
+				<span class="lbl">${tqEsc(L.activeSaved || "Saved filters")}</span>${TQ_I.chev}</button></span>`);
+		this.$root.find("[data-pick]").off("click").on("click", (e) => {
+			e.stopPropagation();
+			const kind = $(e.currentTarget).data("pick");
+			const $host = $(e.currentTarget).parent();
+			const wasOpen = $host.find(".tq-pop").length;
+			this.closePopups(true);
+			if (wasOpen) return;
+			if (kind === "adv") this.openAdv($host);
+			else if (kind === "saved") this.openSaved($host);
+			else this.openPick(kind, $host);
+		});
+		this.drawChips();
+	}
+
+	closePopups(applyPending = true) {
+		if (this._popClose) {
+			const fn = this._popClose;
+			this._popClose = null;
+			fn(applyPending);
+		}
+		this.$root && this.$root.find(".tq-pop").remove();
+	}
+
+	fitPopup($p) {
+		// keep a popup inside the window
+		$p.css({ left: "", right: "" });
+		const r = $p[0].getBoundingClientRect();
+		const w = window.innerWidth;
+		if (r.right > w - 12) $p.css({ left: "auto", right: 0 });
+		if ($p[0].getBoundingClientRect().left < 10) $p.css({ left: 0, right: "auto" });
+	}
+
+	async openPick(kind, $host) {
+		const L = this.list;
+
+		// ---- Due: one choice
+
+		// ---- multi-select with live options + counts from the server
+		const conf = TQ_QUICK.find((q) => q[0] === kind);
+		const key = conf[2];
+		const picked = L.q[key].map(String);
+		let dirty = false;
+		const $p = $(`<span class="tq-pop">
+			<span class="q"><input placeholder="${tqEsc(conf[3])}" autocomplete="off"><button class="tq-q-clear" type="button" style="display:none" aria-label="Clear search">×</button></span>
+			<span class="ls"><span class="none">Loading…</span></span>
+			<span class="ft"><button type="button" class="clr">Clear</button><button type="button" class="ok">Done</button></span></span>`).appendTo($host);
+		this.fitPopup($p);
+		$p.on("click", (e) => e.stopPropagation());
+
+		const people = kind === "assigned" || kind === "owner";
+		const draw = (res) => {
+			const sel = res.filter((r) => picked.includes(String(r.v)));
+			const rest = res.filter((r) => !picked.includes(String(r.v)));
+			const list = sel.concat(rest);
+			$p.find(".ls").html(list.length ? list.map((r) => {
+				const on = picked.includes(String(r.v));
+				const c = tqColor(r.v);
+				const lead = people ? `<span class="av" style="background:${c[0]};color:${c[1]}">${tqEsc(tqInitials(r.t))}</span>`
+					: kind === "type" ? `<span class="dot" style="background:${(tqTypeStyle(r.v) || c)[1]}"></span>`
+						: kind === "priority" ? `<span class="dot" style="background:${TQ_PRIO[r.v] || "#c3c9de"}"></span>`
+							: kind === "status" ? `<span class="dot" style="background:${tqStatusPill(r.v)[2]}"></span>` : "";
+				return `<button type="button" class="op ${on ? "on" : ""}" data-v="${tqEsc(r.v)}" title="${tqEsc([r.t, r.s].filter(Boolean).join(" · "))}">
+					<span class="tq-lck ${on ? "on" : ""}">${on ? "✓" : ""}</span>${lead}
+					<span style="min-width:0;flex-grow:1"><b style="${kind === "id" ? "color:#2f4de0" : ""}">${tqEsc(r.t)}</b>${r.s ? `<span class="s">${tqEsc(r.s)}</span>` : ""}</span>
+					${r.n !== undefined ? `<span class="n">${r.n}</span>` : ""}
+				</button>`;
+			}).join("") : '<span class="none">No matches</span>');
+		};
+		let lastReq = 0;
+		const search = async (txt) => {
+			const req = ++lastReq;
 			const r = await frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_task_details",
-				args: { task_name: task_id }
-			});
-			if (r.message) {
-				this._current_task_details = r.message;
-				this.render_details_view(r.message, canEdit);
-				this.bindTaskDetailEvents(r.message, canEdit);
-			}
-		} catch (e) { console.error("show_details error:", e); }
-	}
-
-	bindTaskDetailEvents(task, canEdit = true) {
-		if (!task || !task.name) return;
-		this.loadTaskActivityTimeline(task.name);
-		this.bindTaskCommentEvents(task.name);
-		this.bindTaskEmailHandler(task.name);
-		this.bindTaskNotesPanel(task.name);
-
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		$(wrapper).off("click.taskdetail").on("click.taskdetail", "[data-task-action]", (e) => {
-			e.preventDefault();
-			const action = $(e.currentTarget).data("task-action");
-			const taskName = task.name;
-			if (action === "set_open") {
-				this.update_status(taskName, "Open");
-			} else if (action === "set_working") {
-				this.update_status(taskName, "Working");
-			} else if (action === "set_completed") {
-				this.update_status(taskName, "Completed");
-			} else if (action === "set_cancelled") {
-				this.update_status(taskName, "Cancelled");
-			} else if (action === "delete") {
-				frappe.confirm(__("Are you sure you want to delete this task?"), () => {
-					frappe.call({
-						method: "frappe.client.delete",
-						args: { doctype: "Task", name: taskName },
-						callback: (r) => {
-							frappe.show_alert({ message: __("Task deleted."), indicator: "green" });
-							frappe.set_route("tasks");
-						}
-					});
-				});
-			}
-		});
-	}
-
-	bindTaskNotesPanel(taskName) {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const self = this;
-
-		const $wrapper = $(wrapper);
-		const updateAddBtnLabel = (type) => {
-			const labels = {
-				Notes: "New Note",
-				Calls: "New Call",
-				Appointments: "New Appointment",
-				Tasks: "New Task",
-			};
-			$wrapper.find("#tasks-btn-panel-add").html(`<i class="fa fa-plus"></i> ${labels[type] || "Add"}`);
+				method: TQ_API + "get_task_filter_options",
+				args: { kind, txt: txt || "", scope: L.scope, names: JSON.stringify(picked) },
+			}).catch(() => null);
+			if (req !== lastReq || !$p.closest("body").length) return;
+			const res = (r && r.message) || [];
+			res.forEach((x) => { L.qLabel[`${kind}:${x.v}`] = x.t; });
+			draw(res);
 		};
 
-		const switchTab = (type) => {
-			self.hideTaskPanelForm(wrapper);
-			this._active_task_panel_type = type;
-			$wrapper.find(".tasks-detail-panel .ptab").removeClass("is-active");
-			$wrapper.find(`.tasks-detail-panel .ptab[data-type="${type}"]`).addClass("is-active");
-			$wrapper.find("#tasks-panel-subtitle").text(type || "Notes");
-			$wrapper.find(".tasks-panel-section").addClass("d-none");
-			$wrapper.find(`#tasks-activity-${String(type || "notes").toLowerCase()}-section`).removeClass("d-none");
-			updateAddBtnLabel(type || "Notes");
-
-			if (type === "Notes") self.loadTaskNotes(taskName, wrapper);
-			if (type === "Calls") self.loadTaskCalls(taskName, wrapper);
-			if (type === "Appointments") self.loadTaskAppointments(taskName, wrapper);
-			if (type === "Tasks") self.loadRelatedTasks(taskName, wrapper);
+		$p.on("click", "[data-v]", (e) => {
+			const v = String($(e.currentTarget).attr("data-v"));
+			const i = picked.indexOf(v);
+			if (i >= 0) picked.splice(i, 1); else picked.push(v);
+			dirty = true;
+			const on = i < 0;
+			$(e.currentTarget).toggleClass("on", on).find(".tq-lck").toggleClass("on", on).text(on ? "✓" : "");
+		});
+		const apply = () => {
+			this._popClose = null;
+			L.q[key] = picked.slice();
+			$p.remove();
+			this.filtersChanged();
 		};
+		this._popClose = (should) => { if (should && dirty) apply(); else $p.remove(); };
+		$p.find(".ok").on("click", (e) => { e.stopPropagation(); apply(); });
+		$p.find(".clr").on("click", (e) => { e.stopPropagation(); picked.length = 0; dirty = true; apply(); });
 
-		switchTab("Notes");
+		let t;
+		const $q = $p.find(".q input"), $qc = $p.find(".tq-q-clear");
+		$q.on("input", (e) => {
+			clearTimeout(t);
+			$qc.toggle(!!e.target.value);
+			t = setTimeout(() => search(e.target.value.trim()), 250);
+		}).on("keydown", (e) => {
+			if (e.key === "Enter") apply();
+			else if (e.key === "Escape") { if ($q.val()) { e.stopPropagation(); $q.val(""); $qc.hide(); search(""); } else this.closePopups(false); }
+		}).trigger("focus");
+		$qc.on("click", (e) => { e.stopPropagation(); $q.val("").trigger("focus"); $qc.hide(); search(""); });
+		search("");
+	}
 
-		$wrapper.off("click", ".tasks-detail-panel .ptab").on("click", ".tasks-detail-panel .ptab", function (e) {
-			e.preventDefault();
-			switchTab($(this).data("type") || "Notes");
+	/* ---------------- chips ---------------- */
+
+	drawChips() {
+		const L = this.list;
+		const label = (kind, v) => L.qLabel[`${kind}:${v}`] || (v === "__none__" ? (kind === "type" ? "No type" : "Not linked") : v);
+		const chips = [];
+		TQ_QUICK.forEach(([kind, title, key]) => {
+			L.q[key].forEach((v) => chips.push([title, label(kind, v), () => { L.q[key] = L.q[key].filter((x) => x !== v); }]));
 		});
-
-		$(wrapper).off("click", "#tasks-btn-panel-add").on("click", "#tasks-btn-panel-add", function (e) {
-			e.preventDefault();
-			const type = self._active_task_panel_type || "Notes";
-			if (type === "Notes") {
-				$wrapper.find("#quick-note-text").trigger("focus");
-				return;
-			}
-			self.showTaskPanelForm(type, taskName, wrapper);
-		});
-
-		$wrapper.off("click", "#tasks-btn-panel-close").on("click", "#tasks-btn-panel-close", function (e) {
-			e.preventDefault();
-			self.hideTaskPanelForm(wrapper);
-		});
-
-		$wrapper.off("click", "#tasks-panel-save-btn").on("click", "#tasks-panel-save-btn", async function (e) {
-			e.preventDefault();
-			const $btn = $(this);
-			$btn.prop("disabled", true).text("Saving...");
-			try {
-				await self.saveTaskPanelData(self._active_task_panel_type || "Notes", taskName, wrapper);
-			} finally {
-				$btn.prop("disabled", false).text("Save");
-			}
-		});
-
-		$(wrapper).off("click", "#save-quick-note-btn").on("click", "#save-quick-note-btn", function (e) {
-			e.preventDefault();
-			const $btn = $(this);
-			const text = ($(wrapper).find("#quick-note-text").val() || "").trim();
-
-			if (!text) {
-				frappe.msgprint(__("Please enter a note"));
-				return;
-			}
-
-			$btn.prop("disabled", true).text("Saving...");
-
-			frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.add_task_note",
-				args: {
-					task_name: taskName,
-					note_text: text
-				},
-				callback: function (r) {
-					$btn.prop("disabled", false).text("Save Note");
-					if (!r.exc) {
-						$(wrapper).find("#quick-note-text").val("");
-						frappe.show_alert({ message: __("Note added"), indicator: "green" });
-						self.loadTaskNotes(taskName, wrapper);
-					}
-				},
-				error: function () {
-					$btn.prop("disabled", false).text("Save Note");
-				}
-			});
-		});
-
-		$(wrapper).off("click", ".note-edit").on("click", ".note-edit", function () {
-			const idx = $(this).data("idx");
-			const currentText = $(this).closest(".note-card").find(".note-text").text().trim();
-
-			const editDialog = frappe.prompt(
-				[{ fieldname: "note_text", label: "Edit Note", fieldtype: "Small Text", reqd: 1, default: currentText }],
-				(values) => {
-					frappe.call({
-						method: "renewal_module.custom_module.page.tasks.tasks.update_task_note",
-						args: {
-							task_name: taskName,
-							idx: idx,
-							note_text: values.note_text,
-						},
-						callback: function (r) {
-							if (!r.exc) {
-								frappe.show_alert({ message: __("Note updated"), indicator: "green" });
-								self.loadTaskNotes(taskName, wrapper);
-							}
-						},
-					});
-				},
-				__("Update Note"),
-				__("Update")
-			);
-
-			setTimeout(() => {
-				try {
-					const closeBtn = editDialog?.get_close_btn ? editDialog.get_close_btn() : null;
-					if (closeBtn && closeBtn.length) {
-						closeBtn.off("click.task_note_edit_close").on("click.task_note_edit_close", function () {
-							editDialog.hide();
-						});
-					}
-				} catch (err) {
-					console.error("Failed to bind note edit dialog close:", err);
-				}
-			}, 50);
-		});
-
-		$(wrapper).off("click", ".note-delete").on("click", ".note-delete", function (e) {
-			e.preventDefault();
-			const idx = $(this).data("idx");
-
-			frappe.confirm(
-				__("Are you sure you want to delete this note?"),
-				() => {
-					frappe.call({
-						method: "renewal_module.custom_module.page.tasks.tasks.delete_task_note",
-						args: {
-							task_name: taskName,
-							idx: idx,
-						},
-						callback: function (r) {
-							if (!r.exc) {
-								frappe.show_alert({ message: __("Note deleted"), indicator: "green" });
-								self.loadTaskNotes(taskName, wrapper);
-							}
-						},
-					});
-				}
-			);
+		if (L.q.due) chips.push(["Due", (TQ_DUE.find((d) => d[0] === L.q.due) || ["", L.q.due])[1], () => { L.q.due = ""; }]);
+		L.advLabels.forEach((lab, i) => chips.push([lab[0], lab[1], () => { L.adv.splice(i, 1); L.advLabels.splice(i, 1); }]));
+		const $c = this.$root.find("[data-el='chips']");
+		if (!chips.length) { $c.empty().removeClass("tq-lchips"); return; }
+		$c.addClass("tq-lchips").html(chips.map((c, i) => `<span class="tq-lchip" title="${tqEsc(c[0] + " " + c[1])}"><em>${tqEsc(c[0])}</em>${tqEsc(c[1])}<button type="button" data-chip="${i}" aria-label="Remove filter">×</button></span>`).join("")
+			+ '<button type="button" class="clrall" data-el="clrall">Clear all</button>');
+		$c.off("click").on("click", "[data-chip]", (e) => {
+			chips[+$(e.currentTarget).data("chip")][2]();
+			this.filtersChanged();
+		}).on("click", "[data-el='clrall']", () => {
+			this.resetFilters();
+			this.filtersChanged();
 		});
 	}
 
-	hideTaskPanelForm(wrapper) {
-		$(wrapper).find("#tasks-panel-form-section").addClass("d-none");
-		$(wrapper).find("#tasks-panel-cards-section").removeClass("d-none");
-		$(wrapper).find("#tasks-btn-panel-add").show();
-		$(wrapper).find(".tasks-detail-panel .panel__header").show();
-		this._task_panel_assign_control = null;
-		this._task_panel_apt_participants_control = null;
-		this._task_panel_call_name_control = null;
-		this._task_panel_call_selected_customer = "";
+	resetFilters() {
+		const L = this.list;
+		L.q = tqEmptyQuick();
+		L.adv = [];
+		L.advLabels = [];
+		L.activeSaved = null;
 	}
 
-	async showTaskPanelForm(type, taskName, wrapper) {
-		$(wrapper).find("#tasks-panel-cards-section").addClass("d-none");
-		$(wrapper).find("#tasks-panel-form-section").removeClass("d-none");
-		$(wrapper).find("#tasks-btn-panel-add").hide();
-		$(wrapper).find(".tasks-detail-panel .panel__header").hide();
+	/* ---------------- advanced filter (Opp list v3 model) ---------------- */
 
-		let enabledUsers = this._tasks_enabled_users_cache || [];
-		if (!enabledUsers.length) {
-			try {
-				const usersRes = await frappe.call({
-					method: "renewal_module.custom_module.page.tasks.tasks.get_enabled_users",
-					silent: true,
-				});
-				enabledUsers = Array.isArray(usersRes?.message) ? usersRes.message : [];
-			} catch (e) {
-				enabledUsers = [];
-			}
-			this._tasks_enabled_users_cache = enabledUsers;
+	async advFieldList() {
+		if (this.advFields) return this.advFields;
+		const r = await frappe.call({ method: TQ_API + "get_task_filter_fields" });
+		const m = r.message || {};
+		this.advFields = m.fields || [];
+		this.fiscalYears = m.fiscal_years || [];
+		return this.advFields;
+	}
+
+	advField(key) {
+		const f = this.advFields || [];
+		return f.find((x) => x.key === key) || f.find((x) => x.fieldname === key && x.doctype === "Task") || f[0];
+	}
+
+	advOps(ft) {
+		if (ft === "Check") return [["=", __("Equals")], ["!=", __("Not Equals")], ["is", __("Is")]];
+		if (["Date", "Datetime"].includes(ft)) {
+			return [["=", __("On")], ["!=", __("Not On")], [">", __("After")], ["<", __("Before")], [">=", __("On or After")],
+				["<=", __("On or Before")], ["Between", __("Between")], ["Timespan", __("Timespan")], ["fiscal year", __("Fiscal Year")], ["is", __("Is")]];
 		}
+		if (["Currency", "Int", "Float", "Percent", "Duration", "Rating"].includes(ft)) {
+			return [["=", __("Equals")], ["!=", __("Not Equals")], [">", __("Greater Than")], ["<", __("Less Than")],
+				[">=", __("Greater Than Or Equal To")], ["<=", __("Less Than Or Equal To")], ["Between", __("Between")],
+				["in", __("In")], ["not in", __("Not In")], ["is", __("Is")]];
+		}
+		if (ft === "Select") return [["=", __("Equals")], ["!=", __("Not Equals")], ["in", __("In")], ["not in", __("Not In")], ["is", __("Is")]];
+		return [["=", __("Equals")], ["!=", __("Not Equals")], ["like", __("Like")], ["not like", __("Not Like")], ["in", __("In")],
+			["not in", __("Not In")], [">", __("Greater Than")], ["<", __("Less Than")], [">=", __("Greater Than Or Equal To")],
+			["<=", __("Less Than Or Equal To")], ["Between", __("Between")], ["is", __("Is")]];
+	}
 
-		const usersOptions = enabledUsers.map((u) => {
-			const label = frappe.utils.escape_html(String(u.full_name || u.name || u.email || "User"));
-			const value = frappe.utils.escape_html(String(u.email || u.name || ""));
-			return `<option value="${value}">${label}</option>`;
+	advLabel(f, op, v) {
+		const opTxt = (this.advOps(f.fieldtype).find((o) => o[0].toLowerCase() === String(op || "").toLowerCase()) || [op, op])[1];
+		const opL = String(op || "").toLowerCase();
+		const isDate = ["Date", "Datetime"].includes(f.fieldtype);
+		const d = (x) => (x && isDate ? frappe.datetime.str_to_user(String(x).slice(0, 10)) : x);
+		let txt;
+		if (opL === "between") {
+			const a = Array.isArray(v) ? v : String(v || "").split(",");
+			txt = `${d((a[0] || "").trim()) || "…"} to ${d((a[1] || "").trim()) || "…"}`;
+		} else if (opL === "timespan") {
+			txt = (TQ_SPANS.find((s) => s[0] === String(v).toLowerCase()) || [v, v])[1];
+		} else if (opL === "is" || opL === "fiscal year") {
+			txt = String(v || "");
+		} else if (f.fieldtype === "Check") {
+			txt = String(v) === "1" ? "Yes" : "No";
+		} else if (Array.isArray(v)) {
+			txt = v.join(", ");
+		} else {
+			txt = String(isDate ? d(v) : v).replace(/^%|%$/g, "");
+		}
+		return [`${f.label} ${opTxt}`, txt];
+	}
+
+	relabelAdv() {
+		const L = this.list;
+		L.advLabels = L.adv.map((c) => this.advLabel(this.advField(c[4]) || { label: c[1], fieldtype: "Data" }, c[2], c[3]));
+	}
+
+	advValueInput(f, op, v) {
+		const opL = String(op || "").toLowerCase();
+		const isDate = ["Date", "Datetime"].includes(f.fieldtype);
+		const isNum = ["Currency", "Int", "Float", "Percent", "Duration", "Rating"].includes(f.fieldtype);
+		if (opL === "is") {
+			return `<select data-k="v"><option value="set" ${v === "set" ? "selected" : ""}>set</option><option value="not set" ${v === "not set" ? "selected" : ""}>not set</option></select>`;
+		}
+		if (opL === "fiscal year") {
+			const fys = (this.fiscalYears || []).map((x) => x.name);
+			return `<select data-k="v">${fys.map((fy) => `<option value="${tqEsc(fy)}" ${fy === (v || fys[0]) ? "selected" : ""}>${tqEsc(fy)}</option>`).join("")}</select>`;
+		}
+		if (opL === "timespan") {
+			const cur = String(v || "this week").toLowerCase();
+			return `<select data-k="v">${TQ_SPANS.map(([sp, l]) => `<option value="${sp}" ${sp === cur ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+		}
+		if (opL === "between") {
+			const a = Array.isArray(v) ? v : String(v || "").split(",");
+			const type = isDate ? "date" : isNum ? "number" : "text";
+			return `<span class="tq-between"><input type="${type}" data-k="v_start" value="${tqEsc((a[0] || "").trim())}" placeholder="${isNum ? "Min" : "From"}">
+				<span>to</span><input type="${type}" data-k="v_end" value="${tqEsc((a[1] || "").trim())}" placeholder="${isNum ? "Max" : "To"}"></span>`;
+		}
+		const linkDt = f.fieldtype === "Link" && f.options ? f.options : null;
+		if (linkDt) {
+			const val = Array.isArray(v) ? v.join(", ") : (v == null ? "" : v);
+			return `<div class="tq-v-link-wrap"><input type="text" data-k="v" class="tq-v-link-input" data-doctype="${tqEsc(linkDt)}" value="${tqEsc(val)}"
+				placeholder="${["in", "not in"].includes(opL) ? "Select or type, comma-separated" : "Select " + tqEsc(f.label)}" autocomplete="off">
+				<div class="tq-v-link-menu"><div class="tq-v-link-list"></div></div></div>`;
+		}
+		if (["in", "not in"].includes(opL)) {
+			const val = Array.isArray(v) ? v.join(", ") : (v == null ? "" : v);
+			return `<input data-k="v" value="${tqEsc(val)}" placeholder="Values separated by commas">`;
+		}
+		if (f.fieldtype === "Check") return `<select data-k="v"><option value="1" ${String(v) === "1" ? "selected" : ""}>Yes</option><option value="0" ${String(v) === "0" ? "selected" : ""}>No</option></select>`;
+		if (f.fieldtype === "Select") {
+			const opts = String(f.options || "").split("\n").map((o) => o.trim()).filter(Boolean);
+			return `<select data-k="v">${opts.map((o) => `<option value="${tqEsc(o)}" ${o === v ? "selected" : ""}>${tqEsc(o)}</option>`).join("")}</select>`;
+		}
+		if (isDate) return `<input type="date" data-k="v" value="${tqEsc(String(v || "").slice(0, 10))}">`;
+		return `<input data-k="v" ${isNum ? 'type="number"' : ""} value="${tqEsc(v == null ? "" : String(v).replace(/^%|%$/g, ""))}" placeholder="${isNum ? "Number" : "Text"}">`;
+	}
+
+	advDefaultValue(f, op) {
+		const opL = String(op || "").toLowerCase();
+		if (opL === "is") return "set";
+		if (opL === "timespan") return "this week";
+		if (opL === "fiscal year") return ((this.fiscalYears || [])[0] || {}).name || "";
+		if (opL === "between") return ["", ""];
+		if (f.fieldtype === "Check") return "1";
+		if (f.fieldtype === "Select") return String(f.options || "").split("\n").map((s) => s.trim()).filter(Boolean)[0] || "";
+		return "";
+	}
+
+	async openAdv($host) {
+		const L = this.list;
+		const $p = $(`<span class="tq-pop tq-adv"><span class="hd"><b>Advanced filter</b><span>Loading fields…</span></span></span>`).appendTo($host);
+		$p.on("click", (e) => e.stopPropagation());
+		const fields = await this.advFieldList();
+		if (!$p.closest("body").length) return;
+
+		// working copy: [key, op, value]
+		const rows = L.adv.map((c) => [c[4] || (c[0] && c[0] !== "Task" ? `${c[0]}:${c[1]}` : c[1]), c[2], Array.isArray(c[3]) ? c[3].slice() : String(c[3] ?? "").replace(/^%|%$/g, "")]);
+		if (!rows.length) rows.push(["status", "=", "Open"]);
+
+		$p.html(`<span class="hd"><b>Advanced filter</b><span>All conditions must match</span></span>
+			<span class="rows"></span>
+			<span class="af"><button type="button" class="clr">Clear all</button><span class="acts">
+				<button type="button" class="cc">Cancel</button>
+				<button type="button" class="sv"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>Save as Filter</button>
+				<button type="button" class="ap">Apply</button></span></span>`);
+		this.fitPopup($p);
+
+		const fieldMenu = (f) => fields.map((x) => {
+			let name = x.label, tag = "";
+			if (x.is_child && x.label.includes(": ")) {
+				const parts = x.label.split(": ");
+				tag = parts[0];
+				name = parts.slice(1).join(": ");
+			}
+			const on = x.key === f.key;
+			return `<div class="tq-f-opt ${on ? "on" : ""}" data-val="${tqEsc(x.key)}" title="${tqEsc(x.label)}"><span class="f-name">${tqEsc(name)}</span>${tag ? `<span class="f-tag">${tqEsc(tag)}</span>` : ""}${on ? '<span class="f-chk">✓</span>' : ""}</div>`;
 		}).join("");
 
-		const getPanelUserOptions = () => (enabledUsers || []).map((u) => {
-			const value = String(u?.email || u?.name || "").trim();
-			const label = String(u?.full_name || u?.name || u?.email || value).trim();
-			if (!value) return null;
-			return { label, value, description: u?.email || value };
-		}).filter(Boolean);
-
-		if (type === "Tasks") {
-			$(wrapper).find("#tasks-panel-form-title").text("New Task");
-			$(wrapper).find("#tasks-panel-save-btn").text("Save Task");
-			$(wrapper).find("#tasks-panel-form-body").html(`
-				<div class="tasks-form-grid">
-					<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="task-panel-subject" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Assign To</label><div id="task-panel-assign-control" class="tasks-multi-control"></div><select id="task-panel-assign-to" class="form-control d-none" multiple>${usersOptions}</select></div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">Expected End Date</label><input type="datetime-local" id="task-panel-exp-end" class="form-control" /></div>
-						<div class="col-6 mb-2"><label class="form-label">Priority</label><select id="task-panel-priority" class="form-control"><option value="Low" selected>Low</option><option value="Medium">Medium</option><option value="High">High</option></select></div>
+		const draw = () => {
+			$p.find(".rows").html(rows.map((r, i) => {
+				const f = this.advField(r[0]);
+				const ops = this.advOps(f.fieldtype);
+				if (!ops.some((o) => o[0].toLowerCase() === String(r[1] || "").toLowerCase())) { r[1] = ops[0][0]; r[2] = this.advDefaultValue(f, r[1]); }
+				return `<span class="cr" data-i="${i}">
+					<span class="lead">${i ? "and" : "where"}</span>
+					<div class="tq-f-drop">
+						<button type="button" class="tq-f-btn" data-act="toggle-f"><span class="f-txt">${tqEsc(f.label)}</span>${TQ_I.chev}</button>
+						<div class="tq-f-menu">
+							<div class="tq-f-search-wrap">${TQ_I.search}<input type="text" class="tq-f-q" placeholder="Search field..." autocomplete="off"></div>
+							<div class="tq-f-list">${fieldMenu(f)}<div class="tq-f-empty">No fields match</div></div>
+						</div>
 					</div>
-					<div class="mb-2"><label class="form-label">Description</label><textarea id="task-panel-description" class="form-control" rows="3"></textarea></div>
-				</div>
-			`);
+					<select data-k="op">${ops.map((o) => `<option value="${tqEsc(o[0])}" ${o[0].toLowerCase() === String(r[1] || "").toLowerCase() ? "selected" : ""}>${tqEsc(o[1])}</option>`).join("")}</select>
+					${this.advValueInput(f, r[1], r[2])}
+					<button type="button" class="rm" data-rm="${i}" aria-label="Remove condition">×</button>
+				</span>`;
+			}).join("") + '<button type="button" class="add">+ Add condition</button>');
+		};
+		draw();
 
-			this._task_panel_assign_control = null;
-			const $host = $(wrapper).find("#task-panel-assign-control");
-			if ($host.length && frappe?.ui?.form?.make_control) {
-				$host.empty();
-				this._task_panel_assign_control = frappe.ui.form.make_control({
-					parent: $host,
-					df: {
-						fieldtype: "MultiSelect",
-						fieldname: "task_panel_assign_to",
-						label: "",
-						options: getPanelUserOptions(),
-					},
-					render_input: true,
-				});
-				if (this._task_panel_assign_control?.refresh) {
-					this._task_panel_assign_control.refresh();
-				}
+		// field picker
+		$p.on("click", "[data-act='toggle-f']", (e) => {
+			e.stopPropagation();
+			const $menu = $(e.currentTarget).closest(".tq-f-drop").find(".tq-f-menu");
+			const wasOpen = $menu.hasClass("open");
+			$p.find(".tq-f-menu, .tq-v-link-menu").removeClass("open");
+			$p.find(".cr").css("z-index", "");
+			if (!wasOpen) {
+				$(e.currentTarget).closest(".cr").css("z-index", 100);
+				$menu.addClass("open").find(".tq-f-q").val("").trigger("focus");
+				$menu.find(".tq-f-opt").show();
+				$menu.find(".tq-f-empty").hide();
+				const $on = $menu.find(".tq-f-opt.on")[0];
+				if ($on) $on.scrollIntoView({ block: "nearest" });
 			}
-
-			if (!this._task_panel_assign_control) {
-				$(wrapper).find("#task-panel-assign-to").removeClass("d-none");
-			}
-			return;
-		}
-
-		if (type === "Calls") {
-			const activeTaskDoc = this._current_task_details && this._current_task_details.name === taskName
-				? this._current_task_details
-				: {};
-
-			const refDoctype = String(activeTaskDoc.reference || activeTaskDoc.reference_type || "").trim();
-			const refName = String(activeTaskDoc.reference_to || activeTaskDoc.reference_name || "").trim();
-
-			let defaultRelatedTo = "Customer";
-			let defaultCustomer = "";
-			let defaultContact = "";
-
-			if (refDoctype === "Contact" && refName) {
-				defaultRelatedTo = "Contact";
-				defaultContact = refName;
-			} else if (refDoctype === "Customer" && refName) {
-				defaultRelatedTo = "Customer";
-				defaultCustomer = refName;
-			}
-
-			this._task_panel_call_selected_customer = defaultCustomer;
-
-			const getContactLinkedCustomer = async (contactName) => {
-				const name = String(contactName || "").trim();
-				if (!name) return "";
-				try {
-					const res = await frappe.call({
-						method: "frappe.client.get",
-						args: { doctype: "Contact", name },
-						silent: true,
-					});
-					const links = res?.message?.links || [];
-					const customerLink = links.find((l) => l.link_doctype === "Customer" && l.link_name);
-					return customerLink?.link_name || "";
-				} catch (e) {
-					return "";
-				}
-			};
-
-			if (!this._task_panel_call_selected_customer && defaultContact) {
-				this._task_panel_call_selected_customer = await getContactLinkedCustomer(defaultContact);
-			}
-
-			$(wrapper).find("#tasks-panel-form-title").text("New Call");
-			$(wrapper).find("#tasks-panel-save-btn").text("Save Call");
-			$(wrapper).find("#tasks-panel-form-body").html(`
-				<div class="tasks-form-grid">
-					<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="task-call-subject" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Status</label><select id="task-call-status" class="form-control"><option value="Held">Held</option><option value="Scheduled">Scheduled</option><option value="Cancelled">Cancelled</option></select></div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">Start Date</label><input type="date" id="task-call-start-date" class="form-control" /></div>
-						<div class="col-6 mb-2"><label class="form-label">Start Time</label><input type="time" id="task-call-start-time" class="form-control" /></div>
-					</div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">End Date</label><input type="date" id="task-call-end-date" class="form-control" /></div>
-						<div class="col-6 mb-2"><label class="form-label">End Time</label><input type="time" id="task-call-end-time" class="form-control" /></div>
-					</div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">Related To</label><select id="task-call-related-to" class="form-control"><option value="Customer">Customer</option><option value="Contact">Contact</option></select></div>
-						<div class="col-6 mb-2"><label class="form-label">Full Name *</label><div id="task-call-name1-control"></div></div>
-					</div>
-					<div class="mb-2"><label class="form-label">Description</label><textarea id="task-call-description" class="form-control" rows="3"></textarea></div>
-				</div>
-			`);
-
-			$(wrapper).find("#task-call-related-to").val(defaultRelatedTo);
-
-			const renderCallNameControl = async () => {
-				const relatedTo = String($(wrapper).find("#task-call-related-to").val() || "Customer").trim();
-				const $host = $(wrapper).find("#task-call-name1-control");
-				$host.empty();
-
-				this._task_panel_call_name_control = frappe.ui.form.make_control({
-					parent: $host[0],
-					df: {
-						fieldtype: "Link",
-						fieldname: "task_call_name1",
-						label: "",
-						options: relatedTo,
-						reqd: 1,
-						onchange: () => {
-							if (relatedTo === "Customer") {
-								this._task_panel_call_selected_customer = this._task_panel_call_name_control?.get_value?.() || this._task_panel_call_selected_customer;
-							}
-						},
-					},
-					render_input: true,
-				});
-
-				this._task_panel_call_name_control.refresh();
-				// Keep the Link field search/autocomplete, but disable the open-document arrow button.
-				$host.find(".link-btn")
-					.addClass("d-none")
-					.attr("tabindex", "-1")
-					.attr("aria-hidden", "true");
-				$host.off("click.task_call_name_link", ".link-btn").on("click.task_call_name_link", ".link-btn", function (e) {
-					e.preventDefault();
-					e.stopPropagation();
-					return false;
-				});
-
-				if (relatedTo === "Contact") {
-					this._task_panel_call_name_control.get_query = () => {
-						const selectedCustomer = String(this._task_panel_call_selected_customer || "").trim();
-						if (!selectedCustomer) {
-							return {};
-						}
-						return {
-							query: "frappe.contacts.doctype.contact.contact.contact_query",
-							filters: {
-								link_doctype: "Customer",
-								link_name: selectedCustomer,
-							},
-						};
-					};
-					this._task_panel_call_name_control.set_value(defaultContact || "");
-				} else {
-					this._task_panel_call_name_control.set_value(this._task_panel_call_selected_customer || defaultCustomer || "");
-				}
-
-			};
-
-			const pad2 = (value) => String(value).padStart(2, "0");
-			const toInputDate = (dt) => `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
-			const toInputTime = (dt) => `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
-
-			const now = new Date();
-			const end = new Date(now.getTime() + (10 * 60 * 1000));
-
-			$(wrapper).find("#task-call-start-date").val(toInputDate(now));
-			$(wrapper).find("#task-call-start-time").val(toInputTime(now));
-			$(wrapper).find("#task-call-end-date").val(toInputDate(end));
-			$(wrapper).find("#task-call-end-time").val(toInputTime(end));
-
-			$(wrapper).find("#task-call-related-to").off("change").on("change", async () => {
-				const relatedTo = String($(wrapper).find("#task-call-related-to").val() || "Customer").trim();
-				if (relatedTo === "Contact") {
-					const currentCustomer = this._task_panel_call_name_control?.get_value?.();
-					if (currentCustomer) this._task_panel_call_selected_customer = currentCustomer;
-				}
-				await renderCallNameControl();
+		});
+		$p.on("click", ".tq-f-menu", (e) => e.stopPropagation());
+		$p.on("input", ".tq-f-q", (e) => {
+			const q = String(e.target.value || "").toLowerCase().trim();
+			const $menu = $(e.currentTarget).closest(".tq-f-menu");
+			let n = 0;
+			$menu.find(".tq-f-opt").each(function () {
+				const hit = !q || $(this).text().toLowerCase().includes(q) || String($(this).data("val")).toLowerCase().includes(q);
+				$(this).toggle(hit);
+				if (hit) n++;
 			});
+			$menu.find(".tq-f-empty").toggle(n === 0);
+		});
+		$p.on("click", ".tq-f-opt", (e) => {
+			e.stopPropagation();
+			const i = +$(e.currentTarget).closest(".cr").data("i");
+			const f = this.advField($(e.currentTarget).data("val"));
+			const op = this.advOps(f.fieldtype)[0][0];
+			rows[i] = [f.key, op, this.advDefaultValue(f, op)];
+			draw();
+		});
 
-			await renderCallNameControl();
-			return;
-		}
-
-		if (type === "Appointments") {
-			const nowDate = frappe.datetime.now_date ? frappe.datetime.now_date() : new Date().toISOString().slice(0, 10);
-			$(wrapper).find("#tasks-panel-form-title").text("New Appointment");
-			$(wrapper).find("#tasks-panel-save-btn").text("Save Appointment");
-			$(wrapper).find("#tasks-panel-form-body").html(`
-				<div class="tasks-form-grid">
-					<div class="mb-2"><label class="form-label">Appointment With</label><select id="task-apt-with" class="form-control"><option value="Customer" selected>Customer</option><option value="Lead">Lead</option></select></div>
-					<div class="mb-2"><label class="form-label">Party</label><input type="text" id="task-apt-party" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Subject *</label><input type="text" id="task-apt-subject" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Name *</label><input type="text" id="task-apt-name" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Email</label><input type="email" id="task-apt-email" class="form-control" /></div>
-					<div class="mb-2"><label class="form-label">Phone Number</label><input type="text" id="task-apt-phone" class="form-control" /></div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">Start Date *</label><input type="date" id="task-apt-start-date" class="form-control" value="${nowDate}" /></div>
-						<div class="col-6 mb-2"><label class="form-label">Start Time</label><input type="time" id="task-apt-start-time" class="form-control" /></div>
-					</div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">End Date</label><input type="date" id="task-apt-end-date" class="form-control" /></div>
-						<div class="col-6 mb-2"><label class="form-label">End Time</label><input type="time" id="task-apt-end-time" class="form-control" /></div>
-					</div>
-					<div class="row g-2">
-						<div class="col-6 mb-2"><label class="form-label">Scheduled Time</label><input type="datetime-local" id="task-apt-scheduled-time" class="form-control" /></div>
-					</div>
-					<div class="mb-2"><label class="form-label">Participants *</label><div id="task-apt-participants-control" class="tasks-multi-control"></div><select id="task-apt-participants" class="form-control d-none" multiple>${usersOptions}</select></div>	
-					<div class="mb-2"><label class="form-label">Details</label><textarea id="task-apt-details" class="form-control" rows="3"></textarea></div>
-				</div>
-			`);
-
-			this._task_panel_apt_participants_control = null;
-			const $participantsHost = $(wrapper).find("#task-apt-participants-control");
-			if ($participantsHost.length && frappe?.ui?.form?.make_control) {
-				$participantsHost.empty();
-				this._task_panel_apt_participants_control = frappe.ui.form.make_control({
-					parent: $participantsHost,
-					df: {
-						fieldtype: "MultiSelect",
-						fieldname: "task_apt_participants",
-						label: "",
-						options: getPanelUserOptions(),
-					},
-					render_input: true,
-				});
-
-				if (this._task_panel_apt_participants_control?.refresh) {
-					this._task_panel_apt_participants_control.refresh();
-				}
+		// link values: search the linked doctype
+		let lt;
+		const fetchLink = ($wrap, q) => {
+			const $inp = $wrap.find(".tq-v-link-input");
+			const $menu = $wrap.find(".tq-v-link-menu");
+			const $list = $wrap.find(".tq-v-link-list").html('<div class="tq-v-link-empty">Loading…</div>');
+			$menu.addClass("open");
+			$wrap.closest(".cr").css("z-index", 100);
+			frappe.call({
+				type: "GET", method: "frappe.desk.search.search_link",
+				args: { doctype: $inp.data("doctype"), txt: q || "", page_length: 25 },
+				callback: (r) => {
+					const items = (r && r.message) || [];
+					$list.html(items.length ? items.map((it) => `<div class="tq-v-link-opt" data-val="${tqEsc(it.value)}">
+						<div class="opt-val">${tqEsc(it.label || it.value)}</div>${it.description && it.description !== it.value ? `<div class="opt-desc">${tqEsc(it.description)}</div>` : ""}</div>`).join("")
+						: '<div class="tq-v-link-empty">No results found</div>');
+				},
+			});
+		};
+		$p.on("focus click", ".tq-v-link-input", function (e) {
+			e.stopPropagation();
+			const $wrap = $(this).closest(".tq-v-link-wrap");
+			$p.find(".tq-f-menu").removeClass("open");
+			$p.find(".tq-v-link-menu").not($wrap.find(".tq-v-link-menu")).removeClass("open");
+			const v = String($(this).val() || "");
+			fetchLink($wrap, v.includes(",") ? v.split(",").pop().trim() : v);
+		});
+		$p.on("click", ".tq-v-link-menu", (e) => e.stopPropagation());
+		$p.on("input", ".tq-v-link-input", function () {
+			const $wrap = $(this).closest(".tq-v-link-wrap");
+			const v = String($(this).val() || "");
+			rows[+$(this).closest(".cr").data("i")][2] = v;
+			clearTimeout(lt);
+			lt = setTimeout(() => fetchLink($wrap, v.includes(",") ? v.split(",").pop().trim() : v.trim()), 250);
+		});
+		$p.on("click", ".tq-v-link-opt", function (e) {
+			e.stopPropagation();
+			const $wrap = $(this).closest(".tq-v-link-wrap");
+			const $inp = $wrap.find(".tq-v-link-input");
+			const i = +$wrap.closest(".cr").data("i");
+			const val = String($(this).data("val") || "");
+			if (["in", "not in"].includes(String(rows[i][1]).toLowerCase())) {
+				const cur = String($inp.val() || "").split(",").map((s) => s.trim()).filter(Boolean);
+				// the last piece is what was being typed: replace it with the pick
+				if (cur.length && !$wrap.find(`.tq-v-link-opt[data-val="${CSS.escape(cur[cur.length - 1])}"]`).length) cur.pop();
+				if (!cur.includes(val)) cur.push(val);
+				$inp.val(cur.join(", "));
+				rows[i][2] = cur.join(", ");
+			} else {
+				$inp.val(val);
+				rows[i][2] = val;
+				$wrap.find(".tq-v-link-menu").removeClass("open");
+				$wrap.closest(".cr").css("z-index", "");
 			}
+		});
+		$p.on("click", (e) => {
+			if (!$(e.target).closest(".tq-f-drop").length) $p.find(".tq-f-menu.open").removeClass("open");
+			if (!$(e.target).closest(".tq-v-link-wrap").length) $p.find(".tq-v-link-menu.open").removeClass("open");
+			if (!$(e.target).closest(".tq-f-drop, .tq-v-link-wrap").length) $p.find(".cr").css("z-index", "");
+		});
 
-			if (!this._task_panel_apt_participants_control) {
-				$(wrapper).find("#task-apt-participants").removeClass("d-none");
+		$p.on("change input", "[data-k]", (e) => {
+			const i = +$(e.currentTarget).closest(".cr").data("i");
+			const k = $(e.currentTarget).data("k");
+			const v = $(e.currentTarget).val();
+			if (k === "op") {
+				if (e.type !== "change") return;
+				rows[i][1] = v;
+				rows[i][2] = this.advDefaultValue(this.advField(rows[i][0]), v);
+				draw();
+			} else if (k === "v_start" || k === "v_end") {
+				if (!Array.isArray(rows[i][2])) rows[i][2] = ["", ""];
+				rows[i][2][k === "v_start" ? 0 : 1] = v;
+			} else {
+				rows[i][2] = v;
 			}
-		}
-	}
+		});
+		$p.on("click", "[data-rm]", (e) => { e.stopPropagation(); rows.splice(+$(e.currentTarget).data("rm"), 1); draw(); });
+		$p.on("click", ".add", (e) => { e.stopPropagation(); rows.push(["priority", "=", "High"]); draw(); });
 
-	async saveTaskPanelData(type, taskName, wrapper) {
-		if (type === "Notes") return;
-		try {
-			if (type === "Tasks") {
-				const subject = ($(wrapper).find("#task-panel-subject").val() || "").trim();
-				let selectedUsers = [];
-				if (this._task_panel_assign_control && typeof this._task_panel_assign_control.get_value === "function") {
-					const raw = this._task_panel_assign_control.get_value();
-					if (Array.isArray(raw)) {
-						selectedUsers = raw.map((v) => String(v || "").trim()).filter(Boolean);
-					} else {
-						selectedUsers = String(raw || "").split(",").map((v) => v.trim()).filter(Boolean);
-					}
-				} else {
-					selectedUsers = $(wrapper).find("#task-panel-assign-to").val() || [];
-				}
-				let expEndDate = ($(wrapper).find("#task-panel-exp-end").val() || "").trim();
-				if (expEndDate.includes("T")) {
-					expEndDate = expEndDate.replace("T", " ");
-					if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(expEndDate)) expEndDate += ":00";
-				}
-				if (!subject) {
-					frappe.msgprint(__("Please enter task subject"));
-					return;
-				}
-				await frappe.call({
-					method: "frappe.client.insert",
-					args: {
-						doc: {
-							doctype: "Task",
-							subject,
-							description: $(wrapper).find("#task-panel-description").val() || "",
-							exp_end_date: expEndDate,
-							priority: $(wrapper).find("#task-panel-priority").val() || "Low",
-							parent_task: taskName,
-							custom_users: (Array.isArray(selectedUsers) ? selectedUsers : [selectedUsers]).filter(Boolean).map((email) => ({ user: email })),
-							reference: "Task",
-							reference_to: taskName,
-						}
-					}
-				});
-				frappe.show_alert({ message: __("Task created"), indicator: "green" });
-				this.loadRelatedTasks(taskName, wrapper);
-				this.hideTaskPanelForm(wrapper);
+		const commit = () => {
+			const ok = rows.filter((r) => {
+				const opL = String(r[1] || "").toLowerCase();
+				if (opL === "is") return true;
+				if (opL === "between") return Array.isArray(r[2]) && (r[2][0] || r[2][1]);
+				return r[2] !== "" && r[2] != null;
+			});
+			L.adv = ok.map((r) => {
+				const f = this.advField(r[0]);
+				let v = r[2];
+				const opL = String(r[1]).toLowerCase();
+				if (["like", "not like"].includes(opL) && typeof v === "string" && !v.includes("%")) v = `%${v}%`;
+				if (["in", "not in"].includes(opL) && typeof v === "string") v = v.split(",").map((s) => s.trim()).filter(Boolean);
+				return [f.doctype || "Task", f.fieldname, r[1], v, f.key];
+			});
+			L.advLabels = L.adv.map((c) => this.advLabel(this.advField(c[4]), c[2], c[3]));
+		};
+
+		$p.find(".cc").on("click", (e) => { e.stopPropagation(); $p.remove(); });
+		$p.find(".clr").on("click", (e) => { e.stopPropagation(); L.adv = []; L.advLabels = []; $p.remove(); this.filtersChanged(); });
+		$p.find(".ap").on("click", (e) => { e.stopPropagation(); commit(); $p.remove(); this.filtersChanged(); });
+		$p.find(".sv").on("click", (e) => {
+			e.stopPropagation();
+			commit();
+			if (!this.listFilters().length) {
+				frappe.msgprint(__("Add at least one condition before saving."));
 				return;
 			}
-
-			if (type === "Calls") {
-				const subject = ($(wrapper).find("#task-call-subject").val() || "").trim();
-				const relatedTo = ($(wrapper).find("#task-call-related-to").val() || "Customer").trim();
-				let name1 = this._task_panel_call_name_control?.get_value?.() || "";
-				if (!name1) {
-					name1 = ($(wrapper).find("#task-call-name1").val() || "").trim();
-				}
-				if (!name1 && relatedTo === "Customer") {
-					name1 = String(this._task_panel_call_selected_customer || "").trim();
-				}
-				if (!subject || !name1) {
-					frappe.msgprint(__("Please fill required call fields"));
-					return;
-				}
-				await frappe.call({
-					method: "frappe.client.insert",
-					args: {
-						doc: {
-							doctype: "Call List",
-							subject,
-							name1,
-							related_to: relatedTo,
-							status: $(wrapper).find("#task-call-status").val() || "Held",
-							description: $(wrapper).find("#task-call-description").val() || "",
-							start_date: $(wrapper).find("#task-call-start-date").val() || "",
-							start_timing: $(wrapper).find("#task-call-start-time").val() || "",
-							end_date: $(wrapper).find("#task-call-end-date").val() || "",
-							end_timing: $(wrapper).find("#task-call-end-time").val() || "",
-							custom_date: frappe.datetime.get_today(),
-							reference: "Task",
-							reference_to: taskName,
-						}
-					}
-				});
-				frappe.show_alert({ message: __("Call created"), indicator: "green" });
-				this.loadTaskCalls(taskName, wrapper);
-				this.hideTaskPanelForm(wrapper);
-				return;
-			}
-
-			if (type === "Appointments") {
-				const customer_name = ($(wrapper).find("#task-apt-name").val() || "").trim();
-				let participants = [];
-				if (this._task_panel_apt_participants_control && typeof this._task_panel_apt_participants_control.get_value === "function") {
-					const raw = this._task_panel_apt_participants_control.get_value();
-					if (Array.isArray(raw)) {
-						participants = raw.map((v) => String(v || "").trim()).filter(Boolean);
-					} else {
-						participants = String(raw || "").split(",").map((v) => v.trim()).filter(Boolean);
-					}
-				} else {
-					participants = $(wrapper).find("#task-apt-participants").val() || [];
-				}
-				const subject = ($(wrapper).find("#task-apt-subject").val() || "").trim();
-				if (!customer_name && !subject) {
-					frappe.msgprint(__("Please enter appointment name or subject"));
-					return;
-				}
-				if (!participants.length) {
-					frappe.msgprint(__("Please select participants"));
-					return;
-				}
-				let scheduledTime = ($(wrapper).find("#task-apt-scheduled-time").val() || "").trim();
-				if (scheduledTime) {
-					scheduledTime = scheduledTime.replace("T", " ");
-					if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(scheduledTime)) scheduledTime += ":00";
-				}
-				let customStartTime = ($(wrapper).find("#task-apt-start-time").val() || "").trim();
-				if (customStartTime && /^\d{2}:\d{2}$/.test(customStartTime)) customStartTime += ":00";
-				let customEndTime = ($(wrapper).find("#task-apt-end-time").val() || "").trim();
-				if (customEndTime && /^\d{2}:\d{2}$/.test(customEndTime)) customEndTime += ":00";
-				await frappe.call({
-					method: "frappe.client.insert",
-					args: {
-						doc: {
-							doctype: "Appointment",
-							appointment_with: $(wrapper).find("#task-apt-with").val() || "Customer",
-							party: $(wrapper).find("#task-apt-party").val() || "",
-							subject,
-							customer_name,
-							customer_email: $(wrapper).find("#task-apt-email").val() || "",
-							customer_phone_number: $(wrapper).find("#task-apt-phone").val() || "",
-							custom_start_date: $(wrapper).find("#task-apt-start-date").val() || "",
-							custom_start_time: customStartTime,
-							custom_end_date: $(wrapper).find("#task-apt-end-date").val() || "",
-							custom_end_time: customEndTime,
-							customer_details: $(wrapper).find("#task-apt-details").val() || "",
-							custom_participants: (Array.isArray(participants) ? participants : [participants]).filter(Boolean).map((email) => ({ user: email })),
-							scheduled_time: scheduledTime,
-							reference: "Task",
-							reference_to: taskName,
-						}
-					}
-				});
-				frappe.show_alert({ message: __("Appointment created"), indicator: "green" });
-				this.loadTaskAppointments(taskName, wrapper);
-				this.hideTaskPanelForm(wrapper);
-			}
-		} catch (err) {
-			console.error("Error saving task panel data:", err);
-			frappe.msgprint(__("Error saving. Please check required fields and try again."));
-		}
-	}
-
-	loadTaskNotes(taskName, wrapper) {
-		const notesContainer = $(wrapper).find("#main-notes-list");
-		if (!notesContainer.length) return;
-
-		notesContainer.html('<div class="text-center p-3 text-muted small">Loading notes...</div>');
-
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_task_notes",
-			args: { task_name: taskName },
-			callback: (r) => {
-				const notes = Array.isArray(r.message)
-					? r.message
-					: (r.message?.notes || []);
-
-				if (!notes.length) {
-					notesContainer.html(`
-						<div class="empty-state-list text-center py-4">
-							<i class="fa fa-file-text-o text-muted mb-2" style="font-size: 24px;"></i>
-							<p class="text-muted mb-0" style="font-size: 13px;">No notes found.</p>
-						</div>
-					`);
-					return;
-				}
-
-				const sortedNotes = [...notes].sort((a, b) => new Date(b.timestamp || b.creation) - new Date(a.timestamp || a.creation));
-				const notesHtml = sortedNotes.map((note) => {
-					const displayNameRaw = note.created_by || note.owner || "";
-					const initials = displayNameRaw.split(" ").map((n) => n[0]).join("").substring(0, 2).toUpperCase();
-					const timestampRaw = note.timestamp || note.creation;
-					const timestamp = timestampRaw ? frappe.datetime.str_to_user(timestampRaw) : "";
-					const isOwner = frappe.session.user === note.owner;
-					const isAdmin = frappe.session.user === "Administrator";
-					const creatorName = frappe.utils.escape_html(displayNameRaw);
-					const customRole = frappe.utils.escape_html(note.custom_role || "");
-					const noteBody = frappe.utils.escape_html(note.note || note.description || "").replace(/\n/g, "<br>");
-					const avatarInitials = frappe.utils.escape_html(initials || "NA");
-					const actionButtons = `
-						${isOwner || isAdmin ? `<button class="note-edit btn btn-sm btn-light border me-1" data-idx="${note.idx}" title="Edit note" aria-label="Edit note">✏️</button>` : ""}
-						${isAdmin ? `<button class="note-delete btn btn-sm btn-light border text-danger" data-idx="${note.idx}" title="Delete note" aria-label="Delete note">🗑️</button>` : ""}
-					`;
-
-					return `
-						<div class="note-card mb-2 p-2 border rounded bg-white">
-							<div class="d-flex justify-content-between align-items-start gap-2">
-								<div class="d-flex align-items-center flex-grow-1" style="min-width:0;">
-									<div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold me-2 flex-shrink-0" style="width:32px;height:32px;">${avatarInitials}</div>
-									<div class="flex-grow-1" style="min-width:0;">
-										<div class="text-muted text-truncate" title="${creatorName}">${creatorName}</div>
-										${customRole ? `<div class="small text-muted">${customRole}</div>` : ""}
-									</div>
-								</div>
-								<div class="d-flex align-items-center">${actionButtons}</div>
-							</div>
-							<div class="note-text p-2 mt-2 border rounded bg-light" style="max-height:180px;overflow:auto;">
-								${noteBody}
-							</div>
-							<div class="mt-2 d-flex justify-content-end">
-								<div class="small text-muted">${timestamp}</div>
-							</div>
-						</div>
-					`;
-				}).join("");
-
-				notesContainer.html(notesHtml);
-			},
-			error: () => {
-				notesContainer.html(`
-					<div class="alert alert-danger" role="alert">
-						Failed to load notes. Please try again.
-					</div>
-				`);
-			}
+			$p.remove();
+			this.filtersChanged();
+			this.promptSaveFilter();
 		});
 	}
 
-	loadTaskCalls(taskName, wrapper) {
-		const container = $(wrapper).find("#activity-calls-container");
-		const loadMoreBtn = $(wrapper).find("#calls-card-load-more");
-		if (!container.length) return;
-		container.html('<div class="text-center p-3 text-muted small">Loading calls...</div>');
-		loadMoreBtn.hide();
-		const MAX_VISIBLE_CALLS = 5;
-		let activeCallFilter = this._task_panel_call_filter || "all";
-		const esc = frappe.utils.escape_html;
-		const normalizeStatus = (status) => (status || "").toLowerCase();
-		const safeId = (v) => String(v || "").replace(/[^a-zA-Z0-9-_]/g, "_");
-		const formatDate = (dt) => {
-			if (!dt) return "";
-			const iso = String(dt).split(" ")[0];
-			const [y, m, d] = iso.split("-");
-			if (!y || !m || !d) return String(dt);
-			return `${d}-${m}-${y}`;
+	/* ---------------- saved filters (Frappe List Filter, like Opp list v3) ---------------- */
+
+	// current filters in Frappe format (used for saved filters + the URL)
+	listFilters() {
+		const L = this.list, f = [];
+		if (L.q.ids.length) f.push(["Task", "name", "in", L.q.ids]);
+		if (L.q.assigned.length) f.push(["Task Users", "user", "in", L.q.assigned]);
+		if (L.q.statuses.length) f.push(["Task", "status", "in", L.q.statuses]);
+		if (L.q.priorities.length) f.push(["Task", "priority", "in", L.q.priorities]);
+		const due = { today: ["Timespan", "today"], week: ["Timespan", "this week"], next7: ["Timespan", "next 7 days"], none: ["is", "not set"] }[L.q.due];
+		if (due) f.push(["Task", "exp_end_date", due[0], due[1]]);
+		L.adv.forEach((c) => f.push([c[0], c[1], c[2], c[3]]));
+		return f;
+	}
+
+	// split a Frappe filter array back into quick filters / advanced conditions
+	applyFilterArray(arr) {
+		const L = this.list;
+		L.q = tqEmptyQuick();
+		L.adv = [];
+		const list = (v) => (Array.isArray(v) ? v : String(v).split(",").map((s) => s.trim()).filter(Boolean));
+		const dueBack = { "today": "today", "this week": "week", "next 7 days": "next7" };
+		(arr || []).forEach((c) => {
+			if (!Array.isArray(c)) return;
+			const [dt, fn, rawOp, v] = c.length >= 4 ? c : ["Task"].concat(c);
+			const op = rawOp === "Equals" ? "=" : rawOp === "Not Equal" ? "!=" : String(rawOp || "=");
+			const opL = op.toLowerCase();
+			const task = !dt || dt === "Task";
+			if (task && fn === "name" && opL === "in") L.q.ids = list(v);
+			else if (dt === "Task Users" && fn === "user" && opL === "in") L.q.assigned = list(v);
+			else if (task && fn === "priority" && opL === "in") L.q.priorities = list(v);
+			else if (task && fn === "exp_end_date" && opL === "timespan" && dueBack[String(v).toLowerCase()]) L.q.due = dueBack[String(v).toLowerCase()];
+			else if (task && fn === "exp_end_date" && opL === "is" && v === "not set") L.q.due = "none";
+			else if (task && fn === "status" && opL === "in") L.q.statuses = L.q.statuses.concat(list(v));
+			else if (task && fn === "status" && opL === "=" && v) L.q.statuses.push(String(v));
+			else L.adv.push([dt || "Task", fn, op, v, task ? fn : `${dt}:${fn}`]);
+		});
+		L.advLabels = L.adv.map((c) => [`${c[1]} ${c[2]}`, Array.isArray(c[3]) ? c[3].join(", ") : String(c[3] ?? "").replace(/^%|%$/g, "")]);
+		if (this.advFields) this.relabelAdv();
+	}
+
+	async loadSavedFilters(force) {
+		if (this.savedFilters && !force) return this.savedFilters;
+		this.savedFilters = await frappe.db.get_list("List Filter", {
+			fields: ["name", "filter_name", "filters", "for_user"],
+			filters: { reference_doctype: "Task" },
+			or_filters: [["for_user", "=", frappe.session.user], ["for_user", "is", "not set"]],
+			order_by: "filter_name asc", limit: 100,
+		}).catch(() => []);
+		return this.savedFilters;
+	}
+
+	async saveFilterAs(name) {
+		const L = this.list;
+		const filters = JSON.stringify(this.listFilters());
+		await this.loadSavedFilters(true);
+		const me = frappe.session.user;
+		const existing = (this.savedFilters || []).find((x) => x.filter_name === name && x.for_user === me);
+		if (existing) await frappe.db.set_value("List Filter", existing.name, "filters", filters);
+		else await frappe.db.insert({ doctype: "List Filter", reference_doctype: "Task", filter_name: name, for_user: me, filters });
+		L.activeSaved = name;
+		L.activeSig = JSON.stringify(this.listFilters());
+		await this.loadSavedFilters(true);
+		this.drawFilterBar();
+		frappe.show_alert({ message: __("Filter saved"), indicator: "green" });
+	}
+
+	promptSaveFilter() {
+		frappe.prompt([{ fieldname: "filter_name", label: __("Filter Name"), fieldtype: "Data", reqd: 1, default: this.list.activeSaved || "" }],
+			(v) => { const n = (v.filter_name || "").trim(); if (n) this.saveFilterAs(n); },
+			__("Save as Filter"), __("Save"));
+	}
+
+	async openSaved($host) {
+		const L = this.list;
+		const me = frappe.session.user;
+		const has = this.listFilters().length > 0;
+		const $p = $(`<span class="tq-pop tq-sv"><span class="cap">SAVED FILTERS</span>
+			<span class="q"><input class="tq-sv-q" placeholder="Search saved filters..." autocomplete="off"><button class="tq-q-clear" type="button" style="display:none" aria-label="Clear search">×</button></span>
+			<span class="lst"><span class="none">Loading…</span></span>
+			<span class="save"><span class="lb">Save current filters</span>
+				<span class="tq-sv-row"><input class="tq-sv-name" placeholder="${has ? "e.g. My demos this week" : "Apply some filters first"}" ${has ? "" : "disabled"}><button type="button" class="tq-sv-btn" disabled>Save</button></span></span></span>`).appendTo($host);
+		this.fitPopup($p);
+		$p.on("click", (e) => e.stopPropagation());
+		const fields = await this.advFieldList().catch(() => []);
+		const lbl = (dt, fn) => (fields.find((f) => f.fieldname === fn && (f.doctype === (dt || "Task"))) || { label: fn }).label;
+		const describe = (arr) => arr.map((c) => {
+			const [dt, fn, op, v] = c.length >= 4 ? c : ["Task"].concat(c);
+			const vals = Array.isArray(v) ? v.filter((x) => x !== "" && x != null) : null;
+			const val = vals ? (vals.length > 2 ? `${vals.length} selected` : vals.join(", ")) : String(v ?? "").replace(/^%|%$/g, "");
+			return `${lbl(dt, fn)} ${op} ${val}`;
+		}).join(" · ") || "No conditions";
+
+		const $q = $p.find(".tq-sv-q"), $qc = $p.find(".tq-q-clear");
+		const drawList = () => {
+			const q = String($q.val() || "").trim().toLowerCase();
+			const list = this.savedFilters || [];
+			const html = list.map((f) => {
+				let arr = [];
+				try { arr = JSON.parse(f.filters || "[]"); } catch (e) { arr = []; }
+				const desc = describe(arr);
+				if (q && !String(f.filter_name).toLowerCase().includes(q) && !desc.toLowerCase().includes(q)) return "";
+				const mine = f.for_user === me;
+				return `<span class="it ${L.activeSaved === f.filter_name ? "on" : ""}">
+					<button type="button" class="go" data-apply="${tqEsc(f.name)}"><span class="dot"></span><span style="min-width:0">
+						<b>${tqEsc(f.filter_name)} ${mine ? "" : '<span class="sh">SHARED</span>'}</b><span class="s">${tqEsc(desc)}</span></span></button>
+					${mine ? `<button type="button" class="del" data-del="${tqEsc(f.name)}" title="Delete">×</button>` : ""}</span>`;
+			}).join("");
+			$p.find(".lst").html(html || `<span class="none">${list.length ? "No saved filters match." : "No saved filters yet."}</span>`);
 		};
-		const formatTime = (tm) => {
-			if (!tm) return "";
-			const parts = String(tm).split(":");
-			if (parts.length < 2) return String(tm);
-			const hh = String(parts[0]).padStart(2, "0");
-			const mm = String(parts[1]).padStart(2, "0");
-			return `${hh}:${mm}`;
+		await this.loadSavedFilters();
+		drawList();
+		setTimeout(() => $q.trigger("focus"), 0);
+		$q.on("input", () => { $qc.toggle(!!$q.val()); drawList(); });
+		$qc.on("click", (e) => { e.stopPropagation(); $q.val("").trigger("focus"); $qc.hide(); drawList(); });
+
+		$p.on("click", "[data-apply]", (e) => {
+			const f = (this.savedFilters || []).find((x) => x.name === $(e.currentTarget).data("apply"));
+			if (!f) return;
+			let arr = [];
+			try { arr = JSON.parse(f.filters || "[]"); } catch (er) { arr = []; }
+			this.applyFilterArray(arr);
+			L.activeSaved = f.filter_name;
+			L.activeSig = JSON.stringify(this.listFilters());
+			$p.remove();
+			this.filtersChanged();
+			// fetch labels (names of people etc.) for the chips
+			this.labelQuickValues();
+		});
+		$p.on("click", "[data-del]", (e) => {
+			e.stopPropagation();
+			const name = $(e.currentTarget).data("del");
+			const f = (this.savedFilters || []).find((x) => x.name === name);
+			frappe.confirm(__("Delete saved filter {0}?", [tqEsc(f ? f.filter_name : name)]), async () => {
+				await frappe.db.delete_doc("List Filter", name);
+				if (f && L.activeSaved === f.filter_name) L.activeSaved = null;
+				await this.loadSavedFilters(true);
+				drawList();
+				this.drawFilterBar();
+			});
+		});
+		const $name = $p.find(".tq-sv-name"), $btn = $p.find(".tq-sv-btn");
+		$name.on("input", () => $btn.prop("disabled", !String($name.val()).trim()));
+		const save = async () => {
+			const n = String($name.val() || "").trim();
+			if (!n) return;
+			$btn.prop("disabled", true);
+			await this.saveFilterAs(n);
+			$p.remove();
 		};
-		const statusBadgeClass = (status) => {
-			switch (status) {
-				case "Held":
-					return "bg-warning text-white";
-				case "Scheduled":
-					return "bg-primary text-white";
-				case "Cancelled":
-					return "bg-danger text-white";
-				default:
-					return "bg-secondary text-white";
+		$btn.on("click", (e) => { e.stopPropagation(); save(); });
+		$name.on("keydown", (e) => { if (e.key === "Enter") save(); });
+	}
+
+	// friendly names for user/ID chips after a saved filter or deep link
+	async labelQuickValues() {
+		const L = this.list;
+		const users = L.q.assigned.filter((u) => !L.qLabel[`assigned:${u}`]);
+		if (!users.length) return;
+		const r = await frappe.call({ method: TQ_API + "get_users_basic_info", args: { users: JSON.stringify(users) } }).catch(() => null);
+		((r && r.message) || []).forEach((u) => {
+			L.qLabel[`assigned:${u.name}`] = u.full_name || u.name;
+		});
+		this.drawChips();
+	}
+
+	// reset = filters changed -> back to page 1; otherwise reload the current page
+	async loadList(reset) {
+		const L = this.list;
+		if (reset) L.page = 1;
+		const req = ++this._req;
+		this.$root.find(".tq-ltbl").addClass("is-refreshing");
+		try {
+			const args = {
+				start: (L.page - 1) * L.page_length, page_length: L.page_length, scope: L.scope, tab: "all",
+				quick: JSON.stringify(L.q),
+				adv_filters: L.adv.length ? JSON.stringify(L.adv.map((c) => [c[0], c[1], c[2], c[3]])) : null,
+			};
+			const call = () => frappe.call({ method: TQ_API + "get_tasks_board", args });
+			let r;
+			try {
+				r = await call();
+			} catch (err) {
+				// a one-off server hiccup (HTML 500 page instead of JSON): try once more before giving up
+				if (req !== this._req) return;
+				await new Promise((ok) => setTimeout(ok, 800));
+				if (req !== this._req) return;
+				r = await call();
 			}
+			if (req !== this._req) return;
+			const m = r.message || {};
+			L.rows = m.data || [];
+			L.total = m.total || 0;
+			L.counts = m.counts || {};
+			L.kpis = m.kpis || {};
+		} catch (e) {
+			console.error(e);
+		}
+		if (req !== this._req) return;
+		this.$root.find(".tq-ltbl").removeClass("is-refreshing");
+		// page fell off the end (e.g. after a filter or delete) -> go to the last page
+		const pages = Math.max(1, Math.ceil(L.total / L.page_length));
+		if (L.page > pages) { L.page = pages; return this.loadList(false); }
+		this.drawKpis();
+		this.drawRows();
+		this.drawFooter();
+	}
+
+	drawKpis() {
+		const k = this.list.kpis || {};
+		const dueTypes = (k.due_today_types || []).map((t) => `${t.n} ${String(t.type).toLowerCase()}${t.n === 1 ? "" : "s"}`).join(", ");
+		const L = this.list;
+		const tile = (n, label, sub, bg, color, st, due) => {
+			const on = due ? L.q.due === due : (st && L.q.statuses.length === 1 && L.q.statuses[0] === st && !L.q.due);
+			return `<div class="tq-kpi ${on ? "is-active" : ""}" style="background:${bg}" ${due ? `data-kpi-due="${due}"` : st ? `data-kpi-status="${tqEsc(st)}"` : ""} title="Click to filter by ${tqEsc(label)}">
+				<div class="v" style="color:${color}">${n ?? 0}</div>
+				<div class="l">${label}</div><div class="s">${tqEsc(sub || "")}</div>
+			</div>`;
 		};
-		const simpleInitialAvatar = (owner) => {
-			const init = (owner || "U").substring(0, 2).toUpperCase();
-			return `<span class="task-panel-avatar task-panel-avatar-initials">${init}</span>`;
+		this.$root.find("[data-el='kpis']").html(
+			tile(k.open, "Open", `${k.working || 0} working now`, "#eef2ff", "#1d2b86", "Open")
+			+ tile(k.due_today, "Due today", dueTypes || "nothing due today", "#f0f9ff", "#0369a1", "", "today")
+			+ tile(k.overdue, "Overdue", k.overdue ? `oldest ${tqPlural(k.oldest_overdue_days || 0, "day")} late` : "all on time", "#fff1f2", "#be123c", "Overdue")
+			+ tile(k.review, "Pending review", k.review ? "waiting for review" : "nothing to review", "#fff4e6", "#c2410c", "Pending Review")
+			+ tile(k.done_week, "Completed this week", k.avg_days != null ? `avg ${k.avg_days} days` : "—", "#ecfdf5", "#065f46", "Completed"),
+		);
+	}
+
+	drawRows() {
+		const L = this.list;
+		const $rows = this.$root.find("[data-el='rows']");
+		this.$root.find("[data-el='total']").html(`<b>${L.total}</b> ${L.total === 1 ? "task" : "tasks"}`);
+		if (!L.rows.length) {
+			$rows.html(`<tr><td colspan="7" class="tq-empty">No tasks match these filters.<br><a data-act="new" style="font-weight:600">Create a task</a></td></tr>`);
+			return;
+		}
+		$rows.html(L.rows.map((t) => this.rowHTML(t)).join(""));
+	}
+
+	drawFooter() {
+		const L = this.list;
+		const per = L.page_length, total = L.total;
+		const pages = Math.max(1, Math.ceil(total / per));
+		const from = total ? (L.page - 1) * per + 1 : 0, to = Math.min(L.page * per, total);
+		const nums = [];
+		for (let p = Math.max(1, L.page - 2); p <= Math.min(pages, L.page + 2); p++) nums.push(p);
+		this.$root.find("[data-el='footer']").html(`
+			<span>Showing ${from}–${to} of ${total}</span>
+			<span class="tq-pg">
+				<button type="button" data-pg="${L.page - 1}" ${L.page <= 1 ? "disabled" : ""} aria-label="Previous page">‹</button>
+				${nums[0] > 1 ? `<button type="button" data-pg="1">1</button>${nums[0] > 2 ? '<span class="gap">…</span>' : ""}` : ""}
+				${nums.map((p) => `<button type="button" data-pg="${p}" class="${p === L.page ? "on" : ""}">${p}</button>`).join("")}
+				${nums[nums.length - 1] < pages ? `${nums[nums.length - 1] < pages - 1 ? '<span class="gap">…</span>' : ""}<button type="button" data-pg="${pages}">${pages}</button>` : ""}
+				<button type="button" data-pg="${L.page + 1}" ${L.page >= pages ? "disabled" : ""} aria-label="Next page">›</button>
+			</span>`);
+	}
+
+	rowHTML(t) {
+		const meta = [t.name];
+		if (t.product_count) meta.push(tqPlural(t.product_count, "product"));
+		if (t.comment_count) meta.push(tqPlural(t.comment_count, "comment"));
+		if (!t.reference) meta.push("not linked");
+
+		const linked = t.reference && t.reference_to
+			? `<a href="${tqEsc(tqRecordUrl(t.reference, t.reference_to))}" data-link-dt="${tqEsc(t.reference)}" data-link-dn="${tqEsc(t.reference_to)}" style="font-weight:600">${tqEsc(t.reference_to)}</a><div style="color:#4b5270;margin-top:2px">${tqEsc(t.linked_title || t.reference)}</div>`
+			: '<span class="tq-muted">—</span>';
+
+		const status = tqDisplayStatus(t);
+		const { start, end, startHasTime } = tqWindow(t);
+		let due = "";
+		if (end) {
+			const open = TQ_OPEN.includes(t.status);
+			let note = "", red = false;
+			if (open && status === "Overdue") {
+				const late = moment().startOf("day").diff(end.clone().startOf("day"), "days");
+				note = late > 0 ? ` · ${late}d late` : " · late";
+				red = true;
+			} else if (open && end.isSame(moment(), "day")) {
+				note = " · today";
+				red = true;
+			}
+			due = `<div class="tq-sub2" style="${red ? "color:#be123c;font-weight:600" : ""}">→ ${end.format("DD MMM HH:mm")}${note}</div>`;
+		}
+		const startTxt = start ? start.format(startHasTime ? "DD MMM HH:mm" : "DD MMM") : (end ? "" : '<span class="tq-muted">—</span>');
+
+		return `<tr class="tq-lrow" data-task="${tqEsc(t.name)}">
+			<td title="${tqEsc((t.subject || "") + " (" + t.name + ")")}"><span class="tq-subj">${tqEsc(t.subject || t.name)}</span><span class="tq-id">${tqEsc(meta.join(" · "))}</span></td>
+			<td>${tqTypeChip(t.type)}</td>
+			<td>${tqStatusHTML(status)}</td>
+			<td style="white-space:nowrap">${startTxt}${due}</td>
+			<td><span style="color:${TQ_PRIO[t.priority] || "#4b5270"};font-weight:700">${tqEsc(t.priority || "—")}</span></td>
+			<td>${linked}</td>
+			<td>${this.assignedCell(t.assignees || [])}</td>
+		</tr>`;
+	}
+
+	assignedCell(list) {
+		if (!list.length) return '<span class="tq-muted">Unassigned</span>';
+		const first = list[0];
+		const firstName = (p) => String(p.full_name || p.user).split(" ")[0];
+		const dept = list[0].department;
+		if (list.length > 1 && dept && list.every((p) => p.department === dept)) {
+			return `<div class="tq-who">${tqAvatar(dept, 24, dept)}<span style="white-space:nowrap">${tqEsc(dept)} team</span></div>
+				<div class="tq-sub2">${tqEsc(firstName(first))} + ${list.length - 1}</div>`;
+		}
+		const sub = list.length === 2 ? `+ ${firstName(list[1])}` : list.length > 2 ? `+ ${list.length - 1} more` : "";
+		return `<div class="tq-who">${tqAvatar(first.full_name, 24, first.user, first.image)}<span style="white-space:nowrap">${tqEsc(first.full_name)}</span></div>${sub ? `<div class="tq-sub2">${tqEsc(sub)}</div>` : ""}`;
+	}
+
+	/* ================================================================ */
+	/* DETAIL                                                            */
+	/* ================================================================ */
+
+	async show_detail(name, opts = {}) {
+		this.setPageTitle(name);
+		this.$root.html(frappe.render_template("tasks", { view: "loading", icons: TQ_I, message: "Loading task…" }));
+		this.$root.off("click.tqd").on("click.tqd", "[data-act='back']", () => frappe.set_route("tasks"));
+		let t;
+		try {
+			const [r] = await Promise.all([frappe.call({ method: TQ_API + "get_task_view", args: { task_name: name } }), this.getMeta()]);
+			t = r.message;
+		} catch (e) {
+			t = null;
+		}
+		const route = frappe.get_route();
+		if (route[1] !== name || (route[2] && route[2] !== "edit")) return;
+		if (!t) {
+			this.$root.find(".tq-loading").text("This task could not be loaded. It may have been deleted, or you may not have access.");
+			return;
+		}
+		// old ".../edit" links open the detail page in edit mode
+		if (route[2] === "edit") window.history.replaceState({}, "", `/app/tasks/${encodeURIComponent(name)}`);
+		this.task = t;
+		this.actTab = this.actTab || "Activity";
+		if (this.actTab === "Tasks") this.actTab = "Activity";
+		this.actFF = this.actFF || "Scheduled";
+		this.setPageTitle(t.subject || t.name);
+		this.drawDetail();
+	}
+
+	/* ---------------- inline edit (Quote list v3 model: one field at a time) ---------------- */
+
+	pen(field, title) {
+		return this.task && this.task.can_write
+			? `<button type="button" class="tq-pen" data-edit="${field}" title="${tqEsc(title || "Edit")}" aria-label="${tqEsc(title || "Edit")}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.8 2.8 0 0 0-4-4L4 16v4M13.5 6.5l4 4"/></svg></button>`
+			: "";
+	}
+
+	// save one or more fields, then redraw the page
+	async saveField(data, what) {
+		try {
+			const r = await frappe.call({ method: TQ_API + "update_task_inline", args: { task_name: this.task.name, data: JSON.stringify(data) } });
+			this.task = r.message;
+			this.setPageTitle(this.task.subject || this.task.name);
+			this.closeEditPop();
+			this.drawDetail();
+			frappe.show_alert({ message: __("{0} updated", [what]), indicator: "green" });
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
+	closeEditPop() {
+		if (this.$epop) { this.$epop.remove(); this.$epop = null; }
+		$(document).off("mousedown.tqepop keydown.tqepop");
+	}
+
+	// small popover under a field (Quote list v3 style) with Cancel / Save
+	openEditPop(anchor, { title, body, width = 260, onMount, onSave, saveLabel = "Save" }) {
+		this.closeEditPop();
+		this.closeMenu();
+		const $p = $(`<div class="tq-epop" role="dialog" aria-label="${tqEsc(title)}" style="width:${width}px">
+			<div class="tq-epop-t">${tqEsc(title)}</div>
+			<div class="tq-epop-b">${body}</div>
+			<div class="tq-epop-f"><button type="button" class="c">Cancel</button><button type="button" class="s">${tqEsc(saveLabel)}</button></div>
+		</div>`).appendTo(document.body);
+		const r = anchor.getBoundingClientRect();
+		const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - width - 12);
+		$p.css({ top: r.bottom + window.scrollY + 6, left: Math.max(8, left) });
+		this.$epop = $p;
+		$p.find(".c").on("click", () => this.closeEditPop());
+		const save = async () => {
+			const $s = $p.find(".s").prop("disabled", true).text("Saving…");
+			const ok = await onSave($p);
+			if (ok === false && this.$epop === $p) $s.prop("disabled", false).text(saveLabel);
 		};
-		const buildCallCard = (c) => {
-			const id = safeId(c.name);
-			return `
-				<div class="call-card p-2 mb-2 rounded shadow-sm" style="background:#f8f9fa;border:1px solid #e6e6e6;">
-					<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-						<div class="fw-bold text-primary text-truncate" title="${esc(c.subject || "")}">
-							${esc(c.subject || "")}
+		$p.find(".s").on("click", save);
+		$p.on("keydown", "input:not([type=search]), select", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+		setTimeout(() => {
+			$(document).on("mousedown.tqepop", (e) => {
+				if (!$(e.target).closest(".tq-epop, .awesomplete, .tq-imenu, .tq-menu").length) this.closeEditPop();
+			});
+			$(document).on("keydown.tqepop", (e) => { if (e.key === "Escape") this.closeEditPop(); });
+		}, 0);
+		if (onMount) onMount($p);
+		setTimeout(() => $p.find("input, select, textarea").filter(":visible").first().trigger("focus"), 30);
+		return $p;
+	}
+
+	editField(field, anchor) {
+		const t = this.task, m = this.meta;
+		if (!t.can_write) return;
+		const opt = (list, cur, blank) => (blank ? '<option value="">—</option>' : "") + list.map((o) => `<option value="${tqEsc(o)}" ${o === cur ? "selected" : ""}>${tqEsc(__(o))}</option>`).join("");
+
+		if (field === "subject") {
+			const $wrap = this.$root.find("[data-el='title-wrap']");
+			$wrap.html(`<div class="tq-inl">
+				<input type="text" class="tq-inl-in" value="${tqEsc(t.subject || "")}" maxlength="140" placeholder="${tqEsc(this.flabel("subject", "Subject"))}">
+				<button type="button" class="tq-inl-save">✓ Save</button><button type="button" class="tq-inl-x" title="Cancel">×</button></div>`);
+			const $in = $wrap.find("input").trigger("focus").select();
+			const cancel = () => this.drawDetail();
+			const save = () => {
+				const v = String($in.val() || "").trim();
+				if (!v) { frappe.show_alert({ message: __("{0} is required", [this.flabel("subject", "Subject")]), indicator: "red" }); return; }
+				if (v === t.subject) return cancel();
+				$wrap.find(".tq-inl-save").prop("disabled", true).text("Saving…");
+				this.saveField({ subject: v }, this.flabel("subject", "Subject"));
+			};
+			$wrap.find(".tq-inl-save").on("click", save);
+			$wrap.find(".tq-inl-x").on("click", cancel);
+			$in.on("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") cancel(); });
+			return;
+		}
+
+		if (field === "description") {
+			const $b = this.$root.find("[data-el='desc']");
+			$b.html(`<div style="padding:12px 16px"><textarea class="tq-ed-area">${tqEsc(tqHtmlToText(t.description))}</textarea>
+				<div class="tq-inl-actions"><button type="button" class="tq-inl-x2">Cancel</button><button type="button" class="tq-inl-save">✓ Save</button></div></div>`);
+			const $ta = $b.find("textarea").trigger("focus");
+			$b.find(".tq-inl-x2").on("click", () => this.drawDetail());
+			$b.find(".tq-inl-save").on("click", (e) => {
+				$(e.currentTarget).prop("disabled", true).text("Saving…");
+				this.saveField({ description: tqTextToHtml($ta.val() || "") }, this.flabel("description", "Description"));
+			});
+			$ta.on("keydown", (e) => { if (e.key === "Escape") this.drawDetail(); if ((e.ctrlKey || e.metaKey) && e.key === "Enter") $b.find(".tq-inl-save").trigger("click"); });
+			return;
+		}
+
+		if (field === "type" || field === "priority" || field === "department") {
+			const fn = field === "department" ? "custom_department" : field;
+			const list = field === "type" ? (t.type && !m.types.includes(t.type) ? m.types.concat([t.type]) : m.types)
+				: field === "priority" ? this.fopts("priority", TQ_PRIOS_FALLBACK) : this.fopts("custom_department", m.departments);
+			const cur = field === "department" ? t.custom_department : t[field];
+			return this.openEditPop(anchor, {
+				title: `Change ${this.flabel(fn, field)}`,
+				body: `<select>${opt(list, cur || "", !this.freq(fn))}</select>`,
+				onSave: ($p) => {
+					const v = $p.find("select").val() || "";
+					if (!v && this.freq(fn)) { frappe.show_alert({ message: __("{0} is required", [this.flabel(fn)]), indicator: "red" }); return false; }
+					if (v === (cur || "")) { this.closeEditPop(); return true; }
+					return this.saveField({ [field]: v }, this.flabel(fn, field));
+				},
+			});
+		}
+
+		if (field === "when") {
+			const win = tqWindow(t);
+			const s0 = win.start ? tqLocalInput(win.startHasTime ? win.start : win.start.clone().hours(10)) : "";
+			const e0 = win.end ? tqLocalInput(win.end) : "";
+			return this.openEditPop(anchor, {
+				title: "Change dates", width: 300,
+				body: `<label class="tq-epop-l">${tqEsc(this.flabel("exp_start_date", "Start"))}</label><input type="datetime-local" data-k="start" value="${tqEsc(s0)}">
+					<label class="tq-epop-l">${tqEsc(this.flabel("exp_end_date", "End"))}</label><input type="datetime-local" data-k="end" value="${tqEsc(e0)}">
+					<div class="tq-epop-q">${TQ_DURS.map(([l]) => `<button type="button" data-dur="${l}">${l}</button>`).join("")}</div>`,
+				onMount: ($p) => {
+					let dur = s0 && e0 ? moment(e0).diff(moment(s0), "minutes") : 60;
+					$p.on("change", "[data-k='start']", (e) => {
+						if (e.target.value && dur > 0) $p.find("[data-k='end']").val(tqLocalInput(moment(e.target.value).add(dur, "minutes")));
+					});
+					$p.on("change", "[data-k='end']", () => {
+						const s = $p.find("[data-k='start']").val(), en = $p.find("[data-k='end']").val();
+						if (s && en) dur = moment(en).diff(moment(s), "minutes");
+					});
+					$p.on("click", "[data-dur]", (e) => {
+						const label = $(e.currentTarget).data("dur");
+						const mins = (TQ_DURS.find((d) => d[0] === label) || [])[1];
+						let s = $p.find("[data-k='start']").val() ? moment($p.find("[data-k='start']").val()) : this.defaultStart();
+						if (label === "Full day") s = s.clone().hours(9).minutes(0);
+						dur = mins;
+						$p.find("[data-k='start']").val(tqLocalInput(s));
+						$p.find("[data-k='end']").val(tqLocalInput(s.clone().add(mins, "minutes")));
+						$p.find("[data-dur]").removeClass("on");
+						$(e.currentTarget).addClass("on");
+					});
+				},
+				onSave: ($p) => {
+					const s = $p.find("[data-k='start']").val(), en = $p.find("[data-k='end']").val();
+					if (!s || !en) { frappe.show_alert({ message: __("Start and end are required"), indicator: "red" }); return false; }
+					if (!moment(en).isAfter(moment(s))) { frappe.show_alert({ message: __("End must be after start"), indicator: "red" }); return false; }
+					const f = (v) => moment(v).format("YYYY-MM-DD HH:mm:ss");
+					return this.saveField({ start: f(s), end: f(en) }, "Dates");
+				},
+			});
+		}
+
+		if (field === "assign") {
+			const picked = (t.assignees || []).map((a) => a.user);
+			return this.openEditPop(anchor, {
+				title: `Change ${this.flabel("custom_users", "Assigned to")}`, width: 320, saveLabel: "Save",
+				body: `<input type="search" class="tq-epop-search" placeholder="Search name, team or designation" autocomplete="off">
+					<div class="tq-epop-n"></div><div class="tq-epop-list"></div>`,
+				onMount: ($p) => {
+					const draw = () => {
+						const q = String($p.find(".tq-epop-search").val() || "").toLowerCase();
+						$p.find(".tq-epop-n").text(`${picked.length} selected`);
+						const list = m.people.filter((p) => !q || `${p.full_name} ${p.designation} ${p.department} ${p.user}`.toLowerCase().includes(q))
+							.sort((a, b) => picked.includes(b.user) - picked.includes(a.user)).slice(0, 60);
+						const teams = q ? m.teams.filter((tm) => tm.name.toLowerCase().includes(q)) : [];
+						$p.find(".tq-epop-list").html(
+							teams.map((tm) => `<button type="button" class="tq-epop-opt" data-team="${tqEsc(tm.name)}"><span class="tq-tick"></span><span class="nm">${tqEsc(tm.name)} team<span class="ds">Add all ${tm.users.length}</span></span></button>`).join("")
+							+ list.map((p) => {
+								const on = picked.includes(p.user);
+								return `<button type="button" class="tq-epop-opt ${on ? "on" : ""}" data-u="${tqEsc(p.user)}"><span class="tq-tick ${on ? "on" : ""}">${on ? "✓" : ""}</span>${tqAvatar(p.full_name, 24, p.user, p.image)}
+									<span class="nm">${tqEsc(p.full_name)}<span class="ds">${tqEsc(p.designation || p.department || p.user)}</span></span></button>`;
+							}).join("") || '<div class="tq-muted" style="padding:10px">No one matches.</div>');
+					};
+					draw();
+					$p.on("input", ".tq-epop-search", draw);
+					$p.on("click", "[data-u]", (e) => {
+						const u = String($(e.currentTarget).data("u"));
+						const i = picked.indexOf(u);
+						if (i >= 0) picked.splice(i, 1); else picked.push(u);
+						draw();
+					});
+					$p.on("click", "[data-team]", (e) => {
+						const tm = m.teams.find((x) => x.name === String($(e.currentTarget).data("team")));
+						(tm ? tm.users : []).forEach((u) => { if (!picked.includes(u)) picked.push(u); });
+						$p.find(".tq-epop-search").val("");
+						draw();
+					});
+				},
+				onSave: () => {
+					if (!picked.length) { frappe.show_alert({ message: __("Assign the task to at least one person"), indicator: "red" }); return false; }
+					const old = (t.assignees || []).map((a) => a.user);
+					if (old.length === picked.length && old.every((u) => picked.includes(u))) { this.closeEditPop(); return true; }
+					return this.saveField({ users: picked }, this.flabel("custom_users", "Assigned to"));
+				},
+			});
+		}
+
+		if (field === "link") {
+			const refs = !t.reference || m.link_doctypes.includes(t.reference) ? m.link_doctypes : m.link_doctypes.concat([t.reference]);
+			let ctl = null;
+			const mount = ($p, dt, val) => {
+				const $h = $p.find("[data-el='rec']").empty();
+				ctl = null;
+				if (!dt) { $h.html('<input disabled placeholder="Not linked">'); return; }
+				ctl = frappe.ui.form.make_control({ parent: $h, df: { fieldtype: "Link", fieldname: "tq_ref_to", options: dt, placeholder: `Search ${dt}…` }, render_input: true });
+				ctl.set_value(val || "");
+			};
+			return this.openEditPop(anchor, {
+				title: `Change ${this.flabel("reference", "Linked to")}`, width: 300,
+				body: `<label class="tq-epop-l">${tqEsc(this.flabel("reference", "Link to"))}</label>
+					<select data-k="ref">${refs.map((d) => `<option value="${tqEsc(d)}" ${t.reference === d ? "selected" : ""}>${tqEsc(d)}</option>`).join("")}<option value="" ${!t.reference ? "selected" : ""}>Not linked</option></select>
+					<label class="tq-epop-l">${tqEsc(this.flabel("reference_to", "Record"))}</label><div class="tq-link" data-el="rec"></div>`,
+				onMount: ($p) => {
+					mount($p, t.reference, t.reference_to);
+					$p.on("change", "[data-k='ref']", (e) => mount($p, e.target.value, ""));
+				},
+				onSave: ($p) => {
+					const ref = $p.find("[data-k='ref']").val() || "";
+					const to = ctl ? ctl.get_value() || "" : "";
+					if (ref && !to) { frappe.show_alert({ message: __("Choose the {0} to link to, or pick Not linked", [ref]), indicator: "red" }); return false; }
+					if (ref === (t.reference || "") && to === (t.reference_to || "")) { this.closeEditPop(); return true; }
+					return this.saveField({ reference: ref || null, reference_to: ref ? to : null }, this.flabel("reference", "Link"));
+				},
+			});
+		}
+
+		if (field === "products") {
+			const state = { products: (t.product_list || []).map((p) => p.item_code), productNames: {}, productInfo: {} };
+			const before = state.products.slice();
+			return this.openEditPop(anchor, {
+				title: `Add to ${this.flabel("products", "Products")}`, width: 380, saveLabel: "Save",
+				body: `<div class="tq-link" data-el="isearch"></div><div class="tq-epop-n" data-el="added"></div>`,
+				onMount: ($p) => {
+					const note = () => {
+						const added = state.products.filter((c) => !before.includes(c));
+						$p.find("[data-el='added']").html(added.length ? `Adding: ${added.map((c) => `<b>${tqEsc(state.productNames[c] || c)}</b>`).join(", ")}` : "Search and pick one or more items.");
+					};
+					this.mountItemSearch($p.find("[data-el='isearch']"), state, note);
+					note();
+				},
+				onSave: () => {
+					if (state.products.length === before.length) { this.closeEditPop(); return true; }
+					return this.saveField({ products: state.products }, this.flabel("products", "Products"));
+				},
+			});
+		}
+	}
+
+	async removeProduct(code) {
+		const t = this.task;
+		const p = (t.product_list || []).find((x) => x.item_code === code) || { item_name: code };
+		frappe.confirm(__("Remove {0} from this task?", [tqEsc(p.item_name || code)]), () => {
+			this.saveField({ products: (t.product_list || []).map((x) => x.item_code).filter((c) => c !== code) }, this.flabel("products", "Products"));
+		});
+	}
+
+	drawDetail() {
+		this.closeEditPop();
+		const t = this.task;
+		const status = tqDisplayStatus(t);
+		const cur0 = t.status || "Open";
+		const opts = this.statusFlow();
+		const statusOpts = opts.includes(cur0) ? opts : opts.concat([cur0]);
+		const prio = TQ_PRIO_PILL[t.priority] || TQ_PRIO_PILL.Low;
+		const { start, end } = tqWindow(t);
+		const createdOn = moment(t.creation);
+		const linkedTitle = (t.linked && (t.linked.title || t.linked.customer)) || "";
+		const W = t.can_write;
+
+		const pills = [
+			`<span style="font-size:11px;color:#6b7190;font-weight:600">${tqEsc(t.name)}</span>`,
+			W ? tqTypeChip(t.type).replace('class="tq-type"', 'class="tq-pill tq-click" data-edit="type" title="Change type"') : tqTypeChip(t.type).replace("tq-type", "tq-pill"),
+			t.priority ? `<span class="tq-pill ${W ? "tq-click" : ""}" ${W ? 'data-edit="priority" title="Change priority"' : ""} style="background:${prio[0]};color:${prio[1]};font-weight:700">${tqEsc(t.priority)} priority</span>` : "",
+			t.custom_department ? `<span class="tq-pill ${W ? "tq-click" : ""}" ${W ? 'data-edit="department" title="Change department"' : ""} style="background:#f1f3f8;color:#2a3050">${tqEsc(t.custom_department)}</span>` : "",
+			["Overdue", "Cancelled"].includes(status) ? `<span class="tq-pill" style="background:#fff1f2;color:${TQ_STATUS_TEXT[status]}">${status}</span>` : "",
+		].join("");
+
+		const forLine = t.reference && t.reference_to
+			? `For <a href="${tqEsc(tqRecordUrl(t.reference, t.reference_to))}" data-link-dt="${tqEsc(t.reference)}" data-link-dn="${tqEsc(t.reference_to)}" style="font-weight:600">${tqEsc(t.reference_to)}</a>${linkedTitle ? " · " + tqEsc(linkedTitle) : ""} · `
+			: "";
+
+		// Status: a coloured status button that opens the Task Status field's options; picking one saves it
+		const [sbg, sfg, sdot] = tqStatusPill(cur0);
+		const statusCtl = `<button type="button" class="tq-stbtn" ${W ? 'data-act="status" data-tq-menu="status" aria-haspopup="listbox"' : "disabled"} title="${tqEsc(this.flabel("status", "Status"))}" style="--bg:${sbg};--fg:${sfg};--dot:${sdot}">
+			<span class="dt"></span><span>${tqEsc(__(cur0))}</span>${W ? `<span class="cv">${TQ_I.chev}</span>` : ""}</button>`;
+
+		// layout lives in tasks.html (view "detail"); the pieces below are built here from the task
+		this.$root.html(frappe.render_template("tasks", {
+			view: "detail", icons: TQ_I, can_write: !!W, can_delete: !!t.can_delete,
+			pills, status_ctl: statusCtl, for_line: forLine,
+			title: tqEsc(t.subject || t.name),
+			title_class: W ? " tq-click" : "",
+			title_attrs: W ? ' data-edit="subject" title="Click to edit"' : "",
+			title_pen: this.pen("subject", "Edit subject"),
+			owner: tqEsc(t.owner_full_name), created_on: createdOn.format("DD MMM"),
+			description_label: tqEsc(this.flabel("description", "Description")),
+			description_pen: this.pen("description", "Edit description"),
+			description: t.description && tqHtmlToText(t.description) ? tqSanitize(t.description)
+				: `<span class="tq-muted">No description.</span>${W ? ' <a data-edit="description">Add one</a>' : ""}`,
+			products_card: this.reqCardHTML(t),
+			when_card: this.whenCardHTML(t, start, end, status),
+			assignee_card: this.assigneeCardHTML(t, start, end),
+			linked_card: this.linkedCardHTML(t),
+			details_card: this.detailsCardHTML(t, status, createdOn),
+		}));
+
+		this.drawActivity();
+		this.bindDetail();
+	}
+
+	reqCardHTML(t) {
+		const reqs = (t.linked && t.linked.requirements) || [];
+		const map = (t.linked && t.linked.products) || [];
+		const reqIndex = {};
+		reqs.forEach((r, i) => { reqIndex[(r.requirement || "").trim()] = i + 1; });
+		const body = [];
+		reqs.forEach((r, i) => {
+			const lines = String(r.requirement || "").split("\n");
+			body.push(`<div class="tq-req"><span class="tq-req-n">${i + 1}</span><div>
+				<div style="font-weight:600;font-size:13px">${tqEsc(lines[0])}${r.met ? ' <span style="color:#047857;font-size:11px">· met</span>' : ""}</div>
+				${lines.length > 1 ? `<div class="tq-muted" style="margin-top:2px">${tqEsc(lines.slice(1).join(" "))}</div>` : ""}</div></div>`);
+		});
+		const W = t.can_write && this.fshow("products");
+		(t.product_list || []).forEach((p) => {
+			const meets = map.filter((m) => m.item_code === p.item_code).map((m) => reqIndex[(m.requirement || "").trim()]).filter(Boolean);
+			body.push(`<div class="tq-prod">${TQ_I.box}<div style="flex:1;min-width:0"><div style="font-weight:600">${tqEsc(p.item_name || p.item_code)}</div>
+				<div class="tq-muted" style="margin-top:1px">Product${meets.length ? " · meets " + meets.join(", ") : p.item_name !== p.item_code ? " · " + tqEsc(p.item_code) : ""}</div></div>
+				${W ? `<button type="button" class="tq-ed-x" data-rmprod="${tqEsc(p.item_code)}" title="Remove product" aria-label="Remove ${tqEsc(p.item_name || p.item_code)}">×</button>` : ""}</div>`);
+		});
+		return `<div class="tq-card">
+			<div class="tq-card-h"><span class="tq-card-t">Requirements &amp; ${tqEsc(this.flabel("products", "products").toLowerCase())}</span>
+				<span style="display:flex;align-items:center;gap:8px">${t.reference_to ? `<span class="tq-muted" style="font-size:11px">from ${tqEsc(t.reference_to)}</span>` : ""}
+				${W ? `<button type="button" class="tq-pen-btn" data-edit="products">+ Add product</button>` : ""}</span></div>
+			<div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px">
+				${body.length ? body.join("") : '<span class="tq-muted">No requirements or products on this task.</span>'}
+			</div></div>`;
+	}
+
+	whenCardHTML(t, start, end, status) {
+		let rel = "", relLabel = "";
+		const now = moment();
+		if (t.status === "Completed") { relLabel = "Completed"; rel = t.completed_on ? moment(t.completed_on).format("DD MMM") : "Yes"; }
+		else if (status === "Overdue" && end) { relLabel = "Overdue by"; rel = end.fromNow(true); }
+		else if (start && start.isAfter(now)) { relLabel = "Starts in"; rel = start.fromNow(true); }
+		else if (end && end.isAfter(now)) { relLabel = "Due in"; rel = end.fromNow(true); }
+		const mins = start && end ? end.diff(start, "minutes") : 0;
+		const fmt = (m, hasTime = true) => m ? m.format(hasTime ? "ddd DD MMM, HH:mm" : "ddd DD MMM") : "—";
+		const W = t.can_write;
+		const v = (txt) => `<b class="${W ? "tq-click tq-ev" : ""}" ${W ? 'data-edit="when" title="Click to change"' : ""}>${txt}</b>`;
+		return `<div class="tq-card tq-side-card">
+			<div class="tq-side-h"><span class="tq-card-t">When</span>${this.pen("when", "Change dates")}</div>
+			<div class="tq-kv"><span>${tqEsc(this.flabel("exp_start_date", "Start"))}</span>${v(fmt(start, tqWindow(t).startHasTime))}</div>
+			<div class="tq-kv"><span>${tqEsc(this.flabel("exp_end_date", "End"))}</span>${v(fmt(end))}</div>
+			<div class="tq-kv"><span>Duration</span><b>${mins > 0 && tqWindow(t).startHasTime ? tqDuration(mins) : "—"}</b></div>
+			${relLabel ? `<div class="tq-kv"><span>${relLabel}</span><b style="color:${relLabel === "Overdue by" ? "#be123c" : relLabel === "Completed" ? "#047857" : "#2f4de0"}">${tqEsc(rel)}</b></div>` : ""}
+		</div>`;
+	}
+
+	assigneeCardHTML(t, start, end) {
+		const list = t.assignees || [];
+		const dept = list[0] && list[0].department;
+		const sameTeam = list.length > 1 && dept && list.every((p) => p.department === dept);
+		const tag = sameTeam ? `Team · ${dept}` : tqPlural(list.length, "person").replace("persons", "people");
+		const rows = list.map((p) => {
+			return `<div class="tq-assignee">${tqAvatar(p.full_name, 28, p.user, p.image)}
+				<div style="flex:1;min-width:0"><div style="font-weight:600">${tqEsc(p.full_name)}</div><div class="tq-muted" style="font-size:11px">${tqEsc(p.designation || p.department || p.user)}</div></div></div>`;
+		}).join("");
+		return `<div class="tq-card tq-side-card">
+			<div class="tq-side-h"><span class="tq-card-t">${tqEsc(this.flabel("custom_users", "Assigned to"))}</span>
+				<span style="display:flex;align-items:center;gap:6px">${list.length ? `<span class="tq-pill" style="background:#eef2ff;color:#2f4de0">${tqEsc(tag)}</span>` : ""}${this.pen("assign", "Change assignees")}</span></div>
+			${rows || '<span class="tq-muted">No one assigned.</span>'}
+		</div>`;
+	}
+
+	linkedCardHTML(t) {
+		if (!this.fshow("reference")) return "";
+		const L = t.linked || {};
+		const head = `<div class="tq-side-h"><span class="tq-card-t">Linked to</span>${this.pen("link", "Change linked record")}</div>`;
+		if (!t.reference || !t.reference_to) {
+			return `<div class="tq-card tq-side-card">${head}<span class="tq-muted">Not linked to any record.</span>${t.can_write ? ' <a data-edit="link">Link one</a>' : ""}</div>`;
+		}
+		const f = (label, html) => (html ? `<div class="tq-lf"><span class="l">${tqEsc(label)}</span><div class="v">${html}</div></div>` : "");
+		const C = L.contact_info;
+		const ico = {
+			mail: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
+			phone: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+		};
+		const contact = C ? `<div class="tq-lc">
+			<div class="tq-lc-top">${tqAvatar(C.name || C.email || "?", 32, C.email || C.name)}
+				<div style="min-width:0"><div class="nm">${C.contact ? `<a data-link-dt="Contact" data-link-dn="${tqEsc(C.contact)}">${tqEsc(C.name || C.contact)}</a>` : tqEsc(C.name || "—")}</div>
+				${C.designation ? `<div class="ds">${tqEsc(C.designation)}</div>` : ""}</div></div>
+			${C.email ? `<a class="tq-lc-row" href="mailto:${tqEsc(C.email)}" title="Send email">${ico.mail}<span>${tqEsc(C.email)}</span></a>` : ""}
+			${C.phone ? `<a class="tq-lc-row" href="tel:${tqEsc(String(C.phone).replace(/\s+/g, ""))}" title="Call">${ico.phone}<span>${tqEsc(C.phone)}</span></a>` : ""}
+		</div>` : "";
+		return `<div class="tq-card tq-side-card">${head}
+			${f(t.reference, `<a href="${tqEsc(tqRecordUrl(t.reference, t.reference_to))}" data-link-dt="${tqEsc(t.reference)}" data-link-dn="${tqEsc(t.reference_to)}" style="font-weight:600">${tqEsc(t.reference_to)}</a>`)}
+			${f("Customer", tqEsc(L.customer || L.title || ""))}
+			${contact ? f("Contact", contact) : f("Contact", tqEsc(L.contact || ""))}
+			${f("Account owner", tqEsc(L.account_owner || ""))}
+		</div>`;
+	}
+
+	detailsCardHTML(t, status, createdOn) {
+		const W = t.can_write;
+		const row = (fn, field, val) => this.fshow(fn) ? `<div class="tq-kv"><span>${tqEsc(this.flabel(fn, field))}</span>
+			<span class="tq-kv-v"><b class="${W ? "tq-click tq-ev" : ""}" ${W ? `data-edit="${field}" title="Click to change"` : ""}>${tqEsc(val || "—")}</b>${this.pen(field, `Change ${this.flabel(fn, field)}`)}</span></div>` : "";
+		return `<div class="tq-card tq-side-card">
+			<div class="tq-card-t" style="margin-bottom:4px">Details</div>
+			${row("type", "type", t.type)}
+			${row("priority", "priority", t.priority)}
+			${row("custom_department", "department", t.custom_department)}
+			<div class="tq-kv"><span>${tqEsc(this.flabel("status", "Status"))}</span>
+				<span class="tq-kv-v"><b>${tqEsc(__(t.status || "Open"))}</b>${status === "Overdue" && t.status !== "Overdue" ? '<span style="color:#be123c;font-weight:600">· Overdue</span>' : ""}</span></div>
+			<div class="tq-kv"><span>Created by</span><b>${tqEsc(t.owner_full_name)}</b></div>
+			<div class="tq-kv"><span>Created on</span><b>${createdOn.format("DD MMM YYYY, HH:mm")}</b></div>
+			${t.completed_on ? `<div class="tq-kv"><span>Completed on</span><b>${moment(t.completed_on).format("DD MMM YYYY")}</b></div>` : ""}
+		</div>`;
+	}
+
+	bindDetail() {
+		const t = this.task;
+		const $r = this.$root;
+		$r.off("click.tqd input.tqd change.tqd keydown.tqd mousedown.tqd focusin.tqd focusout.tqd");
+		$r.on("click.tqd", "[data-act='back']", () => frappe.set_route("tasks"));
+		$r.on("click.tqd", "[data-edit]", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this.editField(String($(e.currentTarget).data("edit")), e.currentTarget);
+		});
+		$r.on("click.tqd", "[data-rmprod]", (e) => this.removeProduct(String($(e.currentTarget).data("rmprod"))));
+		$r.on("click.tqd", "[data-act='status']", (e) => this.openStatusMenu(e.currentTarget));
+		$r.on("click.tqd", "[data-act='delete']", () => this.deleteTask());
+		$r.on("click.tqd", "[data-link-dt]", (e) => {
+			e.preventDefault();
+			tqOpenRecord(String($(e.currentTarget).data("link-dt")), String($(e.currentTarget).data("link-dn")), e);
+		});
+	}
+
+	openStatusMenu(anchor) {
+		if (this.$menu && this.$menu.hasClass("tq-stmenu")) { this.closeMenu(); return; }
+		const t = this.task, cur = t.status || "Open";
+		const opts = this.statusFlow();
+		const list = opts.includes(cur) ? opts : opts.concat([cur]);
+		this.closeEditPop();
+		this.closeMenu();
+		const $m = $(`<div class="tq-menu tq-stmenu" role="listbox" aria-label="${tqEsc(this.flabel("status", "Status"))}">
+			<div class="hd">${tqEsc(this.flabel("status", "Status"))}</div>
+			${list.map((o) => {
+				const [bg, fg, dot] = tqStatusPill(o);
+				return `<button type="button" class="it ${o === cur ? "on" : ""}" data-v="${tqEsc(o)}" role="option" aria-selected="${o === cur}" style="--bg:${bg};--fg:${fg};--dot:${dot}">
+					<span class="dt"></span><span class="lb">${tqEsc(__(o))}</span>${o === cur ? '<span class="ck">✓</span>' : ""}</button>`;
+			}).join("")}</div>`).appendTo(document.body);
+		const r = anchor.getBoundingClientRect();
+		const w = 220;
+		$m.css({ top: r.bottom + window.scrollY + 6, left: Math.max(8, Math.min(r.right + window.scrollX - w, window.scrollX + document.documentElement.clientWidth - w - 8)), width: w });
+		this.$menu = $m;
+		$m.on("click", ".it", (e) => {
+			const v = String($(e.currentTarget).data("v"));
+			this.closeMenu();
+			if (v !== cur) this.setStatus(v);
+		});
+		$m.on("keydown", (e) => {
+			const $it = $m.find(".it"), i = $it.index(document.activeElement);
+			if (e.key === "ArrowDown") { e.preventDefault(); $it.eq((i + 1) % $it.length).trigger("focus"); }
+			if (e.key === "ArrowUp") { e.preventDefault(); $it.eq((i - 1 + $it.length) % $it.length).trigger("focus"); }
+			if (e.key === "Escape") { this.closeMenu(); anchor.focus(); }
+		});
+		setTimeout(() => $m.find(".it.on").trigger("focus"), 0);
+	}
+
+	async setStatus(status) {
+		if (!status) return;
+		try {
+			await frappe.call({ method: TQ_API + "set_task_status", args: { task_name: this.task.name, status }, freeze: true });
+			frappe.show_alert({ message: __("Status set to {0}", [__(status)]), indicator: "green" });
+			this.show_detail(this.task.name);
+		} catch (e) { /* frappe shows the error */ }
+	}
+
+	deleteTask() {
+		const name = this.task.name;
+		frappe.confirm(__("Delete task {0}? This cannot be undone.", [name]), async () => {
+			await frappe.call({ method: "frappe.client.delete", args: { doctype: "Task", name }, freeze: true });
+			frappe.show_alert({ message: __("Task deleted"), indicator: "green" });
+			frappe.set_route("tasks");
+		});
+	}
+
+	/* ---------------- activity panel (Quote list v3 model) ---------------- */
+
+	async reloadActivities() {
+		try {
+			const r = await frappe.call({ method: TQ_API + "get_task_activities", args: { task_name: this.task.name } });
+			this.task.activities = r.message || {};
+		} catch (e) { /* shown by frappe */ }
+		this.drawActivity();
+	}
+
+	/* ---------- Audit log: day-grouped timeline ---------- */
+	auditHTML(audit) {
+		const K = {
+			created: ["Created", "#059669", "#ecfdf5", '<path d="M12 5v14M5 12h14"/>'],
+			status: ["Status", "#2563eb", "#eff6ff", '<path d="M20 6 9 17l-5-5"/>'],
+			edit: ["Edits", "#d97706", "#fffbeb", '<path d="M4 20h4l10.5-10.5a2.8 2.8 0 0 0-4-4L4 16v4"/>'],
+			people: ["People", "#7c3aed", "#f5f3ff", '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>'],
+			products: ["Products", "#0d9488", "#f0fdfa", '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>'],
+			other: ["Other", "#64748b", "#f1f5f9", '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>'],
+		};
+		const usersL = this.flabel("custom_users", "Assigned to"), prodL = this.flabel("products", "Products");
+		const kindOf = (al) => {
+			const sub = al.subject || "", c = String(al.content || "");
+			if (sub === "Task created") return "created";
+			if (sub === "Status changed" || /^Status changed/m.test(c)) return "status";
+			if (/^(Task shared|Task assigned|Attachment)/.test(sub)) return "other";
+			if (c.startsWith(usersL + ":")) return "people";
+			if (c.startsWith(prodL + ":")) return "products";
+			return "edit";
+		};
+		const items = audit.map((al) => ({ ...al, kind: kindOf(al) }));
+		const f = this.auditKind && K[this.auditKind] ? this.auditKind : "all";
+		const list = f === "all" ? items : items.filter((x) => x.kind === f);
+		if (!audit.length) return '<div class="tqa-empty">No audit history for this task yet.</div>';
+
+		const people = new Set(items.map((x) => x.owner).filter(Boolean));
+		const chips = [["all", "All", items.length]].concat(Object.keys(K).map((k) => [k, K[k][0], items.filter((x) => x.kind === k).length]).filter((c) => c[2]))
+			.map(([k, l, n]) => `<button type="button" data-auk="${k}" class="${f === k ? "on" : ""}" style="${f === k && K[k] ? `border-color:${K[k][1]};color:${K[k][1]};background:${K[k][2]}` : ""}">${l}<em>${n}</em></button>`).join("");
+		const head = `<div class="tqau-head"><div class="tqau-sum"><b>${tqPlural(items.length, "change")}</b> by ${tqPlural(people.size, "person").replace("persons", "people")}
+			${items[0] ? ` · last ${moment(items[0].creation).fromNow()}` : ""}</div><div class="tqau-chips">${chips}</div></div>`;
+
+		const val = (v, cls) => (v && v !== "—" && v !== "None" ? `<span class="${cls}">${tqEsc(v)}</span>` : `<span class="tqau-none">empty</span>`);
+		const row = (line) => {
+			let m = line.match(/^(.*?)\s+changed from\s+'(.*)'\s+to\s+'(.*)'$/i);
+			if (m) return `<div class="tqau-ch"><span class="fl">${tqEsc(m[1])}</span><span class="vv">${val(m[2], "old")}<span class="arr">→</span>${val(m[3], "new")}</span></div>`;
+			m = line.match(/^(.*?):\s+(added|removed)\s+(.*)$/i);
+			if (m) {
+				const add = m[2].toLowerCase() === "added";
+				return `<div class="tqau-ch"><span class="fl">${tqEsc(m[1])}</span><span class="vv">${m[3].split(/,\s*/).map((x) => `<span class="${add ? "add" : "rm"}">${add ? "+" : "−"} ${tqEsc(x)}</span>`).join("")}</span></div>`;
+			}
+			m = line.match(/^(.*?)\s+updated$/i);
+			if (m) return `<div class="tqau-ch"><span class="fl">${tqEsc(m[1])}</span><span class="vv"><span class="tqau-note">Text was edited</span></span></div>`;
+			m = line.match(/^From\s+(\S.*?)\s+(\S+)$/);
+			if (m && this.task.reference === m[1]) return `<div class="tqau-ch"><span class="fl">Source</span><span class="vv">${tqEsc(m[1])} <a href="${tqEsc(tqRecordUrl(m[1], m[2]))}" data-link-dt="${tqEsc(m[1])}" data-link-dn="${tqEsc(m[2])}">${tqEsc(m[2])}</a></span></div>`;
+			return `<div class="tqau-ch"><span class="vv full">${tqEsc(line)}</span></div>`;
+		};
+		const verb = { created: "created this task", status: "changed the status", people: "changed the assignees", products: "updated the products", other: "", edit: "edited the task" };
+
+		let lastDay = "", html = "";
+		const today = frappe.datetime.get_today();
+		list.forEach((al) => {
+			const d = String(al.creation || "").slice(0, 10);
+			if (d !== lastDay) {
+				lastDay = d;
+				const lbl = d === today ? "Today" : d === frappe.datetime.add_days(today, -1) ? "Yesterday" : moment(d).format("ddd, DD MMM YYYY");
+				html += `<div class="tqau-day"><span>${lbl}</span></div>`;
+			}
+			const k = K[al.kind];
+			const lines = String(al.content || "").split("\n").map((l) => l.trim()).filter(Boolean);
+			const what = verb[al.kind] || tqEsc((al.subject || "Update").toLowerCase());
+			const when = moment(al.creation);
+			html += `<div class="tqau-it">
+				<span class="tqau-node" style="background:${k[2]};color:${k[1]};border-color:${k[1]}33"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${k[3]}</svg></span>
+				<div class="tqau-card">
+					<div class="tqau-top">${tqAvatar(al.by || al.owner || "System", 22, al.owner, al.image)}
+						<span class="who"><b>${tqEsc(al.by || al.owner || "System")}</b> ${what}</span>
+						<span class="tqau-tag" style="color:${k[1]};background:${k[2]}">${k[0]}</span>
+						<span class="tqau-time" title="${tqEsc(when.format("DD MMM YYYY, HH:mm:ss"))}">${when.format("HH:mm")} · ${tqEsc(when.fromNow())}</span></div>
+					${lines.length ? `<div class="tqau-body">${lines.map(row).join("")}</div>` : ""}
+				</div></div>`;
+		});
+		return `${head}<div class="tqau-tl">${html || '<div class="tqa-empty">Nothing of this kind yet.</div>'}</div>`;
+	}
+
+	drawActivity() {
+		const $box = this.$root.find("[data-el='activity']");
+		if (!$box.length) return;
+		const t = this.task;
+		const acts = t.activities || {};
+		const AT = TQA_TYPES;
+		const today = frappe.datetime.get_today();
+		const plain = (h) => $("<div>").html(h || "").text().trim();
+		const A = [];
+		(acts.notes || []).forEach((n) => A.push({ type: "Note", id: n.id, title: "Note", body: plain(n.note), when: n.creation, by: n.owner, byName: n.by, status: "Completed", chips: [] }));
+		(acts.calls || []).forEach((c) => {
+			const sched = c.status === "Scheduled";
+			A.push({
+				type: "Call", id: c.id, title: c.subject || "Call", body: plain(c.description), by: c.owner, byName: c.by,
+				when: c.start_date ? c.start_date + (c.start_timing ? " " + c.start_timing : "") : c.creation,
+				status: sched ? "Scheduled" : "Completed", chips: [c.customer, c.direction, c.status].filter(Boolean),
+			});
+		});
+		(acts.appointments || []).forEach((a) => {
+			const done = ["Closed", "Completed"].includes(a.status);
+			A.push({
+				type: "Appointment", id: a.id, title: a.subject || "Appointment", body: plain(a.details), when: a.scheduled_time || a.creation,
+				by: a.owner, byName: a.by, status: done ? "Completed" : "Scheduled", chips: [a.customer_name, a.phone, a.email].filter(Boolean),
+			});
+		});
+		(acts.comments || []).forEach((c) => A.push({ type: "Comment", id: c.id, title: `${c.by} commented`, bodyHtml: tqSanitize(c.content), body: plain(c.content), when: c.creation, by: c.owner, byName: c.by, status: "Completed", chips: [] }));
+		this.acts = A;
+		const audit = acts.audit_logs || [];
+
+		const TABS = [["Activity", null], ["Notes", "Note"], ["Calls", "Call"], ["Appointments", "Appointment"], ["Comments", "Comment"], ["Audit Log", "Audit"]];
+		const tabType = (TABS.find((x) => x[0] === this.actTab) || [])[1];
+		const showFF = ["Call", "Appointment"].includes(tabType);
+		const fd = (s) => (s ? moment(String(s).slice(0, 10)).format("DD MMM YYYY") : "");
+		const tm = (s) => ((s || "").length > 10 ? String(s).slice(11, 16) : "");
+		const dayLabel = (s) => {
+			const d = String(s || "").slice(0, 10);
+			if (d === today) return "Today";
+			if (d === frappe.datetime.add_days(today, -1)) return "Yesterday";
+			return moment(d).format("ddd, DD MMM");
+		};
+		const nUp = A.filter((a) => a.status === "Scheduled").length;
+		const tabs = TABS.map(([k, ty]) => {
+			const on = this.actTab === k;
+			const c = ty && AT[ty] ? AT[ty][1] : "#7c3aed";
+			const bg = ty && AT[ty] ? AT[ty][0] : "#f5f3ff";
+			const n = ty === "Audit" ? audit.length : ty ? A.filter((a) => a.type === ty).length : nUp;
+			return `<button type="button" class="tqa-tab ${on ? "on" : ""}" data-atab="${k}" style="${on ? `border:1.5px solid ${c};background:${bg};color:${c}` : ""}">
+				<i style="background:${c}"></i>${k}<em style="${on ? `color:${c}` : ""}">${n}</em></button>`;
+		}).join("");
+
+		let feed;
+		if (tabType === "Audit") {
+			feed = this.auditHTML(audit);
+		} else {
+			const vis = A.filter((a) => {
+				if (!tabType) return a.status === "Scheduled";
+				if (a.type !== tabType) return false;
+				if (!showFF || this.actFF === "All") return true;
+				return a.status === this.actFF;
+			});
+			const item = (a, last) => {
+				const ty = AT[a.type];
+				const sched = a.status === "Scheduled";
+				const overdue = sched && String(a.when || "").slice(0, 10) < today;
+				const card = overdue ? "border:1px solid #fecdd3;background:#fff7f8" : sched ? `border:1px solid ${ty[1]}33;background:${ty[0]}66` : "border:1px solid #eef1fb;background:#fff";
+				const sts = overdue ? "background:#ffe4e6;color:#be123c" : sched ? "background:#fff1d6;color:#92400e" : "background:#e3f7ee;color:#065f46";
+				const when = sched ? (a.type === "Task" ? (overdue ? "Overdue" : "Due " + fd(a.when)) : fd(a.when) + (tm(a.when) ? " · " + tm(a.when) : ""))
+					: (tm(a.when) || fd(a.when)) + " · " + (a.byName || a.by || "");
+				const [bg, fg] = tqColor(a.by || "");
+				const canEdit = t.can_write && a.type !== "Comment";
+				return `<div class="tqa-fi">
+					<span class="rail"><span class="ico" style="background:${ty[0]};color:${ty[1]}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ty[2]}"></path></svg></span>${last ? "" : '<span class="ln"></span>'}</span>
+					<div class="crd" style="${card}">
+						${a.type === "Task" ? `<button type="button" class="tk ${sched ? "" : "done"}" data-atask="${tqEsc(a.id)}" title="${sched ? "Mark done" : "Reopen"}">${sched ? "" : "✓"}</button>` : ""}
+						<div style="flex-grow:1;min-width:0">
+							<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+								${a.type === "Task" ? `<a class="ttl ${sched ? "" : "strike"}" data-aopen="${tqEsc(a.id)}">${tqEsc(a.title)}</a>` : `<b class="ttl">${tqEsc(a.title)}</b>`}
+								<span class="tg" style="background:${ty[0]};color:${ty[1]}">${a.type}</span>
+								<span class="sts" style="${sts}">${overdue ? "Overdue" : a.status}</span>
+								${canEdit ? `<button type="button" class="tqa-edit" data-aedit="${a.type}" data-aid="${tqEsc(a.id)}" title="Edit ${a.type.toLowerCase()}">${TQ_I.edit}</button>` : ""}
+							</div>
+							${a.bodyHtml ? `<div class="body">${a.bodyHtml}</div>` : a.body ? `<div class="body">${tqEsc(a.body)}</div>` : ""}
+							${a.chips.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${a.chips.map((c) => `<span class="fch">${tqEsc(c)}</span>`).join("")}</div>` : ""}
 						</div>
-						<div id="task-call-avatar-${id}" title="${esc(c.owner || "")}">${simpleInitialAvatar(c.owner)}</div>
-					</div>
-					<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-						<span class="text-dark text-truncate" title="${esc(c.name1 || "")}">${esc(c.name1 || "")}</span>
-						<span class="text-truncate status-badge ${statusBadgeClass(c.status)} rounded" title="${esc(c.status || "")}">${esc(c.status || "")}</span>
-						<span class="task-call-open badge bg-light p-1" data-name="${esc(c.name)}" title="${esc(c.name)}" style="cursor:pointer;border:1px solid #ddd;">
-							${esc(c.name)}
+						<span style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0">
+							<span class="when">${tqEsc(when)}</span>
+							<span class="tqa-av" style="background:${bg};color:${fg}" title="${tqEsc(a.byName || a.by || "")}">${tqEsc(tqInitials(a.byName || a.by || "?"))}</span>
 						</span>
 					</div>
-					<div class="row small">
-						<div class="col-6">
-							${c.start_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.start_date))}</div>` : ""}
-							${c.start_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.start_timing))}</div>` : ""}
-						</div>
-
-						<div class="col-6">
-							${c.end_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(c.end_date))}</div>` : ""}
-							${c.end_timing ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(formatTime(c.end_timing))}</div>` : ""}
-						</div>
-					</div>
-				</div>
-			`;
-		};
-		const loadCallAvatars = async (list) => {
-			if (!frappe.model.can_read("User")) return;
-
-			const owners = [...new Set((list || []).map((x) => x.owner).filter(Boolean))];
-			if (!owners.length) return;
-
-			const res = await frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_users_basic_info",
-				args: { users: owners },
-				silent: true,
+				</div>`;
+			};
+			const up = vis.filter((a) => a.status === "Scheduled").sort((x, y) => (x.when < y.when ? -1 : 1));
+			const done = vis.filter((a) => a.status !== "Scheduled").sort((x, y) => (x.when < y.when ? 1 : -1));
+			const groups = [];
+			if (up.length) groups.push(["Upcoming", up, "#92400e"]);
+			done.forEach((a) => {
+				const L = dayLabel(a.when);
+				const g = groups.find((x) => x[0] === L);
+				if (g) g[1].push(a); else groups.push([L, [a], "#4b5270"]);
 			});
+			feed = groups.map(([L, arr, c]) => `<div class="tqa-grp"><b style="color:${c}">${tqEsc(L)}</b><hr><span>${tqPlural(arr.length, "item")}</span></div>
+				${arr.map((a, k) => item(a, k === arr.length - 1)).join("")}`).join("")
+				|| `<div class="tqa-empty">${!tabType ? "No pending activities. You are all caught up." : "Nothing here for this filter."}</div>`;
+		}
+		const ADD = { Note: "Add note", Call: "Log call", Appointment: "Schedule appointment", Task: "Add task", Comment: "Add comment" };
+		const canAdd = tabType && tabType !== "Audit" && (t.can_write || tabType === "Comment");
+		$box.html(`
+			<div class="tqa-head"><b>Activity</b><span class="sub">${nUp} upcoming · ${A.length - nUp} done</span></div>
+			<div class="tqa-tabs">${tabs}</div>
+			${showFF || canAdd ? `<div class="tqa-sub">
+				${showFF ? `<span style="font-size:12px;color:#8a90ad;font-weight:600">Show</span><span class="tqa-ff">${["Scheduled", "Completed", "All"].map((k) => `<button type="button" data-aff="${k}" class="${this.actFF === k ? "on" : ""}">${k}</button>`).join("")}</span>` : ""}
+				${canAdd ? `<button type="button" class="tqa-add" data-aadd="${tabType}" style="background:${AT[tabType][1]}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>${ADD[tabType]}</button>` : ""}
+			</div>` : ""}
+			<div class="tqa-feed">${feed}</div>`);
 
-			const map = {};
-			(res.message || []).forEach((u) => { map[u.name] = u; });
-
-			list.forEach((c) => {
-				const u = map[c.owner];
-				const holder = container.find(`#task-call-avatar-${safeId(c.name)}`)[0];
-				if (!holder || !u?.user_image) return;
-
-				holder.innerHTML = `<img src="${u.user_image}" class="task-panel-avatar task-panel-avatar-img">`;
-			});
-		};
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_task_calls",
-			args: { task_name: taskName },
-			callback: async (r) => {
-				const calls = r.message || [];
-				if (!calls.length) {
-					loadMoreBtn.hide();
-					container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-phone text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No calls found.</p></div>');
-					return;
-				}
-
-				const getFilteredCalls = (filter) => {
-					if (filter === "all") return calls;
-					return calls.filter((c) => normalizeStatus(c.status) === filter);
-				};
-
-				const updateTabCounts = () => {
-					const totalCount = calls.length;
-					const heldCount = calls.filter((c) => normalizeStatus(c.status) === "held").length;
-					const scheduledCount = calls.filter((c) => normalizeStatus(c.status) === "scheduled").length;
-					const cancelledCount = calls.filter((c) => normalizeStatus(c.status) === "cancelled").length;
-					$(wrapper).find("#task-calls-card-tabs .call-tab").each(function () {
-						const $btn = $(this);
-						switch ($btn.data("callFilter")) {
-							case "held":
-								$btn.text(`Held (${heldCount})`);
-								break;
-							case "scheduled":
-								$btn.text(`Scheduled (${scheduledCount})`);
-								break;
-							case "cancelled":
-								$btn.text(`Cancelled (${cancelledCount})`);
-								break;
-							default:
-								$btn.text(`All (${totalCount})`);
-								break;
-						}
-					});
-				};
-
-				const updateTabStyles = (filter) => {
-					$(wrapper).find("#task-calls-card-tabs .call-tab").each(function () {
-						const $btn = $(this);
-						const isActive = $btn.data("callFilter") === filter;
-						$btn.toggleClass("active", isActive);
-						$btn.css("border", isActive ? "1px solid #007bff" : "");
-						$btn.css("color", isActive ? "#007bff" : "");
-						$btn.toggleClass("btn-outline-secondary", !isActive);
-					});
-				};
-
-				const renderCalls = async (filter) => {
-					const filteredCalls = getFilteredCalls(filter);
-					if (!filteredCalls.length) {
-						loadMoreBtn.hide();
-						container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-phone text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No calls found.</p></div>');
-						return;
-					}
-
-					const visibleCalls = filteredCalls.slice(0, MAX_VISIBLE_CALLS);
-					const html = visibleCalls.map((c) => buildCallCard(c)).join("");
-
-					container.html(html);
-					await loadCallAvatars(visibleCalls).catch((err) => {
-						console.error("Failed to load call avatars:", err);
-					});
-					loadMoreBtn.toggle(filteredCalls.length > MAX_VISIBLE_CALLS);
-				};
-
-				updateTabCounts();
-				updateTabStyles(activeCallFilter);
-				await renderCalls(activeCallFilter);
-
-				$(wrapper).off("click", "#task-calls-card-tabs .call-tab").on("click", "#task-calls-card-tabs .call-tab", (e) => {
-					activeCallFilter = $(e.currentTarget).data("callFilter") || "all";
-					this._task_panel_call_filter = activeCallFilter;
-					updateTabStyles(activeCallFilter);
-					renderCalls(activeCallFilter);
-				});
-
-				$(wrapper).off("click", ".task-call-open").on("click", ".task-call-open", function () {
-					const name = $(this).data("name");
-					if (name) {
-						const url = `/app/call-lists/` + name;
-						window.open(url, "_blank");
-					}
-				});
-
-				$(wrapper).off("click", "#calls-card-load-more").on("click", "#calls-card-load-more", () => {
-					const advancedFilters = [
-						["Call List", "reference", "=", "Task"],
-						["Call List", "reference_to", "=", taskName]
-					];
-					const params = new URLSearchParams();
-					params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
-					if (activeCallFilter === "held") params.set("status", "Held");
-					if (activeCallFilter === "scheduled") params.set("status", "Scheduled");
-					if (activeCallFilter === "cancelled") params.set("status", "Cancelled");
-					const url = `/app/call-lists?${params.toString()}`;
-					window.open(url, "_blank");
-				});
-			},
-			error: () => {
-				loadMoreBtn.hide();
-				container.html('<div class="alert alert-danger">Failed to load calls.</div>');
-			}
+		$box.find("[data-atab]").on("click", (e) => { this.actTab = $(e.currentTarget).data("atab"); this.actFF = "Scheduled"; this.auditKind = "all"; this.drawActivity(); });
+		$box.find("[data-aff]").on("click", (e) => { this.actFF = $(e.currentTarget).data("aff"); this.drawActivity(); });
+		$box.find("[data-auk]").on("click", (e) => { this.auditKind = String($(e.currentTarget).data("auk")); this.drawActivity(); });
+		$box.find("[data-aadd]").on("click", (e) => this.openActForm($(e.currentTarget).data("aadd")));
+		$box.find("[data-aedit]").on("click", (e) => { e.stopPropagation(); this.openActForm($(e.currentTarget).data("aedit"), String($(e.currentTarget).data("aid"))); });
+		$box.find("[data-aopen]").on("click", (e) => frappe.set_route("tasks", String($(e.currentTarget).data("aopen"))));
+		$box.find("[data-atask]").on("click", async (e) => {
+			const id = String($(e.currentTarget).data("atask"));
+			const a = A.find((x) => x.type === "Task" && x.id === id);
+			if (!a) return;
+			try {
+				await frappe.call({ method: TQ_API + "set_task_status", args: { task_name: id, status: a.status === "Scheduled" ? "Completed" : "Open" } });
+				this.reloadActivities();
+			} catch (err) { /* frappe shows it */ }
 		});
 	}
 
-	loadTaskAppointments(taskName, wrapper) {
-		const container = $(wrapper).find("#activity-appointments-container");
-		const loadMoreBtn = $(wrapper).find("#appointments-card-load-more");
-		if (!container.length) return;
-		container.html('<div class="text-center p-3 text-muted small">Loading appointments...</div>');
-		loadMoreBtn.hide();
-		const MAX_VISIBLE_APPOINTMENTS = 5;
-		let activeAppointmentFilter = this._task_panel_appointment_filter || "all";
-		let expandedAppointments = false;
-		const esc = frappe.utils.escape_html;
-		const normalizeStatus = (status) => (status || "").toLowerCase();
-		const formatDate = (dt) => {
-			if (!dt) return "";
-			const [y, m, d] = String(dt).split(" ")[0].split("-");
-			return `${d}-${m}-${y}`;
+	// people multi-select used in the activity forms
+	actUserPicker($host, selected, ph) {
+		const people = (this.meta && this.meta.people) || [];
+		let q = "";
+		$host.addClass("tqa-ms").html('<div class="box"></div><div class="list"></div>');
+		const draw = () => {
+			const chips = selected.map((u) => {
+				const p = (this.meta.peopleMap[u]) || { full_name: u };
+				const [bg, fg] = tqColor(u);
+				return `<span class="chip" style="background:${bg};color:${fg}"><span class="a">${tqEsc(tqInitials(p.full_name))}</span>${tqEsc(p.full_name)}<button type="button" data-rm="${tqEsc(u)}">×</button></span>`;
+			}).join("");
+			$host.find(".box").html(chips + `<input placeholder="${selected.length ? "Add more" : tqEsc(ph)}" value="${tqEsc(q)}">`);
+			const list = people.filter((p) => !q || `${p.full_name} ${p.user} ${p.designation}`.toLowerCase().includes(q.toLowerCase())).slice(0, 50);
+			$host.find(".list").html(list.map((p) => {
+				const on = selected.includes(p.user);
+				const [bg, fg] = tqColor(p.user);
+				return `<button type="button" class="opt ${on ? "on" : ""}" data-u="${tqEsc(p.user)}"><span class="a" style="background:${bg};color:${fg}">${tqEsc(tqInitials(p.full_name))}</span>
+					<span style="min-width:0"><b>${tqEsc(p.full_name)}</b><span class="s">${tqEsc(p.designation || p.user)}</span></span><span class="ck">${on ? "✓" : ""}</span></button>`;
+			}).join("") || '<div style="padding:12px;color:#8a90ad;font-size:12px">No one found</div>');
 		};
-		const appointmentStatusBadgeClass = (status) => {
-			switch (status) {
-				case "Open":
-					return "bg-success text-white";
-				case "Closed":
-					return "bg-secondary text-white";
-				case "Unverified":
-					return "bg-warning text-white";
-				default:
-					return "bg-light text-dark";
-			}
-		};
-		const simpleInitialAvatar = (label) => {
-			const init = (label || "U").substring(0, 2).toUpperCase();
-			return `<span class="task-panel-avatar task-panel-avatar-initials">${init}</span>`;
-		};
-		const getAppointmentInitials = (name) => {
-			const parts = (name || "User").trim().split(/\s+/);
-			return ((parts[0]?.[0] || "U") + (parts[1]?.[0] || "")).toUpperCase();
-		};
-		const buildAppointmentAvatar = (user) => {
-			if (user.image) return `<img src="${user.image}" class="task-panel-avatar task-panel-avatar-img">`;
-			return `<span class="avatar-initials task-panel-avatar task-panel-avatar-initials">${getAppointmentInitials(user.full_name)}</span>`;
-		};
-		const buildAppointmentAvatarGroup = (users) => {
-			const visible = users.slice(0, 3);
-			const extra = users.length - visible.length;
-			return `
-				<div class="task-panel-avatar-group">
-					${visible.map((u, i) => `
-						<div class="avatar-item task-panel-avatar-item" title="${esc(u.full_name || "")}" style="margin-left:${i === 0 ? 0 : "-6px"};">
-							${buildAppointmentAvatar(u)}
-						</div>
-					`).join("")}
-					${extra > 0 ? `<div class="extra-avatar task-panel-avatar-extra" title="${esc(users.slice(3).map((u) => u.full_name).join(", "))}">+${extra}</div>` : ""}
-				</div>
-			`;
-		};
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_task_appointments",
-			args: { task_name: taskName },
-			callback: async (r) => {
-				let appts = r.message || [];
-
-				const participantIds = [...new Set(
-					appts.flatMap((a) => a.custom_participants || []).filter(Boolean)
-				)];
-				let participantMap = {};
-
-				if (participantIds.length && frappe.model.can_read("User")) {
-					try {
-						const usersRes = await frappe.call({
-							method: "renewal_module.custom_module.page.tasks.tasks.get_users_basic_info",
-							args: { users: participantIds },
-							silent: true,
-						});
-						(usersRes.message || []).forEach((u) => {
-							participantMap[u.name] = {
-								full_name: u.full_name || u.name,
-								image: u.user_image ? frappe.utils.get_file_link(u.user_image) : null,
-							};
-						});
-					} catch (err) {
-						console.error("Failed to load appointment participants:", err);
-					}
-				}
-
-				appts = appts.map((a) => ({
-					...a,
-					participant_info: (a.custom_participants || []).map((id) => participantMap[id]).filter(Boolean),
-				}));
-
-				if (!appts.length) {
-					loadMoreBtn.hide();
-					container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-calendar text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No appointments found.</p></div>');
-					return;
-				}
-
-				const getFilteredAppointments = (filter) => {
-					if (filter === "all") return appts;
-					return appts.filter((a) => normalizeStatus(a.status) === filter);
-				};
-
-				const updateTabCounts = () => {
-					const totalCount = appts.length;
-					const openCount = appts.filter((a) => normalizeStatus(a.status) === "open").length;
-					const unverifiedCount = appts.filter((a) => normalizeStatus(a.status) === "unverified").length;
-					const closedCount = appts.filter((a) => normalizeStatus(a.status) === "closed").length;
-					$(wrapper).find("#task-appointments-card-tabs .appointment-tab").each(function () {
-						const $btn = $(this);
-						switch ($btn.data("appointmentFilter")) {
-							case "open":
-								$btn.text(`Open (${openCount})`);
-								break;
-							case "unverified":
-								$btn.text(`Unverified (${unverifiedCount})`);
-								break;
-							case "closed":
-								$btn.text(`Closed (${closedCount})`);
-								break;
-							default:
-								$btn.text(`All (${totalCount})`);
-								break;
-						}
-					});
-				};
-
-				const updateTabStyles = (filter) => {
-					$(wrapper).find("#task-appointments-card-tabs .appointment-tab").each(function () {
-						const $btn = $(this);
-						const isActive = $btn.data("appointmentFilter") === filter;
-						$btn.toggleClass("active", isActive);
-						$btn.css("border", isActive ? "1px solid #007bff" : "");
-						$btn.css("color", isActive ? "#007bff" : "");
-						$btn.toggleClass("btn-outline-secondary", !isActive);
-					});
-				};
-
-				const renderAppointments = (filter) => {
-					const filteredAppts = getFilteredAppointments(filter);
-					if (!filteredAppts.length) {
-						loadMoreBtn.hide();
-						container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-calendar text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No appointments found.</p></div>');
-						return;
-					}
-
-					const listToRender = expandedAppointments
-						? filteredAppts
-						: filteredAppts.slice(0, MAX_VISIBLE_APPOINTMENTS);
-
-					container.html(listToRender.map((a) => `
-					<div class="call-card p-2 mb-2 rounded shadow-sm" style="background:#f8f9fa;border:1px solid #e6e6e6;">
-						<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-							<div class="fw-bold text-primary text-truncate" title="${esc(a.customer_name || "")}">${esc(a.customer_name || a.name || "Appointment")}</div>
-							<div>${(a.participant_info || []).length ? buildAppointmentAvatarGroup(a.participant_info) : simpleInitialAvatar(a.owner || a.customer_name || a.name || "Appointment")}</div>
-						</div>
-						${a.subject ? `<div class="text-truncate text-dark mb-1" title="${esc(a.subject)}">${esc(a.subject)}</div>` : ""}
-						<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-							<span class="text-dark text-truncate" title="${esc(a.customer_phone_number || "")}">${esc(a.customer_phone_number || "")}</span>
-							<span class="text-truncate status-badge ${appointmentStatusBadgeClass(a.status)} rounded" title="${esc(a.status || "")}">${esc(a.status || "")}</span>
-							<span class="task-appointment-open badge bg-light p-1" data-name="${esc(a.name)}" title="${esc(a.name)}" style="cursor:pointer;border:1px solid #ddd;">${esc(a.name || "")}</span>
-						</div>
-						<div class="row small">
-							<div class="col-12">
-								${a.customer_email ? `<div title="${esc(a.customer_email)}"><i class="fa fa-envelope text-primary mr-1"></i>${esc(a.customer_email)}</div>` : ""}
-							</div>
-						</div>
-						<div class="d-flex justify-content-between align-items-center mb-1 gap-1">
-							<div>
-								${a.custom_start_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(a.custom_start_date))}</div>` : ""}
-								${a.custom_start_time ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(a.custom_start_time)}</div>` : ""}
-							</div>
-							<div>
-								${a.custom_end_date ? `<div><i class="fa fa-calendar-days text-warning mr-1"></i>${esc(formatDate(a.custom_end_date))}</div>` : ""}
-								${a.custom_end_time ? `<div><i class="fa fa-clock text-primary mr-1"></i>${esc(a.custom_end_time)}</div>` : ""}
-							</div>
-						</div>
-					</div>
-				`).join(""));
-
-					loadMoreBtn.toggle(!expandedAppointments && filteredAppts.length > MAX_VISIBLE_APPOINTMENTS);
-				};
-
-				updateTabCounts();
-				updateTabStyles(activeAppointmentFilter);
-				renderAppointments(activeAppointmentFilter);
-
-				$(wrapper).off("click", "#task-appointments-card-tabs .appointment-tab").on("click", "#task-appointments-card-tabs .appointment-tab", (e) => {
-					activeAppointmentFilter = $(e.currentTarget).data("appointmentFilter") || "all";
-					this._task_panel_appointment_filter = activeAppointmentFilter;
-					expandedAppointments = false;
-					updateTabStyles(activeAppointmentFilter);
-					renderAppointments(activeAppointmentFilter);
-				});
-
-				$(wrapper).off("click", "#appointments-card-load-more").on("click", "#appointments-card-load-more", () => {
-					const advancedFilters = [
-						["Appointment", "reference", "=", "Task"],
-						["Appointment", "reference_to", "=", taskName]
-					];
-					const params = new URLSearchParams();
-					params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
-
-					if (activeAppointmentFilter === "open") params.set("status", "Open");
-					if (activeAppointmentFilter === "unverified") params.set("status", "Unverified");
-					if (activeAppointmentFilter === "closed") params.set("status", "Closed");
-
-					const url = `/app/appointments?${params.toString()}`;
-					window.open(url, "_blank");
-				});
-
-				$(wrapper).off("click", ".task-appointment-open").on("click", ".task-appointment-open", function () {
-					const name = $(this).data("name");
-					if (name) {
-						const url = `/app/appointments/` + name;
-						window.open(url, "_blank");
-					}
-				});
-			},
-			error: () => {
-				loadMoreBtn.hide();
-				container.html('<div class="alert alert-danger">Failed to load appointments.</div>');
-			}
-		});
+		draw();
+		$host.on("mousedown", ".opt", (e) => { e.preventDefault(); const u = String($(e.currentTarget).data("u")); const i = selected.indexOf(u); if (i >= 0) selected.splice(i, 1); else selected.push(u); draw(); $host.find("input").trigger("focus"); });
+		$host.on("click", "[data-rm]", (e) => { e.stopPropagation(); selected.splice(selected.indexOf(String($(e.currentTarget).data("rm"))), 1); draw(); });
+		$host.on("click", ".box", () => { $host.addClass("open"); $host.find("input").trigger("focus"); });
+		$host.on("input", "input", (e) => { q = e.target.value; const pos = e.target.selectionStart; draw(); $host.find("input").trigger("focus")[0].setSelectionRange(pos, pos); });
+		$host.on("focusout", () => setTimeout(() => { if (!$host[0].contains(document.activeElement)) $host.removeClass("open"); }, 120));
+		return selected;
 	}
 
-	loadRelatedTasks(taskName, wrapper) {
-		const container = $(wrapper).find("#activity-related-tasks-container");
-		const loadMoreBtn = $(wrapper).find("#related-tasks-card-load-more");
-		if (!container.length) return;
-		container.html('<div class="text-center p-3 text-muted small">Loading tasks...</div>');
-		loadMoreBtn.hide();
-		const MAX_VISIBLE_TASKS = 5;
-		let activeTaskFilter = this._task_panel_task_filter || "all";
-		let expandedTasks = false;
-		const esc = frappe.utils.escape_html;
-		const normalizeStatus = (status) => (status || "").toLowerCase();
-		const isCompleted = (task) => normalizeStatus(task.status) === "completed";
-		const safeId = (v) => String(v || "").replace(/[^a-zA-Z0-9-_]/g, "_");
-
-		const statusBadgeClass = (status) => {
-			switch (status) {
-				case "Open":
-					return "bg-warning text-white";
-				case "Working":
-					return "bg-primary text-white";
-				case "Pending Review":
-					return "bg-success text-white";
-				case "Overdue":
-					return "bg-secondary text-white";
-				case "Templated":
-					return "bg-info text-white";
-				case "Cancelled":
-					return "bg-danger text-white";
-				default:
-					return "bg-light text-dark";
-			}
+	async openActForm(type, docId = null) {
+		const t = this.task;
+		const acts = t.activities || {};
+		const isEdit = !!docId;
+		const ty = TQA_TYPES[type];
+		const today = frappe.datetime.get_today();
+		const L = t.linked || {};
+		const TITLE = isEdit ? `Edit ${type.toLowerCase()}` : { Note: "Add note", Call: "Log call", Appointment: "Schedule appointment", Task: "Add follow-up task", Comment: "Add comment" }[type];
+		const BTN = isEdit ? "Save changes" : { Note: "Save note", Call: "Log call", Appointment: "Schedule", Task: "Add task", Comment: "Post comment" }[type];
+		const seg = (name, list, on) => `<div class="seg" data-seg="${name}">${list.map(([v, dot]) => `<button type="button" data-v="${tqEsc(v)}" class="${v === on ? "on" : ""}">${dot ? `<i style="background:${dot}"></i>` : ""}${tqEsc(v)}</button>`).join("")}</div>`;
+		const quick = (arr) => `<div class="qk">${arr.map(([l, d, tmv]) => `<button type="button" data-qd="${frappe.datetime.add_days(today, d)}" data-qt="${tmv}">${l}</button>`).join("")}</div>`;
+		const nextMon = ((8 - moment(today).isoWeekday()) % 7) || 7;
+		const req = '<span style="color:#be123c">*</span>';
+		const prios = this.fopts("priority", TQ_PRIOS_FALLBACK);
+		const prioDot = { Low: "#64748b", Medium: "#b45309", High: "#be123c", Urgent: "#9f1239" };
+		const BODY = {
+			Note: `<div><div class="sec">NOTE ${req}</div><textarea data-k="text" style="height:140px" placeholder="Write a note about this task…"></textarea></div>`,
+			Call: `
+				<div><div class="sec">CALL STATUS</div>${seg("st", [["Held", "#047857"], ["Scheduled", "#2f4de0"], ["Not Responding", "#b45309"], ["Cancelled", "#be123c"]], "Held")}</div>
+				<div><div class="sec">DIRECTION</div>${seg("dir", [["Outbound"], ["Inbound"]], "Outbound")}</div>
+				<div><div class="sec">SUBJECT ${req}</div><input data-k="text" placeholder="e.g. Follow-up call about the demo"></div>
+				<div class="g2"><div><div class="sec">START DATE</div><input type="date" data-k="date" value="${today}"></div><div><div class="sec">START TIME</div><input type="time" data-k="time" value="${moment().format("HH:mm")}"></div></div>
+				<div class="g2"><div><div class="sec">END DATE</div><input type="date" data-k="end_date" value="${today}"></div><div><div class="sec">END TIME</div><input type="time" data-k="end_time" value="${moment().add(15, "minutes").format("HH:mm")}"></div></div>
+				<div><div class="sec">CUSTOMER ${req}</div><div class="tq-link tqa-ctl" data-ctl="customer"></div></div>
+				<div><div class="sec">DESCRIPTION / SUMMARY</div><textarea data-k="body" placeholder="Call notes, discussion summary, next steps…"></textarea></div>`,
+			Appointment: `
+				${isEdit ? `<div><div class="sec">STATUS</div>${seg("st", [["Open", "#2f4de0"], ["Closed", "#047857"], ["Unverified", "#b45309"]], "Open")}</div>` : ""}
+				<div><div class="sec">SUBJECT ${req}</div><input data-k="text" placeholder="e.g. Solution demo, proposal review"></div>
+				<div class="g2"><div><div class="sec">DATE ${req}</div><input type="date" data-k="date" value="${frappe.datetime.add_days(today, 1)}"></div><div><div class="sec">TIME ${req}</div><input type="time" data-k="time" value="11:00"></div></div>
+				${quick([["Tomorrow 11:00", 1, "11:00"], ["In 2 days", 2, "11:00"], ["Next Monday", nextMon, "10:00"]])}
+				<div class="when"></div>
+				<div class="g2"><div><div class="sec">CUSTOMER NAME ${req}</div><input data-k="cname" value="${tqEsc(L.customer || L.title || "")}" placeholder="Customer name"></div>
+					<div><div class="sec">CUSTOMER PHONE</div><input data-k="phone" placeholder="Phone number"></div></div>
+				<div><div class="sec">CUSTOMER EMAIL ${req}</div><input type="email" data-k="email" placeholder="customer@email.com"></div>
+				<div><div class="sec">PARTICIPANTS</div><div data-ms="pp"></div></div>
+				<div><div class="sec">DETAILS / AGENDA</div><textarea data-k="body" placeholder="Agenda, location, meeting link…"></textarea></div>`,
+			Task: `
+				<div><div class="sec">SUBJECT ${req}</div><input data-k="text" placeholder="e.g. Send revised BOM and commercial terms"></div>
+				<div><div class="sec">${tqEsc(this.flabel("priority", "Priority").toUpperCase())}</div>${seg("prio", prios.map((p) => [p, prioDot[p] || "#64748b"]), prios.includes("Medium") ? "Medium" : prios[0])}</div>
+				<div class="g2"><div><div class="sec">DUE DATE</div><input type="date" data-k="date" value="${frappe.datetime.add_days(today, 1)}"></div><div><div class="sec">TIME</div><input type="time" data-k="time" value="18:00"></div></div>
+				${quick([["Today 18:00", 0, "18:00"], ["Tomorrow", 1, "18:00"], ["In 3 days", 3, "18:00"], ["Next Monday", nextMon, "10:00"]])}
+				<div class="when"></div>
+				<div><div class="sec">${tqEsc(this.flabel("custom_users", "Assign to").toUpperCase())} ${req}</div><div data-ms="as"></div></div>
+				<div><div class="sec">DESCRIPTION</div><textarea data-k="body" placeholder="What needs to be done…"></textarea></div>`,
+			Comment: `<div class="tqa-mwrap"><div class="sec">COMMENT ${req}</div><textarea data-k="text" style="height:140px" placeholder="Write a comment… type @ to mention someone"></textarea>
+				<div class="tqa-mdd hidden" role="listbox" aria-label="Mention someone"></div>
+				<div class="tq-muted" style="font-size:11px;margin-top:6px">Type @ to mention · Ctrl + Enter to post</div></div>`,
 		};
 
-		const formatDateTimeDisplay = (value) => {
-			if (!value) return "";
-			const dt = value instanceof Date ? value : new Date(value);
-			if (Number.isNaN(dt.getTime())) return "";
-			const dd = String(dt.getDate()).padStart(2, "0");
-			const mm = String(dt.getMonth() + 1).padStart(2, "0");
-			const yy = String(dt.getFullYear()).slice(-2);
-			const hh = String(dt.getHours()).padStart(2, "0");
-			const min = String(dt.getMinutes()).padStart(2, "0");
-			return `${dd}-${mm}-${yy} ${hh}:${min}`;
-		};
-
-		const getInitials = (name) => {
-			const p = (name || "User").trim().split(/\s+/);
-			return ((p[0]?.[0] || "U") + (p[1]?.[0] || "")).toUpperCase();
-		};
-
-		const buildAvatar = (user) => {
-			if (user.image) {
-				return `<img src="${user.image}" class="task-user-avatar-img">`;
-			}
-
-			return `<span class="task-user-avatar-initials">${getInitials(user.full_name)}</span>`;
-		};
-
-		const buildAvatarGroup = (users) => {
-			if (!users?.length) return "";
-			const shown = users.slice(0, 2);
-			const extra = users.length - shown.length;
-			return `
-				<div class="task-user-avatar-group">
-					${shown.map((u, i) => `
-						<div class="task-user-avatar-item" title="${esc(u.full_name || "")}" style="margin-left:${i === 0 ? "0" : "-8px"};">
-							${buildAvatar(u)}
-						</div>`)
-					.join("")}
-					${extra > 0 ? `
-						<div class="task-user-avatar-extra" title="${users.slice(2).map((u) => esc(u.full_name)).join(", ")}">
-							+${extra}
-						</div>
-					` : ""}
-				</div>
-			`;
-		};
-
-		const fillTaskAvatars = (taskList, userMap) => {
-			taskList.forEach((t) => {
-				const holder = document.getElementById(`related-task-avatars-${safeId(t.name)}`);
-				if (!holder) return;
-
-				const assigned = (t.custom_users || []).map((u) => userMap[u.user]).filter(Boolean);
-				holder.innerHTML = buildAvatarGroup(assigned);
-			});
-		};
-
-		const fetchUserMap = async (users) => {
-			if (!users.length) return {};
-			const res = await frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_users_basic_info",
-				args: { users },
-				silent: true,
-			});
-
-			const map = {};
-			(res.message || []).forEach((u) => {
-				map[u.name] = {
-					full_name: u.full_name || u.name,
-					image: u.user_image ? frappe.utils.get_file_link(u.user_image) : null,
-				};
-			});
-			return map;
-		};
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_related_tasks",
-			args: { task_name: taskName },
-			callback: async (r) => {
-				const tasks = r.message || [];
-				if (!tasks.length) {
-					loadMoreBtn.hide();
-					container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-tasks text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No related tasks found.</p></div>');
-					return;
-				}
-
-				const getFilteredTasks = (filter) => {
-					switch (filter) {
-						case "completed":
-							return tasks.filter(isCompleted);
-						case "pending":
-							return tasks.filter((t) => !isCompleted(t));
-						default:
-							return tasks;
-					}
-				};
-
-				const updateTabCounts = () => {
-					const totalCount = tasks.length;
-					const completedCount = tasks.filter(isCompleted).length;
-					const pendingCount = totalCount - completedCount;
-					$(wrapper).find("#task-related-tasks-card-tabs .task-tab").each(function () {
-						const $btn = $(this);
-						switch ($btn.data("taskFilter")) {
-							case "completed":
-								$btn.text(`Completed (${completedCount})`);
-								break;
-							case "pending":
-								$btn.text(`Pending (${pendingCount})`);
-								break;
-							default:
-								$btn.text(`All (${totalCount})`);
-								break;
-						}
-					});
-				};
-
-				const updateTabStyles = (filter) => {
-					$(wrapper).find("#task-related-tasks-card-tabs .task-tab").each(function () {
-						const $btn = $(this);
-						const isActive = $btn.data("taskFilter") === filter;
-						$btn.toggleClass("active", isActive);
-						$btn.css("border", isActive ? "1px solid #007bff" : "");
-						$btn.css("color", isActive ? "#007bff" : "");
-						$btn.toggleClass("btn-outline-secondary", !isActive);
-					});
-				};
-
-				const allUsers = [
-					...new Set(tasks.flatMap((t) => (t.custom_users || []).map((u) => u.user)).filter(Boolean))
-				];
-				const userMapPromise = fetchUserMap(allUsers).catch(() => ({}));
-
-				const renderTasks = async (filter, userMap) => {
-					const filteredTasks = getFilteredTasks(filter);
-					if (!filteredTasks.length) {
-						loadMoreBtn.hide();
-						container.html('<div class="empty-state-list text-center py-4"><i class="fa fa-tasks text-muted mb-2" style="font-size: 24px;"></i><p class="text-muted mb-0" style="font-size: 13px;">No related tasks found.</p></div>');
-						return;
-					}
-
-					const listToRender = expandedTasks
-						? filteredTasks
-						: filteredTasks.slice(0, MAX_VISIBLE_TASKS);
-
-					container.html(listToRender.map((t) => `
-					<div class="task-card p-2 mb-2 rounded shadow-sm" style="background:#f8f9fa; border:1px solid #eee;">
-						<div class="d-flex justify-content-between align-items-center gap-1 mb-1">
-							<div style="width:70%;">
-								<div class="fw-bold text-primary text-truncate mb-1" title="${esc(t.subject || "")}">
-									${esc(t.subject || "")}
-								</div>
-							</div>
-							<div style="width:30%; display:flex; justify-content:end;">
-								<div class="related-task-avatar-holder" id="related-task-avatars-${safeId(t.name)}"></div>
-							</div>
-						</div>
-
-						<div class="d-flex justify-content-between align-items-center gap-1 mb-1">
-							<span class="related-task-open text-truncate" data-name="${esc(t.name || "")}" style="cursor:pointer;" title="${esc(t.name || "")}">
-								${esc(t.name || "")}
-							</span>
-							<span class="status-badge ${statusBadgeClass(t.status)} text-truncate rounded" title="${esc(t.status || "")}">${esc(t.status || "")}</span>
-							<span class="priority-badge bg-info text-white text-truncate rounded" title="${esc(t.priority || "")}">${esc(t.priority || "")}</span>
-						</div>
-
-						<div class="mb-1">
-							${t.exp_end_date ? `<span class="text-danger" title="${esc(formatDateTimeDisplay(t.exp_end_date))}">${esc(formatDateTimeDisplay(t.exp_end_date))}</span>` : ""}
-						</div>
-					</div>
-				`).join(""));
-
-					fillTaskAvatars(listToRender, userMap);
-
-					loadMoreBtn.toggle(!expandedTasks && filteredTasks.length > MAX_VISIBLE_TASKS);
-				};
-
-				updateTabCounts();
-				updateTabStyles(activeTaskFilter);
-				await userMapPromise.then((userMap) => renderTasks(activeTaskFilter, userMap));
-
-				$(wrapper).off("click", "#task-related-tasks-card-tabs .task-tab").on("click", "#task-related-tasks-card-tabs .task-tab", (e) => {
-					activeTaskFilter = $(e.currentTarget).data("taskFilter") || "all";
-					this._task_panel_task_filter = activeTaskFilter;
-					expandedTasks = false;
-					updateTabStyles(activeTaskFilter);
-					userMapPromise.then((userMap) => renderTasks(activeTaskFilter, userMap));
-				});
-
-				$(wrapper).off("click", "#related-tasks-card-load-more").on("click", "#related-tasks-card-load-more", () => {
-					const advancedFilters = [
-						["Task", "parent_task", "=", taskName]
-					];
-
-					if (activeTaskFilter === "completed") {
-						advancedFilters.push(["Task", "status", "=", "Completed"]);
-					} else if (activeTaskFilter === "pending") {
-						advancedFilters.push(["Task", "status", "!=", "Completed"]);
-					}
-
-					const params = new URLSearchParams();
-					params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
-					const url = `/app/tasks?${params.toString()}`;
-					window.open(url, "_blank");
-				});
-
-				$(wrapper).off("click", ".related-task-open").on("click", ".related-task-open", function () {
-					const name = $(this).data("name");
-					if (name) {
-						const url = "/app/tasks/" + name;
-						window.open(url, "_blank");
-					}
-				});
-			},
-			error: () => {
-				loadMoreBtn.hide();
-				container.html('<div class="alert alert-danger">Failed to load related tasks.</div>');
-			}
-		});
-	}
-
-	update_status(taskName, status) {
-		frappe.call({
-			method: "frappe.client.set_value",
-			args: {
-				doctype: "Task",
-				name: taskName,
-				fieldname: "status",
-				value: status
-			},
-			callback: (r) => {
-				frappe.show_alert({ message: __("Status updated to {0}", [status]), indicator: "green" });
-				this.show_details(taskName);
-			}
-		});
-	}
-
-	render_details_view(task, canEdit = true) {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const normalizeTagValue = (value) => String(value || "").trim().toLowerCase();
-		const statusColors = {
-			open: { text: "#E8F5E9", bg: "#1B5E20", border: "#A5D6A7" },
-			working: { text: "#E3F2FD", text: "#0D47A1", border: "#90CAF9" },
-			completed: { text: "#E8F5E9", text: "#1B5E20", border: "#A5D6A7" },
-			cancelled: { text: "#FFEBEE", text: "#B71C1C", border: "#EF9A9A" },
-			closed: { text: "#ECEFF1", text: "#263238", border: "#B0BEC5" },
-			default: { text: "#F5F5F5", text: "#424242", border: "#E0E0E0" }
-		};
-		const priorityColors = {
-			high: { text: "#FFF3E0", bg: "#E65100", border: "#FFCC80" },
-			medium: { text: "#FFFDE7", bg: "#827717", border: "#FFF59D" },
-			low: { text: "#E8F5E9", bg: "#1B5E20", border: "#A5D6A7" },
-			default: { text: "#F5F5F5", bg: "#424242", border: "#E0E0E0" }
-		};
-		const applyPillColors = (el, colorSet) => {
-			if (!el || !colorSet) return;
-			el.style.backgroundColor = colorSet.bg;
-			el.style.color = colorSet.text;
-			el.style.border = `1px solid ${colorSet.border}`;
-			el.style.fontWeight = "600";
-		};
-
-		// Update header elements
-		const nameEl = document.getElementById("task-detail-name");
-		const subjectEl = document.getElementById("task-detail-subject");
-		const statusBadge = document.getElementById("task-detail-status");
-		const priorityBadge = document.getElementById("task-detail-priority")
-
-		if (nameEl) nameEl.textContent = task.name;
-		if (subjectEl) subjectEl.textContent = task.subject || "";
-		if (statusBadge) {
-			const statusText = task.status || "Open";
-			statusBadge.textContent = statusText;
-			const statusKey = normalizeTagValue(statusText);
-			applyPillColors(statusBadge, statusColors[statusKey] || statusColors.default);
-		}
-
-		if (priorityBadge) {
-			const priorityText = task.priority || "Medium";
-			priorityBadge.textContent = priorityText;
-			const priorityKey = normalizeTagValue(priorityText);
-			applyPillColors(priorityBadge, priorityColors[priorityKey] || priorityColors.default);
-		}
-
-		const detailsContainer = wrapper.querySelector(".task-details-view-content");
-		if (!detailsContainer) return;
-		const assignees = Array.isArray(task.assignees_display) && task.assignees_display.length
-			? task.assignees_display
-			: (Array.isArray(task.custom_users)
-				? task.custom_users.map((row) => row.user || row.name || row.email || "").filter(Boolean)
-				: []);
-
-		function esc(s) {
-			if (s == null) return "";
-			return String(s)
-				.replace(/&/g, "&amp;")
-				.replace(/</g, "&lt;")
-				.replace(/>/g, "&gt;")
-				.replace(/\"/g, "&quot;")
-				.replace(/'/g, "&#039;");
-		}
-		function fmtDt(d) {
-			if (!d) return "";
-			const raw = String(d).trim();
-			const hasTime = /\d{1,2}:\d{2}/.test(raw);
-			const normalized = raw.includes("T") ? raw : raw.replace(" ", "T");
-			const parsed = new Date(normalized);
-			if (isNaN(parsed.getTime())) return raw;
-			const datePart = parsed.toLocaleDateString("en-GB", {
-				day: "2-digit",
-				month: "short",
-				year: "numeric",
-			});
-			if (!hasTime) return datePart;
-			const timePart = parsed.toLocaleTimeString("en-GB", {
-				hour: "2-digit",
-				minute: "2-digit",
-				hour12: false,
-			});
-			return `${datePart} ${timePart}`;
-		}
-		// helper: returns true when a field value is considered "set"
-		function hasVal(v) {
-			if (v === null || v === undefined || v === "" || v === 0 || v === false) return false;
-			if (typeof v === "string" && v.trim() === "") return false;
-			return true;
-		}
-		// left-panel info row — only icon + value, hidden when empty
-		function infoRow(icon, value, extraClass = "") {
-			if (!hasVal(value)) return "";
-			return `<div class="task-info-row ${extraClass}">
-				<span class="task-info-icon"><i class="fa ${icon}"></i></span>
-				<span class="task-info-value" title="${esc(value)}">${esc(value)}</span>
-			</div>`;
-		}
-		// right-panel detail cell — hidden when empty (with optional edit button)
-		function detailCell(colClass, label, value, editField = "", extraValueClass = "") {
-			if (!hasVal(value)) return "";
-			const editBtn = editField
-				? `<button type="button" class="btn btn-xs btn-link py-0 px-0 shadow-none edit-inline-task-btn${canEdit ? '' : ' d-none'}" data-task-edit="${editField}" title="Edit ${label}"><i class="fa fa-pencil text-muted" style="font-size:10px;"></i></button>`
-				: "";
-			const displayVal = editField
-				? `<div class="task-detail-cell-value d-flex align-items-center gap-1"><span>${esc(value)}</span>${editBtn}</div>`
-				: `<div class="task-detail-cell-value ${extraValueClass}">${esc(value)}</div>`;
-			return `<div class="${colClass}"><div class="task-detail-cell"><span class="task-detail-cell-label">${label}</span>${displayVal}</div></div>`;
-		}
-		// same but for date values
-		function detailCellDate(colClass, label, value, editField = "", extraValueClass = "") {
-			const fmt = fmtDt(value);
-			if (!fmt) return "";
-			const editBtn = editField
-				? `<button type="button" class="btn btn-xs btn-link py-0 px-0 shadow-none edit-inline-task-btn${canEdit ? '' : ' d-none'}" data-task-edit="${editField}" title="Edit ${label}"><i class="fa fa-pencil text-muted" style="font-size:10px;"></i></button>`
-				: "";
-			const displayVal = editField
-				? `<div class="task-detail-cell-value d-flex align-items-center gap-1"><span>${fmt}</span>${editBtn}</div>`
-				: `<div class="task-detail-cell-value ${extraValueClass}">${fmt}</div>`;
-			return `<div class="${colClass}"><div class="task-detail-cell"><span class="task-detail-cell-label">${label}</span>${displayVal}</div></div>`;
-		}
-
-
-
-		// Pre-build conditional right-panel sections
-		const timelineCells = [
-			detailCellDate("col-6 col-md-3", "Expected Start", task.exp_start_date),
-			detailCellDate("col-6 col-md-3", "Expected End", task.exp_end_date),
-			detailCellDate("col-6 col-md-3", "Actual Start", task.act_start_date),
-			detailCellDate("col-6 col-md-3", "Actual End", task.act_end_date),
-			hasVal(task.expected_time) ? `<div class="col-6 col-md-3"><div class="task-detail-cell"><span class="task-detail-cell-label">Expected Time (hrs)</span><div class="task-detail-cell-value">${esc(String(task.expected_time))}</div></div></div>` : "",
-			hasVal(task.actual_time) ? `<div class="col-6 col-md-3"><div class="task-detail-cell"><span class="task-detail-cell-label">Actual Time (hrs)</span><div class="task-detail-cell-value text-muted">${esc(String(task.actual_time))}</div></div></div>` : "",
-			detailCellDate("col-6 col-md-3", "Review Date", task.review_date, "review_date"),
-			detailCellDate("col-6 col-md-3", "Closing Date", task.closing_date, "closing_date"),
-		].join("");
-
-		const completionCells = [
-			detailCell("col-6 col-md-4", "Completed By", task.completed_by, "completed_by"),
-			detailCellDate("col-6 col-md-4", "Completed On", task.completed_on, "completed_on"),
-			`<div class="col-6 col-md-4"><div class="task-detail-cell"><span class="task-detail-cell-label">Last Modified</span><div class="task-detail-cell-value text-muted">${this.formatRelDate(task.modified)}</div></div></div>`,
-		].join("");
-
-		const timelineSection = timelineCells ? `<div class="task-section-label"><i class="fa fa-calendar-o me-1"></i> Schedule Timeline</div><div class="row g-3 mb-4">${timelineCells}</div>` : "";
-		const completionSection = completionCells ? `<div class="task-section-label"><i class="fa fa-check-circle me-1"></i> Completion</div><div class="row g-3 mb-4">${completionCells}</div>` : "";
-
-		detailsContainer.innerHTML = `
-			<div class="row g-3 tasks-details-view">
-
-				<!-- ========== LEFT PANEL ========== -->
-				<div class="col-lg-8 col-md-12">
-					<div class="corporate-card p-3 mb-3 task-section-card">
-						<div class="task-section-head mb-3 pb-2 border-bottom">
-							<h6 class="mb-0 task-section-title-compact"><i class="fa fa-tasks me-1"></i> Task Overview</h6>
-						</div>
-						<div class="task-info-grid-2">
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Subject</h6>
-								<span title="${esc(task.subject || '')}">${esc(task.subject || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Owner</h6>
-								<span title="${esc(task.owner_full_name || task.owner || '')}">${esc(task.owner_full_name || task.owner || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Status</h6>
-								<span title="${esc(task.status || '')}">${esc(task.status || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Priority</h6>
-								<span title="${esc(task.priority || '')}">${esc(task.priority || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Project</h6>
-								<span title="${esc(task.project || '')}">${esc(task.project || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Type</h6>
-								<span title="${esc(task.type || '')}">${esc(task.type || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Parent Task</h6>
-								<span title="${esc(task.parent_task || '')}">${esc(task.parent_task || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Reference To</h6>
-								<span title="${esc(task.reference_to || '')}">${esc(task.reference_to || '—')}</span>
-							</div>
-						</div>
-					</div>
-
-					<div class="corporate-card p-3 mb-3 task-section-card">
-						<div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
-							<h6 class="mb-0 task-section-title-compact"><i class="fa fa-calendar-check-o me-1"></i> Schedule and Ownership</h6>
-						</div>
-						<div class="task-info-grid-3">
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Expected Start</h6>
-								<span title="${esc(task.exp_start_date || '')}">${task.exp_start_date ? esc(fmtDt(task.exp_start_date)) : '—'}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Expected End</h6>
-								<span title="${esc(task.exp_end_date || '')}">${task.exp_end_date ? esc(fmtDt(task.exp_end_date)) : '—'}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Actual Start</h6>
-								<span title="${esc(task.act_start_date || '')}">${task.act_start_date ? esc(fmtDt(task.act_start_date)) : '—'}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Actual End</h6>
-								<span title="${esc(task.act_end_date || '')}">${task.act_end_date ? esc(fmtDt(task.act_end_date)) : '—'}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Department</h6>
-								<span title="${esc(task.department || '')}">${esc(task.department || '—')}</span>
-							</div>
-							<div class="task-info-item">
-								<h6 class="text-uppercase text-muted1">Company</h6>
-								<span title="${esc(task.company || '')}">${esc(task.company || '—')}</span>
-							</div>
-						</div>
-					</div>
-
-					<div class="corporate-card p-3 mb-3 task-section-card">
-						<div class="d-flex align-items-center justify-content-between mb-2">
-							<h6 class="mb-0 task-section-title-compact"><i class="fa fa-users me-1"></i> Assignment</h6>
-							<button type="button" class="btn btn-xs btn-light text-primary py-0 shadow-none edit-inline-task-btn" data-task-edit="custom_users" title="Edit Assign To">
-								<i class="fa fa-pencil"></i>
-							</button>
-						</div>
-						<div class="fw-semibold fs-sm flex-grow-1 mb-2">
-							${assignees.length ? assignees.map(a => `<span class="task-assignee-chip">${esc(a)}</span>`).join('') : '<span class="text-muted">No assignees</span>'}
-						</div>
-						<div class="d-flex flex-wrap gap-2 mt-1">
-							${task.is_milestone ? `<span class="task-flag-badge task-flag-yes"><i class="fa fa-check-circle"></i> Milestone</span>` : ""}
-							${task.is_group ? `<span class="task-flag-badge task-flag-yes"><i class="fa fa-check-circle"></i> Group</span>` : ""}
-						</div>
-					</div>
-
-
-				</div>
-
-				<!-- ========== RIGHT PANEL ========== -->
-				<div class="col-md-12 col-lg-4 col-xl-4 mb-2">
-					<aside class="tasks-detail-panel flex-grow-1">
-						<div class="panel__tabs">
-							<button class="ptab is-active" data-type="Notes" title="Notes"><span class="ptab__icon">📝</span><span class="ptab__label">Notes</span></button>
-							<button class="ptab" data-type="Calls" title="Calls"><span class="ptab__icon">📞</span><span class="ptab__label">Calls</span></button>
-							<button class="ptab" data-type="Appointments" title="Appointments"><span class="ptab__icon">📅</span><span class="ptab__label">Appointments</span></button>
-							<button class="ptab" data-type="Tasks" title="Tasks"><span class="ptab__icon">✅</span><span class="ptab__label">Tasks</span></button>
-						</div>
-						<div class="panel__header">
-							<div class="panel__subtitle" id="tasks-panel-subtitle">Notes</div>
-							<button class="btn-panel-create" id="tasks-btn-panel-add"><i class="fa fa-plus"></i> Add</button>
-						</div>
-						<div class="panel__cards" id="tasks-panel-cards-section">
-							<!-- Notes section (default visible) -->
-							<div id="tasks-activity-notes-section" class="tasks-panel-section">
-								<textarea id="quick-note-text" class="panel__input form-control mb-2" rows="2" placeholder="Write a quick note..."></textarea>
-								<div class="d-flex justify-content-end mb-2">
-									<button id="save-quick-note-btn" class="btn btn-sm btn-primary">Save Note</button>
-								</div>
-								<div id="main-notes-list">
-									<div class="text-center p-3 text-muted small">Loading notes...</div>
-								</div>
-							</div>
-							<div id="tasks-activity-calls-section" class="tasks-panel-section d-none">
-								<div class="mb-2" role="group" id="task-calls-card-tabs" aria-label="Call filters">
-									<button type="button" class="btn btn-sm call-tab active" data-call-filter="all">All</button>
-									<button type="button" class="btn btn-sm call-tab" data-call-filter="held">Held</button>
-									<button type="button" class="btn btn-sm call-tab" data-call-filter="scheduled">Scheduled</button>
-									<button type="button" class="btn btn-sm call-tab" data-call-filter="cancelled">Cancelled</button>
-								</div>
-								<div id="activity-calls-container"></div>
-								<div id="calls-card-load-more" class="text-center mt-2" style="cursor:pointer; display:none;">Load More</div>
-							</div>
-							<div id="tasks-activity-appointments-section" class="tasks-panel-section d-none">
-								<div class="mb-2" role="group" id="task-appointments-card-tabs" aria-label="Appointment filters">
-									<button type="button" class="btn btn-sm appointment-tab active" data-appointment-filter="all">All</button>
-									<button type="button" class="btn btn-sm appointment-tab" data-appointment-filter="open">Open</button>
-									<button type="button" class="btn btn-sm appointment-tab" data-appointment-filter="unverified">Unverified</button>
-									<button type="button" class="btn btn-sm appointment-tab" data-appointment-filter="closed">Closed</button>
-								</div>
-								<div id="activity-appointments-container"></div>
-								<div id="appointments-card-load-more" class="text-center mt-2" style="cursor:pointer; display:none;">Load More</div>
-							</div>
-							<div id="tasks-activity-tasks-section" class="tasks-panel-section d-none">
-								<div class="mb-2" role="group" id="task-related-tasks-card-tabs" aria-label="Task filters">
-									<button type="button" class="btn btn-sm task-tab active" data-task-filter="all">All</button>
-									<button type="button" class="btn btn-sm task-tab" data-task-filter="pending">Pending</button>
-									<button type="button" class="btn btn-sm task-tab" data-task-filter="completed">Completed</button>
-								</div>
-								<div id="activity-related-tasks-container"></div>
-								<div id="related-tasks-card-load-more" class="text-center mt-2" style="cursor:pointer; display:none;">Load More</div>
-							</div>
-						</div>
-						<div id="tasks-panel-form-section" class="panel__form d-none">
-							<div class="panel__form-head d-flex justify-content-between align-items-center mb-2">
-								<div class="panel__form-title" id="tasks-panel-form-title">New Activity</div>
-								<button type="button" class="btn btn-sm btn-light" id="tasks-btn-panel-close"><i class="fa fa-times"></i></button>
-							</div>
-							<div id="tasks-panel-form-body"></div>
-							<div class="d-flex justify-content-end gap-2 mt-2">
-								<button type="button" class="btn btn-sm btn-primary" id="tasks-panel-save-btn">Save</button>
-							</div>
-						</div>
-					</aside>
-				</div>
+		$(".tqa-ov").remove();
+		const $ov = $(`<div class="tqa-ov"><div class="tqa-dlg" style="--ac:${ty[1]};--acbg:${ty[0]}" role="dialog" aria-label="${tqEsc(TITLE)}">
+			<div class="hd" style="background:${ty[0]}">
+				<span class="ico" style="color:${ty[1]}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ty[2]}"></path></svg></span>
+				<div style="flex-grow:1;min-width:0"><div class="ttl" style="color:${ty[1]}">${tqEsc(TITLE)}</div>
+					<div class="s">${tqEsc(t.name)} · ${tqEsc(t.subject || "")}</div></div>
+				<button type="button" class="x" data-act="close" aria-label="Close">×</button>
 			</div>
+			<div class="bd">${BODY[type]}</div>
+			<div class="ft"><button type="button" class="c" data-act="close">Cancel</button><button type="button" class="s" data-act="save" style="background:${ty[1]}">${BTN}</button></div>
+		</div></div>`).appendTo(document.body);
 
-			<div class="row mt-2">
-				<div class="col-12">
-					<div class="corporate-card p-3 mb-2">
-						<div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
-							<h6 class="mb-0 fw-bold text-uppercase text-muted d-flex align-items-center gap-2" style="font-size:11px;letter-spacing:0.7px;">
-								<i class="fa fa-file-text-o"></i> Description
-							</h6>
-							<button type="button"
-								class="btn btn-xs btn-light text-primary contact-info-action-btn shadow-sm rounded-pill px-3 d-flex align-items-center gap-1 edit-inline-btn"
-								data-task-edit="description">
-								<i class="fa fa-pencil me-1"></i> Edit
-							</button>
-						</div>	
-						${task.description ? `
-							<div class="task-description-rendered">${(task.description).replace(/\n/g, '<br>')}</div>`
-				: `<div class="text-muted fst-italic text-center py-3" style="font-size:13px;">
-							<i class="fa fa-file-text-o me-1"></i> No description provided</div>`
-			}
-					</div>
-				</div>
-				</div>
-			</div>
-			
-			<div class="row">
-			 	<div class="col-12">		
-				<div class="comment-section mb-3 mt-3">
-					<div class="corporate-card comment-box p-3" style="border: none !important;">
-						<div class="comment-input-wrapper">
-							<div class="comment-input-header mb-3 pb-2">
-								<span class="fw-bold text-dark"><i class="fa fa-comments-o me-2"></i>Comments</span>
-							</div>
-							<div class="comment-input-container w-100">
-								<div class="comment-user-identity">
-									<span class="avatar avatar-medium shadow-sm d-flex align-items-center justify-content-center bg-primary text-white rounded-circle fw-bold" style="width: 40px; height: 40px;" title="">
-										<div class="avatar-frame standard-image" style="background-color: var(--dark-green-avatar-bg); color: var(--dark-green-avatar-color)" title="">
-											
-										</div>
-									</span>
-									
-								</div>
-								<div class="frappe-control col" data-fieldtype="Comment" data-fieldname="comment">
-									<div class="ql-container ql-bubble rounded-3 border border-light" style="position: relative; background: #fdfdfd;">
-										<div id="task-new-comment-input" class="ql-editor ql-blank p-3" data-gramm="false" contenteditable="true" data-placeholder="Type a reply / comment..."><p><br></p></div>
-									</div>
-								</div>
-							</div>
-						</div>
-						<div class="comment-actions d-flex justify-content-end mt-3 gap-2">
-							<button id="task-add-comment-btn" class="btn btn-primary btn-default2 btn-comment btn-xs rounded-pill px-4 shadow-sm"><i class="fa fa-paper-plane me-1"></i> Comment</button>
-							<button class="btn btn-sm btn-outline-primary btn-default2 btn-comment rounded-pill px-4" id="task-email-send"><i class="fa fa-envelope-o me-1"></i> New Email</button>
-						</div>
-					</div>
-				</div>
+		const close = () => { $ov.remove(); $(document).off("keydown.tqaf"); this.closeMenu(); };
+		$(document).on("keydown.tqaf", (e) => { if (e.key === "Escape" && !this.$menu) close(); });
+		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
+		$ov.on("click", "[data-act='close']", close);
+		const val = (k) => String($ov.find(`[data-k="${k}"]`).val() || "").trim();
+		const setv = (k, v) => $ov.find(`[data-k="${k}"]`).val(v || "");
+		const segv = (n) => $ov.find(`[data-seg="${n}"] button.on`).data("v");
+		const setSeg = (n, v) => { if (!v) return; const $b = $ov.find(`[data-seg="${n}"] button[data-v="${v}"]`); if ($b.length) $b.addClass("on").siblings().removeClass("on"); };
+		$ov.on("click", ".seg button", (e) => { $(e.currentTarget).addClass("on").siblings().removeClass("on"); if (type === "Call" && !isEdit) $ov.find("[data-act='save']").text(segv("st") === "Scheduled" ? "Schedule call" : "Log call"); });
+		const syncWhen = () => {
+			const d = val("date"), tmv = val("time");
+			$ov.find(".when").text(d ? (type === "Task" ? "Due " : "") + moment(`${d} ${tmv || "00:00"}`).format("ddd, DD MMM · h:mm A") : "");
+			$ov.find(".qk button").each((_, b) => $(b).toggleClass("on", $(b).data("qd") === d && $(b).data("qt") === tmv));
+		};
+		$ov.on("click", ".qk button", (e) => { setv("date", $(e.currentTarget).data("qd")); setv("time", $(e.currentTarget).data("qt")); syncWhen(); });
+		$ov.on("input change", "[data-k='date'],[data-k='time']", syncWhen);
 
-				<div class="corporate-card p-4">
-					<h6 class="text-uppercase text-muted pb-2 activity fw-bold"><i class="fa fa-history mr-2"></i>Activity</h6>
-					<div class="timeline" id="task-activity-timeline">
-						<p class="text-muted text-center py-4 bg-light rounded">Loading activity...</p>
-					</div>
-				</div>
-				</div>
-			</div>
-		`;
-
-		const detailsView = wrapper.querySelector(".task-details-view");
-		const editBtn = detailsView ? detailsView.querySelector("#edit-task-details-btn") : null;
-		if (editBtn) {
-			$(editBtn).off("click").on("click", (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				this.openTaskEditDialog(task.name);
-			});
+		let custCtl = null;
+		if (type === "Call") {
+			custCtl = frappe.ui.form.make_control({ parent: $ov.find("[data-ctl='customer']"), df: { fieldtype: "Link", fieldname: "tqa_customer", options: "Customer", placeholder: "Search customer…" }, render_input: true });
+			custCtl.set_value(acts.customer || "");
 		}
+		let pp = [frappe.session.user], as = [frappe.session.user];
+		if (type === "Appointment") pp = this.actUserPicker($ov.find("[data-ms='pp']"), pp, "Search & select participants");
+		if (type === "Task") as = this.actUserPicker($ov.find("[data-ms='as']"), as, "Search & select people");
 
-		const inlineEditBtns = detailsContainer.querySelectorAll(".edit-inline-task-btn, .edit-inline-btn[data-task-edit]");
-		inlineEditBtns.forEach((btn) => {
-			$(btn).off("click").on("click", (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				const fieldname = $(e.currentTarget).attr("data-task-edit");
-				this.openSpecificTaskEditDialog(task.name, fieldname);
-			});
+		// edit: fill in
+		if (isEdit) {
+			const find = (list) => (list || []).find((x) => String(x.id) === docId);
+			if (type === "Note") { const n = find(acts.notes); if (n) setv("text", tqHtmlToText(n.note)); }
+			if (type === "Call") {
+				const c = find(acts.calls);
+				if (c) {
+					setv("text", c.subject); setv("body", c.description); setv("date", c.start_date); setv("time", c.start_timing);
+					setv("end_date", c.end_date); setv("end_time", c.end_timing); setSeg("st", c.status); setSeg("dir", c.direction);
+					if (c.customer) custCtl.set_value(c.customer);
+				}
+			}
+			if (type === "Appointment") {
+				const a = find(acts.appointments);
+				if (a) {
+					setv("text", a.subject); setv("body", a.details); setv("phone", a.phone); setv("email", a.email); setv("cname", a.customer_name);
+					setSeg("st", a.status);
+					if (a.scheduled_time) { setv("date", a.scheduled_time.slice(0, 10)); setv("time", a.scheduled_time.slice(11, 16)); }
+					if ((a.participants || []).length) { pp.splice(0, pp.length, ...a.participants); $ov.find("[data-ms='pp'] input").trigger("input"); }
+				}
+			}
+			if (type === "Task") {
+				const k = find(acts.tasks);
+				if (k) {
+					setv("text", k.subject); setv("body", tqHtmlToText(k.description)); setSeg("prio", k.priority);
+					if (k.exp_end_date) { setv("date", k.exp_end_date.slice(0, 10)); setv("time", k.exp_end_date.slice(11, 16) || "18:00"); }
+					if ((k.users || []).length) { as.splice(0, as.length, ...k.users); $ov.find("[data-ms='as'] input").trigger("input"); }
+				}
+			}
+		}
+		syncWhen();
+		setTimeout(() => $ov.find("[data-k='text']").trigger("focus"), 50);
+
+		// @mentions in comments
+		const mentions = {};
+		if (type === "Comment") this.bindMentions($ov.find("[data-k='text']"), mentions, () => $ov.find("[data-act='save']").trigger("click"));
+
+		$ov.on("click", "[data-act='save']", async () => {
+			const text = val("text");
+			if (!text) { frappe.show_alert({ message: __(type === "Note" ? "Write a note first" : type === "Comment" ? "Write a comment first" : "Subject is required"), indicator: "orange" }); return; }
+			const dt = `${val("date") || today} ${val("time") || "00:00"}:00`;
+			const call = (method, args) => frappe.call({ method: TQ_API + method, args: Object.assign({ task_name: t.name, doc_id: docId }, args) });
+			const $b = $ov.find("[data-act='save']").prop("disabled", true);
+			try {
+				if (type === "Note") await call("save_task_activity_note", { note: tqTextToHtml(text) });
+				if (type === "Call") {
+					const cust = custCtl ? custCtl.get_value() : "";
+					if (!cust) { frappe.show_alert({ message: __("Choose the customer for this call"), indicator: "orange" }); $b.prop("disabled", false); return; }
+					await call("save_task_call", {
+						subject: text, status: segv("st") || "Held", direction: segv("dir") || "Outbound", start_date: val("date") || today,
+						start_timing: val("time"), end_date: val("end_date") || val("date") || today, end_timing: val("end_time"), customer: cust, description: val("body"),
+					});
+				}
+				if (type === "Appointment") {
+					if (!val("cname") || !val("email")) { frappe.show_alert({ message: __("Customer name and email are required"), indicator: "orange" }); $b.prop("disabled", false); return; }
+					await call("save_task_appointment", {
+						subject: text, scheduled_time: dt, customer_name: val("cname"), email: val("email"), phone: val("phone"), details: val("body"),
+						participants: JSON.stringify(pp.length ? pp : [frappe.session.user]), status: isEdit ? segv("st") : null,
+					});
+				}
+				if (type === "Task") {
+					if (!as.length) { frappe.show_alert({ message: __("Assign the task to at least one person"), indicator: "orange" }); $b.prop("disabled", false); return; }
+					await call("save_task_subtask", { subject: text, priority: segv("prio"), exp_end_date: dt, description: tqTextToHtml(val("body")), users: JSON.stringify(as) });
+				}
+				if (type === "Comment") {
+					let html = tqEsc(text).replace(/\n/g, "<br>");
+					Object.keys(mentions).sort((a, b) => b.length - a.length).forEach((label) => {
+						const token = "@" + tqEsc(label);
+						html = html.split(token).join(`<span class="mention" data-id="${tqEsc(mentions[label])}" data-value="${tqEsc(label)}" data-denotation-char="@">@${tqEsc(label)}</span>`);
+					});
+					await frappe.call({ method: TQ_API + "add_task_comment", args: { task_name: t.name, content: `<div>${html}</div>` } });
+				}
+				close();
+				frappe.show_alert({ message: __(isEdit ? "{0} updated" : "{0} saved", [type]), indicator: "green" });
+				this.reloadActivities();
+			} catch (e) {
+				$b.prop("disabled", false);
+			}
 		});
 	}
 
-	openTaskEditDialog(taskName) {
-		const doctype = "Task";
-		frappe.model.with_doctype(doctype, () => {
-			const fields = frappe.meta.get_docfields(doctype)
-				.filter((df) => df.fieldname && df.label && !df.hidden && !df.read_only)
-				.filter((df) => !["Section Break", "Column Break", "Tab Break", "HTML", "Button", "Table", "Table MultiSelect"].includes(df.fieldtype));
+	caretXY(ta, pos) {
+		// where the caret sits inside a textarea (mirror-div trick, as in Quote list v3)
+		try {
+			const div = document.createElement("div");
+			const cs = window.getComputedStyle(ta);
+			["boxSizing", "width", "borderTopWidth", "borderLeftWidth", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+				"fontStyle", "fontWeight", "fontSize", "lineHeight", "fontFamily", "letterSpacing", "wordSpacing"].forEach((k) => { div.style[k] = cs[k]; });
+			Object.assign(div.style, { position: "absolute", visibility: "hidden", top: "0", left: "-9999px", whiteSpace: "pre-wrap", wordWrap: "break-word", width: ta.clientWidth + "px" });
+			div.textContent = ta.value.slice(0, pos);
+			const span = document.createElement("span");
+			span.textContent = ta.value.slice(pos, pos + 1) || "@";
+			div.appendChild(span);
+			document.body.appendChild(div);
+			const r = { top: span.offsetTop - ta.scrollTop, left: span.offsetLeft - ta.scrollLeft, height: span.offsetHeight || 18 };
+			document.body.removeChild(div);
+			return r;
+		} catch (e) {
+			return { top: 8, left: 10, height: 18 };
+		}
+	}
 
-			const d = new frappe.ui.Dialog({
-				title: __("Edit Task Details"),
-				fields: [
-					{
-						label: __("Field"),
-						fieldname: "fieldname",
-						fieldtype: "Select",
-						options: fields.map((df) => ({ label: `${df.label} `, value: df.fieldname })),
-						reqd: 1,
-						onchange() {
-							const fieldname = d.get_value("fieldname");
-							if (!fieldname) return;
-							const df = frappe.meta.get_docfield(doctype, fieldname);
-							const wrapper = d.get_field("value_wrapper").$wrapper;
-							wrapper.empty();
-							d.__value_control = frappe.ui.form.make_control({
-								df: {
-									label: __("Value"),
-									fieldname: "value",
-									fieldtype: df.fieldtype || "Data",
-									options: df.options || "",
-									reqd: !!df.reqd
-								},
-								parent: wrapper,
-								render_input: true
-							});
-							d.__value_control.refresh();
-						}
+	// @mention picker (Quote list v3 design): opens at the caret, avatar + name + designation/email, ↑ ↓ Enter Tab Esc
+	bindMentions($ta, mentions, onSubmit) {
+		const $dd = $ta.siblings(".tqa-mdd");
+		let list = [], active = 0;
+		const hide = () => { $dd.addClass("hidden"); list = []; };
+		const pick = (p) => {
+			if (!p) return;
+			const ta = $ta[0];
+			const caret = ta.selectionStart;
+			const before = ta.value.slice(0, caret).replace(/@([^\s@]*)$/, "@" + p.full_name + " ");
+			ta.value = before + ta.value.slice(caret);
+			mentions[p.full_name] = p.user;
+			hide();
+			ta.focus();
+			ta.setSelectionRange(before.length, before.length);
+		};
+		const mark = () => {
+			const $it = $dd.find(".tqa-mi").removeClass("on");
+			const el = $it.eq(active).addClass("on")[0];
+			if (el) el.scrollIntoView({ block: "nearest" });
+		};
+		$ta.on("keydown", (e) => {
+			if (list.length && !$dd.hasClass("hidden")) {
+				if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % list.length; mark(); return; }
+				if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + list.length) % list.length; mark(); return; }
+				if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(list[active]); return; }
+				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); return; }
+			}
+			if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (onSubmit) onSubmit(); }
+		});
+		$ta.on("input click", (e) => {
+			const ta = $ta[0];
+			const caret = ta.selectionStart;
+			const m = ta.value.slice(0, caret).match(/(^|\s)@([^\s@]{0,30})$/);
+			if (!m) { hide(); return; }
+			const q = m[2].toLowerCase();
+			const people = (this.meta && this.meta.people) || [];
+			list = people.filter((p) => !q || `${p.full_name} ${p.user} ${p.designation || ""}`.toLowerCase().includes(q)).slice(0, 8);
+			if (!list.length) { $dd.html('<div class="tqa-mempty">No one matches “' + tqEsc(m[2]) + '”</div>').removeClass("hidden"); list = []; }
+			else {
+				active = 0;
+				$dd.html(list.map((p, i) => {
+					const [bg, fg] = tqColor(p.user);
+					return `<div class="tqa-mi ${i === 0 ? "on" : ""}" data-i="${i}" role="option">
+						<span class="av" style="background:${bg};color:${fg}">${p.image ? `<img src="${tqEsc(p.image)}" alt="">` : tqEsc(tqInitials(p.full_name))}</span>
+						<span class="tx"><span class="nm">${tqEsc(p.full_name)}</span><span class="rl">${tqEsc([p.designation, p.user].filter(Boolean).join(" · "))}</span></span>
+					</div>`;
+				}).join("")).removeClass("hidden");
+			}
+			// place it under the caret, flipping above when there is no room
+			const c = this.caretXY(ta, caret);
+			const ddH = Math.min(260, $dd.outerHeight() || 200);
+			let top = ta.offsetTop + c.top + c.height + 6;
+			if (top + ddH > ta.offsetTop + ta.offsetHeight + 170) top = Math.max(0, ta.offsetTop + c.top - ddH - 4);
+			const left = Math.min(Math.max(0, ta.offsetLeft + c.left - 12), Math.max(0, ta.offsetLeft + ta.offsetWidth - 310));
+			$dd.css({ top, left });
+		});
+		$dd.on("mousedown", ".tqa-mi", (e) => { e.preventDefault(); pick(list[+$(e.currentTarget).data("i")]); });
+		$ta.on("blur", () => setTimeout(hide, 150));
+	}
+
+
+	/* ================================================================ */
+	/* WIZARD (new + edit)                                               */
+	/* ================================================================ */
+
+	defaultStart() {
+		const m = moment().add(1, "hour").startOf("hour");
+		if (m.hours() >= 18) return m.add(1, "day").hours(10);
+		if (m.hours() < 9) return m.hours(10);
+		return m;
+	}
+
+	/* ---- Task field meta (labels / required / hidden / options come from the Task doctype) ---- */
+	fdef(fn) { return ((this.meta && this.meta.fields) || {})[fn] || null; }
+	flabel(fn, fallback) { const f = this.fdef(fn); return (f && f.label) || fallback || fn; }
+	freq(fn) { const f = this.fdef(fn); return !!(f && f.reqd); }
+	fshow(fn) { const f = this.fdef(fn); return !f || !f.hidden; }
+	// step bar = every option of the Task Status field, in its order (Customize Form changes included)
+	statusFlow() {
+		const flow = this.fopts("status", ["Open", "Working", "Pending Review", "Overdue", "Template", "Completed", "Cancelled"]).filter(Boolean);
+		return flow.length ? flow : TQ_FLOW;
+	}
+	fopts(fn, fallback) { const f = this.fdef(fn); return f && Array.isArray(f.options) && f.options.length ? f.options : (fallback || []); }
+	// "<label> *" for a wizard field
+	wl(fn, fallback, force) {
+		const f = this.fdef(fn);
+		const star = force || this.freq(fn) ? ' <span class="tq-req-star">*</span>' : "";
+		const tip = f && f.description ? ` title="${tqEsc(f.description)}"` : "";
+		return `<span class="wl"${tip}>${tqEsc(this.flabel(fn, fallback))}${star}</span>`;
+	}
+
+	async show_wizard(editName) {
+		this.setPageTitle(editName ? `Edit ${editName}` : "New task");
+		this.$root.html(frappe.render_template("tasks", { view: "loading", icons: TQ_I, message: "Loading…" }));
+		this.$root.off("click.tqd").on("click.tqd", "[data-act='back']", () => frappe.set_route("tasks"));
+		const meta = await this.getMeta();
+		const start = this.defaultStart();
+		const w = {
+			edit: editName || null, step: this._wizardStep || 1,
+			type: meta.types.find((t) => t.toLowerCase().replace(/[^a-z0-9]/g, "") === "followup") || meta.types[0] || "", subject: "", description: "", priority: "Medium", department: "",
+			mode: "person", team: "", picked: [frappe.session.user],
+			start: tqLocalInput(start), end: tqLocalInput(start.clone().add(1, "hour")), dur: "1 hour",
+			reference: "", reference_to: "", products: [], productNames: {}, productInfo: {}, linked: null, search: "", origin: "",
+		};
+		this._wizardStep = null;
+		const prioDefault = (this.fdef("priority") || {}).default;
+		if (prioDefault) w.priority = prioDefault;
+		if (!this.fopts("priority", TQ_PRIOS_FALLBACK).includes(w.priority)) w.priority = this.fopts("priority", TQ_PRIOS_FALLBACK)[0] || "";
+		const deptDefault = (this.fdef("custom_department") || {}).default;
+		if (deptDefault) w.department = deptDefault;
+
+		if (editName) {
+			const r = await frappe.call({ method: TQ_API + "get_task_view", args: { task_name: editName } }).catch(() => null);
+			const t = r && r.message;
+			if (!t) { this.$root.find(".tq-loading").text("This task could not be loaded."); return; }
+			const win = tqWindow(t);
+			Object.assign(w, {
+				type: t.type || "", subject: t.subject || "", description: tqHtmlToText(t.description), priority: t.priority || w.priority,
+				department: t.custom_department || "", picked: (t.assignees || []).map((a) => a.user),
+				start: win.start ? tqLocalInput(win.startHasTime ? win.start : win.start.clone().hours(10)) : "",
+				end: win.end ? tqLocalInput(win.end) : "", dur: "",
+				reference: t.reference || "", reference_to: t.reference_to || "",
+				products: (t.product_list || []).map((p) => p.item_code), origin: `Editing ${t.name}`,
+			});
+			(t.product_list || []).forEach((p) => { w.productNames[p.item_code] = p.item_name; });
+			if (t.linked) w.linked = t.linked;
+		} else {
+			const ro = Object.assign({}, Object.fromEntries(new URLSearchParams(window.location.search)), frappe.route_options || {});
+			frappe.route_options = null;
+			if (ro.reference && ro.reference_to) { w.reference = ro.reference; w.reference_to = ro.reference_to; }
+			if (ro.subject) w.subject = ro.subject;
+			if (ro.type) w.type = ro.type;
+			if (ro.priority) w.priority = ro.priority;
+			if (ro.description) w.description = ro.description;
+		}
+		const dept = (meta.peopleMap[w.picked[0]] || {}).department;
+		if (w.picked.length > 1 && dept && w.picked.every((u) => (meta.peopleMap[u] || {}).department === dept)) {
+			w.mode = "team"; w.team = dept;
+		}
+		this.w = w;
+		this.drawWizard();
+		if (w.reference && w.reference_to) this.loadLinked(!editName);
+	}
+
+	drawWizard() {
+		const w = this.w;
+		const fromChip = w.origin || (w.reference_to ? `Opened from ${w.reference_to}` : "");
+		// layout lives in tasks.html (view "wizard")
+		this.$root.html(frappe.render_template("tasks", {
+			view: "wizard", icons: TQ_I, heading: w.edit ? "Edit task" : "New task", from_chip: fromChip ? tqEsc(fromChip) : "",
+		}));
+		this.bindWizard();
+		this.drawWizardStep();
+	}
+
+	drawWizardStep() {
+		const w = this.w;
+		const sub = (fns) => fns.filter((f) => this.fshow(f)).map((f) => this.flabel(f)).join(", ");
+		const SUBS = [["What", sub(["type", "subject", "priority"])], ["Who", this.flabel("custom_users", "Person or team")],
+			["When & link", sub(["exp_end_date", "reference", "products"])]];
+		this.$root.find("[data-el='wsteps']").html(SUBS.map(([label, sub], i) => {
+			const n = i + 1, cur = n === w.step, done = n < w.step;
+			return `<button type="button" class="tq-wstep ${cur ? "cur" : done ? "done" : ""}" data-wstep="${n}">
+				<span class="d">${done ? "✓" : n}</span><span><span class="t">${label}</span><span class="s">${sub}</span></span></button>`;
+		}).join(""));
+		this.$root.find("[data-act='wback']").text(w.step === 1 ? "Cancel" : "Back");
+		this.$root.find("[data-act='wnext']").text(w.step === 3 ? (w.edit ? "Save changes" : "Create task") : "Next");
+		const $b = this.$root.find("[data-el='wbody']");
+		if (w.step === 1) $b.html(this.step1HTML());
+		if (w.step === 2) { $b.html(this.step2HTML()); this.drawPeople(); }
+		if (w.step === 3) { $b.html(this.step3HTML()); this.mountLinkControls(); this.drawLinkedLists(); }
+		this.drawSummary();
+	}
+
+	step1HTML() {
+		const w = this.w, m = this.meta;
+		const types = !w.type || m.types.includes(w.type) ? m.types : m.types.concat([w.type]);
+		const prios = this.fopts("priority", TQ_PRIOS_FALLBACK);
+		const depts = this.fopts("custom_department", m.departments);
+		return `<div class="tq-wbody">
+			${this.fshow("type") ? `<div>${this.wl("type", "Task type")}
+				<div class="tq-chips">${types.map((t) => `<button type="button" class="tq-chip ${w.type === t ? "on" : ""}" data-wtype="${tqEsc(t)}">${tqEsc(t)}</button>`).join("")}</div></div>` : ""}
+			<label>${this.wl("subject", "Subject", true)}<input class="wi" data-wf="subject" value="${tqEsc(w.subject)}" maxlength="140" placeholder="What needs to be done?"></label>
+			${this.fshow("description") ? `<label>${this.wl("description", "Description")}<textarea class="wi" data-wf="description" placeholder="Details, context, what to bring…">${tqEsc(w.description)}</textarea></label>` : ""}
+			<div class="tq-w2">
+				${this.fshow("priority") ? `<div>${this.wl("priority", "Priority")}<div class="tq-seg lg tq-seg-fill">${prios.map((p) => `<button type="button" data-wprio="${tqEsc(p)}" class="${w.priority === p ? "on" : ""}">${tqEsc(__(p))}</button>`).join("")}</div></div>` : ""}
+				${this.fshow("custom_department") ? `<label>${this.wl("custom_department", "Department")}
+					<select class="wi" data-wf="department"><option value="">—</option>${depts.map((d) => `<option value="${tqEsc(d)}" ${w.department === d ? "selected" : ""}>${tqEsc(__(d))}</option>`).join("")}</select></label>` : ""}
+			</div>
+		</div>`;
+	}
+
+	step2HTML() {
+		const w = this.w, m = this.meta;
+		const teams = w.mode === "team" ? `<div class="tq-teams">${m.teams.map((t) => {
+			const on = w.team === t.name;
+			const faces = t.users.slice(0, 4).map((u) => { const p = m.peopleMap[u] || { full_name: u }; return tqAvatar(p.full_name, 22, u, p.image); }).join("");
+			return `<button type="button" class="tq-team ${on ? "on" : ""}" data-wteam="${tqEsc(t.name)}">
+				<span class="tq-team-top"><span class="tq-team-n">${tqEsc(t.name)}</span><span class="tq-tick ${on ? "on" : ""}">${on ? "✓" : ""}</span></span>
+				<span class="tq-team-ft"><span class="tq-faces">${faces}</span><span class="tq-muted">${t.users.length ? tqPlural(t.users.length, "person").replace("persons", "people") : "No one yet"}</span></span>
+			</button>`;
+		}).join("") || '<span class="tq-muted">No teams found. Set departments on Employee records to group people into teams.</span>'}</div>` : "";
+		return `<div class="tq-wbody tq-who">
+			<div class="tq-who-head">
+				<div class="tq-who-t">${this.wl("custom_users", "Assign to", true)}<span class="tq-muted" data-el="who-count"></span></div>
+				<div class="tq-seg lg">${[["person", "Person"], ["team", "Team"]].map(([id, l]) => `<button type="button" data-wmode="${id}" class="${w.mode === id ? "on" : ""}">${l}</button>`).join("")}</div>
+			</div>
+			<div class="tq-who-picked" data-el="picked"></div>
+			${teams}
+			<div class="tq-psearch">${TQ_I.search}<input type="text" data-wf="search" placeholder="Search by name, team or designation" value="${tqEsc(w.search)}" autocomplete="off">
+				<button type="button" class="tq-psearch-x" data-act="psearch-clear" style="${w.search ? "" : "display:none"}" aria-label="Clear search">×</button></div>
+			<div class="tq-people" data-el="people"></div>
+		</div>`;
+	}
+
+	drawPeople() {
+		const w = this.w, m = this.meta;
+		const q = (w.search || "").toLowerCase();
+		// header count + picked chips
+		this.$root.find("[data-el='who-count']").text(`${w.picked.length} selected · ${tqPlural(m.people.length, "person").replace("persons", "people")} in ${tqPlural(m.teams.length, "team")}`);
+		this.$root.find("[data-el='picked']").html(w.picked.length
+			? w.picked.map((u) => {
+				const p = m.peopleMap[u] || { full_name: u };
+				return `<span class="tq-pchip">${tqAvatar(p.full_name, 20, u, p.image)}<span>${tqEsc(p.full_name)}${u === frappe.session.user ? " (you)" : ""}</span><button type="button" data-wunpick="${tqEsc(u)}" aria-label="Remove ${tqEsc(p.full_name)}">×</button></span>`;
+			}).join("") + (w.picked.length > 1 ? '<button type="button" class="tq-pchip-clr" data-act="unpick-all">Clear</button>' : "")
+			: '<span class="tq-muted">No one selected yet. Pick people below.</span>');
+		const groups = {};
+		m.people.forEach((p) => {
+			if (q && !`${p.full_name} ${p.designation} ${p.department} ${p.user}`.toLowerCase().includes(q)) return;
+			const g = p.department || "Other";
+			(groups[g] = groups[g] || []).push(p);
+		});
+		const html = Object.keys(groups).sort((a, b) => (a === "Other") - (b === "Other") || a.localeCompare(b)).map((g) => {
+			const list = groups[g];
+			const allOn = list.every((p) => w.picked.includes(p.user));
+			const nOn = list.filter((p) => w.picked.includes(p.user)).length;
+			const rows = list.map((p) => {
+				const on = w.picked.includes(p.user);
+				return `<button type="button" class="tq-person ${on ? "on" : ""}" data-wperson="${tqEsc(p.user)}">
+					<span class="tq-tick ${on ? "on" : ""}">${on ? "✓" : ""}</span>${tqAvatar(p.full_name, 32, p.user, p.image)}
+					<span class="tq-person-b"><span class="nm">${tqEsc(p.full_name)}${p.user === frappe.session.user ? ' <span class="you">you</span>' : ""}</span>
+					<span class="ds">${tqEsc(p.designation || p.user)}</span></span>
+					</button>`;
+			}).join("");
+			return `<div class="tq-group-h"><span>${tqEsc(g)} <span class="c">${nOn ? `${nOn}/` : ""}${list.length}</span></span>
+				<button type="button" data-wgroup="${tqEsc(g)}">${allOn ? "Clear" : "Select all"}</button></div>${rows}`;
+		}).join("");
+		this._peopleGroups = groups;
+		this.$root.find("[data-el='people']").html(html || '<div class="tq-muted" style="padding:18px;text-align:center">No one matches your search.</div>');
+	}
+
+	step3HTML() {
+		const w = this.w, m = this.meta;
+		const refs = m.link_doctypes.includes(w.reference) || !w.reference ? m.link_doctypes : m.link_doctypes.concat([w.reference]);
+		return `<div class="tq-wbody">
+			<div class="tq-grid2">
+				<label>${this.wl("exp_start_date", "Start date & time", true)}<input type="datetime-local" class="wi" data-wf="start" value="${tqEsc(w.start)}"></label>
+				<label>${this.wl("exp_end_date", "End date & time", true)}<input type="datetime-local" class="wi" data-wf="end" value="${tqEsc(w.end)}"></label>
+			</div>
+			<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="tq-muted" style="margin-right:4px">Quick:</span>
+				${TQ_DURS.map(([l]) => `<button type="button" class="tq-chip sm ${w.dur === l ? "on" : ""}" data-wdur="${l}">${l}</button>`).join("")}</div>
+			${this.fshow("reference") ? `<div class="tq-grid2">
+				<label>${this.wl("reference", "Link to")}<select class="wi" data-wf="reference">
+					${refs.map((d) => `<option value="${tqEsc(d)}" ${w.reference === d ? "selected" : ""}>${tqEsc(d)}</option>`).join("")}
+					<option value="" ${!w.reference ? "selected" : ""}>Not linked</option></select></label>
+				<div>${this.wl("reference_to", "Record", !!w.reference)}<div class="tq-link" data-el="ref-ctl">${w.reference ? "" : `<input class="wi" disabled placeholder="Choose ${tqEsc(this.flabel("reference", "what to link to"))} first">`}</div></div>
+			</div>` : ""}
+			<div class="tq-grid2">
+				<div><span class="wl">Requirements on this record</span><div class="tq-boxlist" data-el="reqs"></div></div>
+				${this.fshow("products") ? `<div>${this.wl("products", "Products")}<div class="tq-boxlist" data-el="prods"></div>
+					<div class="tq-link" data-el="item-ctl" style="margin-top:8px"></div></div>` : ""}
+			</div>
+		</div>`;
+	}
+
+	mountLinkControls() {
+		const w = this.w;
+		const $ref = this.$root.find("[data-el='ref-ctl']");
+		if (w.reference) {
+			$ref.empty();
+			this.refCtl = frappe.ui.form.make_control({
+				parent: $ref,
+				df: {
+					fieldtype: "Link", fieldname: "reference_to", options: w.reference, placeholder: `Search ${w.reference}…`,
+					onchange: () => {
+						const v = this.refCtl.get_value() || "";
+						if (v === w.reference_to) return;
+						w.reference_to = v;
+						w.linked = null;
+						this.drawSummary();
+						if (v) this.loadLinked(true); else this.drawLinkedLists();
 					},
-					{ fieldtype: "HTML", fieldname: "value_wrapper" }
-				],
-				primary_action_label: __("Update"),
-				primary_action: () => {
-					const fieldname = d.get_value("fieldname");
-					if (!fieldname) {
-						frappe.msgprint(__("Please select a field"));
-						return;
-					}
-					if (!d.__value_control) {
-						frappe.msgprint(__("Please enter a value"));
-						return;
-					}
-
-					const value = d.__value_control.get_value();
-					d.hide();
-
-					frappe.call({
-						method: "frappe.client.set_value",
-						args: { doctype, name: taskName, fieldname, value },
-						callback: () => {
-							frappe.show_alert({ message: __("Task updated successfully"), indicator: "green" });
-							this.show_details(taskName);
-						}
-					});
-				}
-			});
-
-			d.show();
-			setTimeout(() => {
-				const closeBtn = d.get_close_btn();
-				if (!closeBtn || !closeBtn.length) return;
-				closeBtn.off("click.taskdialog").on("click.taskdialog", function () {
-					d.hide();
-				});
-			}, 50);
-		});
-	}
-
-	async openSpecificTaskEditDialog(taskName, fieldname) {
-		if (!taskName || !fieldname) return;
-
-		const doctype = "Task";
-		const isChildTableField = fieldname === "custom_users";
-
-		if (isChildTableField) {
-			let taskDoc;
-			try {
-				const docRes = await frappe.call({ method: "frappe.client.get", args: { doctype, name: taskName } });
-				taskDoc = docRes && docRes.message;
-			} catch (err) {
-				console.error("Failed to load Task for custom_users edit", err);
-			}
-			if (!taskDoc) return;
-
-			let userOptions = [];
-			try {
-				const usersResp = await frappe.call({ method: "renewal_module.custom_module.page.tasks.tasks.get_enabled_users" });
-				const users = usersResp?.message || [];
-				userOptions = users.map((u) => ({
-					label: u.full_name || u.name || u.email,
-					value: u.email || u.name,
-					description: u.name || ""
-				}));
-			} catch (err) {
-				console.warn("Failed to load users for custom_users", err);
-			}
-
-			const currentAssignees = Array.isArray(taskDoc.custom_users)
-				? taskDoc.custom_users.map((row) => row.user).filter(Boolean).join(", ")
-				: "";
-
-			const dialog = new frappe.ui.Dialog({
-				title: __("Edit Assign To"),
-				fields: [
-					{
-						label: __("Assign To"),
-						fieldname: "users",
-						fieldtype: "MultiSelect",
-						options: userOptions,
-						default: currentAssignees,
-						reqd: 1
-					}
-				],
-				primary_action_label: __("Update"),
-				primary_action: async () => {
-					const selected = dialog.get_value("users");
-					const users = this.normalize_assignees(selected);
-					if (!users.length) {
-						frappe.msgprint(__("Assign To is required."));
-						return;
-					}
-
-					dialog.hide();
-					taskDoc.custom_users = users.map((user) => ({ doctype: "Task Users", user }));
-
-					frappe.call({
-						method: "frappe.client.save",
-						args: { doc: taskDoc },
-						callback: () => {
-							frappe.show_alert({ message: __("Task assignees updated"), indicator: "green" });
-							this.show_details(taskName);
-						}
-					});
-				}
-			});
-
-			dialog.show();
-			setTimeout(() => {
-				const closeBtn = dialog.get_close_btn();
-				if (!closeBtn || !closeBtn.length) return;
-				closeBtn.off("click.taskassigneedialog").on("click.taskassigneedialog", function () {
-					dialog.hide();
-				});
-			}, 50);
-			return;
-		}
-
-		frappe.model.with_doctype(doctype, () => {
-			const df = frappe.meta.get_docfield(doctype, fieldname);
-			if (!df) {
-				frappe.msgprint(__("Field not found: {0}", [fieldname]));
-				return;
-			}
-
-			const dialog = new frappe.ui.Dialog({
-				title: __("Edit {0}", [df.label || fieldname]),
-				fields: [
-					{
-						label: df.label || fieldname,
-						fieldname: "value",
-						fieldtype: df.fieldtype || "Data",
-						options: df.options || "",
-						reqd: !!df.reqd
-					}
-				],
-				primary_action_label: __("Update"),
-				primary_action: () => {
-					const value = dialog.get_value("value");
-					if ((value === undefined || value === null || value === "") && df.reqd) {
-						frappe.msgprint(__("Value is required."));
-						return;
-					}
-					dialog.hide();
-					frappe.call({
-						method: "frappe.client.set_value",
-						args: { doctype, name: taskName, fieldname, value: value || "" },
-						callback: () => {
-							frappe.show_alert({ message: __("Successfully updated {0}", [df.label || fieldname]), indicator: "green" });
-							this.show_details(taskName);
-						}
-					});
-				}
-			});
-
-			frappe.call({
-				method: "frappe.client.get_value",
-				args: { doctype, filters: { name: taskName }, fieldname: [fieldname] },
-				callback: (r) => {
-					if (r && r.message) {
-						dialog.set_value("value", r.message[fieldname]);
-					}
-				}
-			});
-
-			dialog.show();
-			setTimeout(() => {
-				const closeBtn = dialog.get_close_btn();
-				if (!closeBtn || !closeBtn.length) return;
-				closeBtn.off("click.taskspecificdialog").on("click.taskspecificdialog", function () {
-					dialog.hide();
-				});
-			}, 50);
-		});
-	}
-
-	getTimelineIcon(type) {
-		const key = (type || "").toLowerCase();
-		const map = {
-			"comment": "fa-comment-dots",
-			"like": "fa-thumbs-up",
-			"communication": "fa-envelope-open-text",
-			"status change": "fa-arrows-rotate",
-			"created": "fa-star",
-			"assigned": "fa-user-check",
-			"assignment completed": "fa-check-double",
-			"attachment": "fa-paperclip",
-			"attachment removed": "fa-paperclip",
-			"workflow": "fa-diagram-project",
-			"label": "fa-tag",
-			"info": "fa-info-circle",
-			"shared": "fa-share-square",
-			"unshared": "fa-share-square",
-			"bot": "fa-robot",
-			"deleted": "fa-trash-can",
-			"updated": "fa-pen"
-		};
-		return map[key] || "fa-circle";
-	}
-
-	linkifyEmails(html, plainText) {
-		if (!html) return html;
-		const emailRegex = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-		if (!emailRegex.test(plainText || "")) return html;
-		const wrapper = document.createElement("div");
-		wrapper.innerHTML = html;
-		const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT, null);
-		const textNodes = [];
-		let node;
-		while ((node = walker.nextNode())) {
-			if (!node.nodeValue || !node.nodeValue.trim()) continue;
-			if (node.parentNode && node.parentNode.nodeName.toLowerCase() === "a") continue;
-			textNodes.push(node);
-		}
-
-		textNodes.forEach((tn) => {
-			const txt = tn.nodeValue;
-			let lastIndex = 0;
-			const frag = document.createDocumentFragment();
-			txt.replace(emailRegex, (match, offset) => {
-				if (offset > lastIndex) {
-					frag.appendChild(document.createTextNode(txt.slice(lastIndex, offset)));
-				}
-				const a = document.createElement("a");
-				a.href = `mailto:${match} `;
-				a.textContent = match;
-				frag.appendChild(a);
-				lastIndex = offset + match.length;
-				return match;
-			});
-			if (lastIndex < txt.length) frag.appendChild(document.createTextNode(txt.slice(lastIndex)));
-			tn.parentNode.replaceChild(frag, tn);
-		});
-
-		return wrapper.innerHTML;
-	}
-
-	isFullHtml(content) {
-		return /<html|<table|<body|<meta|<style|<head/i.test(content || "");
-	}
-
-	buildStyledContent(rawHtml) {
-		const injectedCSS = `
-		<style>
-			html, body {
-				font-family: 'intervariable', 'inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
-				color: #4c4c5c;
-			}
-			p, b, strong {
-				font-size: 14px;
-				color: #4c4c5c;
-			}
-			b {
-				font-weight: 600;
-			}
-			table { border-collapse: collapse; width: 100%; }
-			td, th { border: 1px solid #e5e7eb; padding: 8px; }
-		</style>`;
-		return injectedCSS + (rawHtml || "");
-	}
-
-	loadTaskActivityTimeline(taskName) {
-		const me = this;
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_task_activity",
-			args: { task_name: taskName },
-			callback: function (res) {
-				const container = $("#task-activity-timeline");
-				if (!container.length) return;
-
-				const activities = res.message || [];
-				let html = "";
-
-				if (activities.length) {
-					activities.forEach((act) => {
-						let descriptionContent = act.is_html
-							? (act.description || "")
-							: frappe.utils.escape_html(act.description || "");
-
-						let descriptionHtml = "";
-
-						if (me.isFullHtml(descriptionContent)) {
-							// full HTML/email — inject a style into the srcdoc so iframe has our CSS
-							const iframeId = "task-email-frame-" + (Math.random().toString(36).substr(2, 9));
-							const styled = me.buildStyledContent(descriptionContent);
-							descriptionHtml = `
-								<div class="scrollable-description text-muted iframe-wrapper">
-									<iframe id="${iframeId}" class="email-iframe" sandbox="allow-popups allow-scripts"></iframe>
-								</div>
-								<script>
-								(function(){
-									const ifr = document.getElementById("${iframeId}");
-									if (!ifr) return;
-									ifr.srcdoc = ${JSON.stringify(styled)};
-									ifr.onload = function () {
-										try {
-											const doc = ifr.contentDocument || ifr.contentWindow.document;
-											const height = Math.min(doc.body.scrollHeight + 10, 400);
-											ifr.style.height = height + "px";
-										} catch (e) {
-											// cross-origin or other issues — leave default height
-										}
-									};
-								})();
-								<\/script>
-							`;
-						} else {
-							// plain/html fragment — inject the same style at the start of the fragment
-							const styledFragment = me.buildStyledContent(descriptionContent);
-							descriptionHtml = `
-								<div class="scrollable-description text-muted">
-									${styledFragment}
-								</div>
-							`;
-						}
-
-						// ensure any plaintext email addresses are converted into links
-						try {
-							const plainText = $("<div>").html(descriptionHtml).text();
-							descriptionHtml = me.linkifyEmails(descriptionHtml, plainText);
-						} catch (e) {
-							// ignore if jQuery isn't available or other errors
-						}
-
-						html += `
-							<div class="timeline-item d-block d-md-flex align-items-stretch w-100">
-								<div class="timeline-time pe-3 text-muted mb-1 mb-md-0">${act.timestamp || ""}</div>
-								<div class="timeline-dot bg-${act.color || "secondary"} mx-md-2 my-1 my-md-0 d-none d-md-flex align-items-center justify-content-center">
-									<i class="fa ${me.getTimelineIcon(act.type)} text-white"></i>
-								</div>
-								<div class="timeline-content frappe-card ps-md-3 pb-4 mb-1 ml-1">
-									<span class="mb-1 fs-sm text-muted">${act.title || ""}</span>
-									${descriptionHtml}
-									<span class="text-primary fs-sm d-block mt-2">By ${act.by || ""}</span>
-								</div>
-							</div>`;
-					});
-				} else {
-					html = `<p class="text-muted text-center">No activity found for this task.</p>`;
-				}
-
-				container.html(html);
-			}
-		});
-	}
-
-	bindTaskCommentEvents(taskName) {
-		const me = this;
-		const $commentBtn = $("#task-add-comment-btn");
-
-		if ($commentBtn.length === 0) return;
-
-		$commentBtn.off("click").on("click", function () {
-			const $editor = $("#task-new-comment-input");
-			const html = ($editor.html() || "").trim();
-			const plain = $("<div>").html(html).text().trim();
-
-			if (!plain) {
-				frappe.msgprint("Please enter a comment.");
-				return;
-			}
-
-			const finalHtml = me.linkifyEmails(html, plain);
-
-			frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.add_task_comment",
-				args: {
-					task_name: taskName,
-					content: finalHtml
 				},
-				callback: function (r) {
-					if (!r.exc) {
-						frappe.show_alert({ message: "Comment added", indicator: "green" });
-						$("#task-new-comment-input").html("<p><br></p>");
-						me.loadTaskActivityTimeline(taskName);
-						hideMentionDropdown();
-					}
-				}
+				render_input: true,
 			});
+			this.refCtl.set_value(w.reference_to || "");
+		}
+		this.mountItemSearch(this.$root.find("[data-el='item-ctl']"), w, () => { this.drawLinkedLists(); this.drawSummary(); });
+	}
+
+	// product picker: item name, item code, tenure, HSN (no item description)
+	mountItemSearch($host, w, onChange) {
+		$host = $host.empty();
+		if (!$host.length) return;
+		const $box = $(`<div class="tq-isearch">${TQ_I.search}
+			<input type="text" autocomplete="off" placeholder="+ Add to ${tqEsc(this.flabel("products", "Products"))}: search item name, code or HSN">
+			<div class="tq-imenu" role="listbox"></div></div>`).appendTo($host);
+		const $in = $box.find("input"), $menu = $box.find(".tq-imenu");
+		let items = [], hi = 0, req = 0, t;
+		const draw = () => {
+			$menu.html(items.length ? items.map((it, i) => {
+				const added = w.products.includes(it.item_code);
+				return `<div class="tq-iopt ${i === hi ? "hi" : ""} ${added ? "added" : ""}" data-i="${i}" role="option">
+					<div class="nm">${tqEsc(it.item_name)}${added ? ' <span class="ok">✓ added</span>' : ""}</div>
+					${this.itemMetaHTML(it)}</div>`;
+			}).join("") : '<div class="tq-iempty">No items found</div>');
+		};
+		const search = async (q) => {
+			const my = ++req;
+			$menu.addClass("open").html('<div class="tq-iempty">Searching…</div>');
+			const r = await frappe.call({ method: TQ_API + "search_task_items", args: { txt: q || "", limit: 20 } }).catch(() => null);
+			if (my !== req) return;
+			items = (r && r.message) || [];
+			items.forEach((it) => { w.productInfo[it.item_code] = it; w.productNames[it.item_code] = it.item_name; });
+			hi = 0;
+			draw();
+		};
+		const pick = (it) => {
+			if (!it) return;
+			if (!w.products.includes(it.item_code)) w.products.push(it.item_code);
+			w.productInfo[it.item_code] = it;
+			w.productNames[it.item_code] = it.item_name;
+			$in.val("");
+			$menu.removeClass("open");
+			if (onChange) onChange();
+		};
+		$in.on("focus", () => search($in.val().trim()));
+		$in.on("input", () => { clearTimeout(t); t = setTimeout(() => search($in.val().trim()), 250); });
+		$in.on("keydown", (e) => {
+			if (!$menu.hasClass("open")) return;
+			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				e.preventDefault();
+				hi = Math.max(0, Math.min(items.length - 1, hi + (e.key === "ArrowDown" ? 1 : -1)));
+				draw();
+				const el = $menu.find(".hi")[0];
+				if (el) el.scrollIntoView({ block: "nearest" });
+			} else if (e.key === "Enter") { e.preventDefault(); pick(items[hi]); }
+			else if (e.key === "Escape") $menu.removeClass("open");
 		});
+		$menu.on("mousedown", ".tq-iopt", (e) => { e.preventDefault(); pick(items[+$(e.currentTarget).data("i")]); });
+		$in.on("blur", () => setTimeout(() => $menu.removeClass("open"), 120));
+	}
 
-		(function setCommentAvatar() {
-			const fullName = (frappe.session && (frappe.session.user_fullname || frappe.session.user)) || "User";
-			const initials = fullName.trim().split(/\s+/).map((s) => s[0] || "").join("").toUpperCase().slice(0, 2) || "U";
-			const $frame = $(".comment-section .avatar-frame");
-			const $name = $("#task-comment-user-name");
-			if ($frame.length) {
-				$frame.attr("title", fullName).text(initials);
-				$frame.closest(".avatar").attr("title", fullName);
-			}
-			if ($name.length) {
-				$name.text(fullName);
-				$name.attr("title", fullName);
-			}
-		})();
+	itemMetaHTML(it) {
+		const bits = [`<span class="code">${tqEsc(it.item_code)}</span>`];
+		bits.push(`<span>Tenure: <b>${tqEsc(it.tenure || "—")}</b></span>`);
+		bits.push(`<span>HSN: <b>${tqEsc(it.hsn || "—")}</b></span>`);
+		return `<div class="mt">${bits.join('<span class="sep">·</span>')}</div>`;
+	}
 
-		(function bindPlaceholderToggle() {
-			const $editor = $("#task-new-comment-input");
-			const toggle = () => {
-				const text = ($editor.text() || "").trim();
-				if (text) {
-					$editor.removeClass("ql-blank");
-				} else {
-					$editor.addClass("ql-blank");
-				}
-			};
-			["input", "keyup", "paste", "blur", "change"].forEach((evt) => {
-				$editor.off(`${evt}.placeholder`).on(`${evt}.placeholder`, toggle);
-			});
-			toggle();
-		})();
+	// fetch code / tenure / HSN for products shown in step 3 that we have no details for yet
+	async loadProductInfo() {
+		const w = this.w;
+		const all = [...new Set([...((w.linked && w.linked.products) || []).map((p) => p.item_code), ...w.products])];
+		const need = all.filter((c) => c && !w.productInfo[c]);
+		if (!need.length) return;
+		const r = await frappe.call({ method: TQ_API + "search_task_items", args: { names: JSON.stringify(need) } }).catch(() => null);
+		if (this.w !== w) return;
+		((r && r.message) || []).forEach((it) => { w.productInfo[it.item_code] = it; w.productNames[it.item_code] = it.item_name; });
+		need.forEach((c) => { if (!w.productInfo[c]) w.productInfo[c] = { item_code: c, item_name: w.productNames[c] || c, tenure: "", hsn: "" }; });
+		if (w.step === 3) this.drawLinkedLists();
+	}
 
-		// ============================================
-		// MENTIONS AUTOCOMPLETE SYSTEM
-		// ============================================
-
-		let _mention_users = [];
-		frappe.call({
-			method: "renewal_module.custom_module.page.tasks.tasks.get_enabled_users",
-			callback: (r) => {
-				_mention_users = (r.message || [])
-					.map((u) => ({
-						email: u.email || u.name,
-						name: u.full_name || u.name
-					}))
-					.filter((u) => !!u.email);
-			}
+	async loadLinked(autoPickProducts) {
+		const w = this.w;
+		if (!w.reference || !w.reference_to) return;
+		const r = await frappe.call({ method: TQ_API + "get_linked_record_info", args: { reference: w.reference, reference_to: w.reference_to } }).catch(() => null);
+		if (!r || this.w !== w) return;
+		w.linked = r.message || null;
+		((w.linked && w.linked.products) || []).forEach((p) => {
+			w.productNames[p.item_code] = p.item_name || p.item_code;
+			if (autoPickProducts && !w.products.includes(p.item_code)) w.products.push(p.item_code);
 		});
+		const title = w.linked && (w.linked.title || w.linked.customer);
+		if (!w.edit && title) this.$root.find("[data-el='from']").text(`Opened from ${w.reference_to} · ${title}`);
+		if (w.step === 3) this.drawLinkedLists();
+		this.drawSummary();
+	}
 
-		const $mentionDropdown = $(
-			'<div id="task-mention-dropdown" class="mention-dropdown d-none card shadow-sm" style="position:absolute;z-index:10000;min-width:220px;max-height:220px;overflow:auto;padding:4px;"></div>'
+	drawLinkedLists() {
+		const w = this.w;
+		this.loadProductInfo();
+		const reqs = (w.linked && w.linked.requirements) || [];
+		this.$root.find("[data-el='reqs']").html(reqs.length
+			? reqs.map((r, i) => `<div class="tq-check-row" style="cursor:default"><span class="tq-req-n" style="width:20px;height:20px;border-radius:6px;font-size:11px">${i + 1}</span>${tqEsc(String(r.requirement || "").split("\n")[0])}${r.met ? ' <span style="color:#047857;font-size:11px">· met</span>' : ""}</div>`).join("")
+			: `<div class="tq-muted" style="padding:9px 0">${w.reference_to ? "This record has no requirements." : "Link a record to see its requirements."}</div>`);
+		const all = [...new Set([...((w.linked && w.linked.products) || []).map((p) => p.item_code), ...w.products])];
+		this.$root.find("[data-el='prods']").html(all.length
+			? all.map((code) => {
+				const on = w.products.includes(code);
+				const info = w.productInfo[code];
+				return `<button type="button" class="tq-check-row tq-prow" data-wprod="${tqEsc(code)}"><span class="tq-tick ${on ? "on" : ""}">${on ? "✓" : ""}</span>
+					<span class="tq-prow-b"><span class="nm">${tqEsc(w.productNames[code] || code)}</span>${info ? this.itemMetaHTML(info) : `<div class="mt"><span class="code">${tqEsc(code)}</span></div>`}</span></button>`;
+			}).join("")
+			: '<div class="tq-muted" style="padding:9px 0">No products yet.</div>');
+	}
+
+	drawSummary() {
+		const w = this.w, m = this.meta;
+		const names = w.picked.map((u) => (m.peopleMap[u] || {}).full_name || u);
+		const who = names.length ? (w.mode === "team" && w.team ? `${w.team} team · ` : "") + names.join(", ") : "No one yet";
+		const s = w.start ? moment(w.start) : null, e = w.end ? moment(w.end) : null;
+		let when = "—";
+		if (s && e) when = e.isSame(s, "day") ? `${s.format("DD MMM")} · ${s.format("HH:mm")} – ${e.format("HH:mm")}` : `${s.format("DD MMM HH:mm")} – ${e.format("DD MMM HH:mm")}`;
+		else if (s) when = s.format("DD MMM HH:mm");
+		const reqN = ((w.linked && w.linked.requirements) || []).length;
+		const kv = (k, v) => `<div class="tq-kv"><span>${tqEsc(k)}</span><b style="text-align:right">${tqEsc(v)}</b></div>`;
+		this.$root.find("[data-el='summary']").html(
+			(this.fshow("type") ? kv(this.flabel("type", "Type"), w.type || "—") : "")
+			+ kv(this.flabel("subject", "Subject"), w.subject || "—")
+			+ (this.fshow("priority") ? kv(this.flabel("priority", "Priority"), w.priority ? __(w.priority) : "—") : "")
+			+ (this.fshow("custom_department") && w.department ? kv(this.flabel("custom_department", "Department"), __(w.department)) : "")
+			+ kv(this.flabel("custom_users", "Assigned"), who)
+			+ kv("When", when)
+			+ (this.fshow("reference") ? kv(this.flabel("reference", "Linked to"), w.reference_to ? `${w.reference} · ${w.reference_to}` : "Not linked") : "")
+			+ kv("Covers", `${tqPlural(reqN, "requirement")}, ${tqPlural(w.products.length, "product")}`),
 		);
-		$(document.body).append($mentionDropdown);
+	}
 
-		function hideMentionDropdown() {
-			$mentionDropdown.addClass("d-none").empty();
-		}
-
-		function positionDropdown(rect) {
-			if (!rect) return hideMentionDropdown();
-			const scrollTop = $(window).scrollTop() || 0;
-			$mentionDropdown.css({
-				top: (rect.bottom + scrollTop) + "px",
-				left: rect.left + "px"
-			}).removeClass("d-none");
-		}
-
-		function getCaretCharacterOffsetWithin(element) {
-			let caretOffset = 0;
-			const sel = window.getSelection();
-			if (sel.rangeCount > 0) {
-				const range = sel.getRangeAt(0);
-				const preRange = range.cloneRange();
-				preRange.selectNodeContents(element);
-				preRange.setEnd(range.endContainer, range.endOffset);
-				caretOffset = preRange.toString().length;
-			}
-			return caretOffset;
-		}
-
-		function createRangeFromCharacterOffsets(root, start, end) {
-			const nodeIterator = document.createNodeIterator(root, NodeFilter.SHOW_TEXT, null);
-			let currentNode;
-			let count = 0;
-			let range = null;
-			while ((currentNode = nodeIterator.nextNode())) {
-				const nextCount = count + currentNode.textContent.length;
-				if (start >= count && start <= nextCount) {
-					const rangeStart = { node: currentNode, offset: start - count };
-					if (end >= count && end <= nextCount) {
-						const rangeEnd = { node: currentNode, offset: end - count };
-						range = document.createRange();
-						range.setStart(rangeStart.node, rangeStart.offset);
-						range.setEnd(rangeEnd.node, rangeEnd.offset);
-						return range;
-					} else {
-						const rangeEndNode = (function () {
-							const it2 = document.createNodeIterator(root, NodeFilter.SHOW_TEXT, null);
-							let cur2;
-							let c2 = 0;
-							while ((cur2 = it2.nextNode())) {
-								const nc = c2 + cur2.textContent.length;
-								if (end <= nc) return { node: cur2, offset: end - c2 };
-								c2 = nc;
-							}
-							return null;
-						})();
-						if (rangeEndNode) {
-							range = document.createRange();
-							range.setStart(rangeStart.node, rangeStart.offset);
-							range.setEnd(rangeEndNode.node, rangeEndNode.offset);
-							return range;
-						}
-					}
-				}
-				count = nextCount;
-			}
-			return null;
-		}
-
-		function getMentionQuery($editor) {
-			const caret = getCaretCharacterOffsetWithin($editor[0]);
-			const text = $editor.text();
-			const lastAt = text.lastIndexOf("@", caret - 1);
-			if (lastAt === -1) return null;
-			if (lastAt > 0 && /\S@\S/.test(text.substring(lastAt - 1, lastAt + 2))) return null;
-			const query = text.substring(lastAt + 1, caret);
-			if (/\s/.test(query)) return null;
-			return { start: lastAt, end: caret, query };
-		}
-
-		let mentionSelectionIndex = -1;
-		const $editor = $("#task-new-comment-input");
-
-		$editor.on("keyup paste input", function () {
-			const mention = getMentionQuery($editor);
-			if (!mention) return hideMentionDropdown();
-			const q = (mention.query || "").toLowerCase();
-			const matches = _mention_users.filter((u) =>
-				(u.email && u.email.toLowerCase().includes(q)) || (u.name && u.name.toLowerCase().includes(q))
-			);
-			if (!matches.length) return hideMentionDropdown();
-
-			let rect = null;
-			try {
-				const sel = window.getSelection();
-				if (sel.rangeCount) {
-					const r = sel.getRangeAt(0).cloneRange();
-					r.collapse(false);
-					const clientRects = r.getClientRects();
-					rect = clientRects[clientRects.length - 1] || r.getBoundingClientRect();
-				}
-			} catch (err) {
-				console.warn("task mention rect failed", err);
-			}
-			positionDropdown(rect);
-
-			$mentionDropdown.empty();
-			matches.slice(0, 10).forEach((m, idx) => {
-				const $item = $(`<div class="mention-item p-1" data-idx="${idx}" data-email="${frappe.utils.escape_html(m.email)}" style="cursor:pointer;border-radius:4px;padding:6px;font-size:13px;">${frappe.utils.escape_html(m.name)}</div>`);
-				$item.on("mousedown touchstart", function (ev) {
-					ev.preventDefault();
-					$(this).attr("data-start", mention.start).attr("data-end", mention.end);
-					const start = parseInt($(this).attr("data-start"), 10);
-					const end = parseInt($(this).attr("data-end"), 10);
-					insertMentionAtRange(start, end, m);
-					hideMentionDropdown();
-				});
-				$mentionDropdown.append($item);
-			});
-			mentionSelectionIndex = -1;
+	bindWizard() {
+		const $r = this.$root;
+		const w = this.w;
+		$r.off("click.tqd input.tqd change.tqd");
+		const leave = () => (w.edit ? frappe.set_route("tasks", w.edit) : frappe.set_route("tasks"));
+		$r.on("click.tqd", "[data-act='cancel']", leave);
+		$r.on("click.tqd", "[data-act='wback']", () => { if (w.step === 1) leave(); else { w.step -= 1; this.drawWizardStep(); } });
+		$r.on("click.tqd", "[data-act='wnext']", () => {
+			if (!this.validateStep(w.step)) return;
+			if (w.step < 3) { w.step += 1; this.drawWizardStep(); } else this.saveWizard();
 		});
-
-		$editor.on("keydown", function (e) {
-			if ($mentionDropdown.hasClass("d-none")) return;
-			const items = $mentionDropdown.children();
-			if (!items.length) return;
-			if (e.key === "ArrowDown") {
-				e.preventDefault();
-				mentionSelectionIndex = Math.min(mentionSelectionIndex + 1, items.length - 1);
-				items.removeClass("active");
-				$(items.get(mentionSelectionIndex)).addClass("active");
+		$r.on("click.tqd", "[data-wstep]", (e) => {
+			const target = Number($(e.currentTarget).data("wstep"));
+			for (let s = w.step; s < target; s++) if (!this.validateStep(s)) return;
+			w.step = target;
+			this.drawWizardStep();
+		});
+		$r.on("click.tqd", "[data-wtype]", (e) => { w.type = $(e.currentTarget).data("wtype"); $r.find("[data-wtype]").removeClass("on"); $(e.currentTarget).addClass("on"); this.drawSummary(); });
+		$r.on("click.tqd", "[data-wprio]", (e) => { w.priority = $(e.currentTarget).data("wprio"); $r.find("[data-wprio]").removeClass("on"); $(e.currentTarget).addClass("on"); this.drawSummary(); });
+		$r.on("click.tqd", "[data-wmode]", (e) => { w.mode = $(e.currentTarget).data("wmode"); if (w.mode === "person") w.team = ""; this.drawWizardStep(); });
+		$r.on("click.tqd", "[data-wteam]", (e) => {
+			const name = String($(e.currentTarget).data("wteam"));
+			const team = this.meta.teams.find((t) => t.name === name);
+			w.team = name;
+			w.picked = team ? team.users.slice() : [];
+			$r.find("[data-wteam]").removeClass("on").find(".tq-tick").removeClass("on").text("");
+			$(e.currentTarget).addClass("on").find(".tq-tick").addClass("on").text("✓");
+			this.drawPeople();
+			this.drawSummary();
+		});
+		$r.on("click.tqd", "[data-wperson]", (e) => {
+			const u = String($(e.currentTarget).data("wperson"));
+			w.picked = w.picked.includes(u) ? w.picked.filter((x) => x !== u) : w.picked.concat(u);
+			this.drawPeople();
+			this.drawSummary();
+		});
+		$r.on("click.tqd", "[data-wunpick]", (e) => {
+			const u = String($(e.currentTarget).data("wunpick"));
+			w.picked = w.picked.filter((x) => x !== u);
+			this.drawPeople();
+			this.drawSummary();
+		});
+		$r.on("click.tqd", "[data-act='unpick-all']", () => { w.picked = []; w.team = ""; $r.find("[data-wteam]").removeClass("on").find(".tq-tick").removeClass("on").text(""); this.drawPeople(); this.drawSummary(); });
+		$r.on("click.tqd", "[data-wgroup]", (e) => {
+			const list = ((this._peopleGroups || {})[String($(e.currentTarget).data("wgroup"))] || []).map((p) => p.user);
+			const allOn = list.every((u) => w.picked.includes(u));
+			w.picked = allOn ? w.picked.filter((u) => !list.includes(u)) : [...new Set(w.picked.concat(list))];
+			this.drawPeople();
+			this.drawSummary();
+		});
+		$r.on("click.tqd", "[data-act='psearch-clear']", () => {
+			w.search = "";
+			$r.find("[data-wf='search']").val("").trigger("focus");
+			$r.find("[data-act='psearch-clear']").hide();
+			this.drawPeople();
+		});
+		$r.on("click.tqd", "[data-wprod]", (e) => {
+			const c = String($(e.currentTarget).data("wprod"));
+			w.products = w.products.includes(c) ? w.products.filter((x) => x !== c) : w.products.concat(c);
+			this.drawLinkedLists();
+			this.drawSummary();
+		});
+		$r.on("click.tqd", "[data-wdur]", (e) => {
+			const label = $(e.currentTarget).data("wdur");
+			const mins = (TQ_DURS.find((d) => d[0] === label) || [])[1];
+			let s = w.start ? moment(w.start) : this.defaultStart();
+			if (label === "Full day") s = s.clone().hours(9).minutes(0);
+			w.start = tqLocalInput(s);
+			w.end = tqLocalInput(s.clone().add(mins, "minutes"));
+			w.dur = label;
+			$r.find("[data-wf='start']").val(w.start);
+			$r.find("[data-wf='end']").val(w.end);
+			$r.find("[data-wdur]").removeClass("on");
+			$(e.currentTarget).addClass("on");
+			this.drawSummary();
+		});
+		$r.on("input.tqd change.tqd", "[data-wf]", (e) => {
+			const f = $(e.currentTarget).data("wf");
+			const v = e.target.value;
+			if (f === "reference") {
+				if (e.type !== "change" || v === w.reference) return;
+				w.reference = v; w.reference_to = ""; w.linked = null;
+				this.$root.find("[data-el='ref-ctl']").html(v ? "" : `<input class="wi" disabled placeholder="Choose ${tqEsc(this.flabel("reference", "what to link to"))} first">`);
+				this.mountLinkControls();
+				this.drawLinkedLists();
+				this.drawSummary();
 				return;
 			}
-			if (e.key === "ArrowUp") {
-				e.preventDefault();
-				mentionSelectionIndex = Math.max(mentionSelectionIndex - 1, 0);
-				items.removeClass("active");
-				$(items.get(mentionSelectionIndex)).addClass("active");
+			if (f === "start") {
+				// keep the same duration when start moves
+				if (e.type !== "change" || v === w.start) return;
+				const dur = w.start && w.end ? moment(w.end).diff(moment(w.start), "minutes") : 60;
+				w.start = v;
+				if (v && dur > 0) { w.end = tqLocalInput(moment(v).add(dur, "minutes")); $r.find("[data-wf='end']").val(w.end); }
+				this.drawSummary();
 				return;
 			}
-			if (e.key === "Enter") {
-				if (mentionSelectionIndex >= 0 && mentionSelectionIndex < items.length) {
-					e.preventDefault();
-					$(items.get(mentionSelectionIndex)).trigger("mousedown");
-				}
-			}
-			if (e.key === "Escape") {
-				hideMentionDropdown();
-			}
-		});
-
-		$(document).off("mousedown.taskmention").on("mousedown.taskmention", function (e) {
-			if (!$(e.target).closest("#task-mention-dropdown, #task-new-comment-input").length) hideMentionDropdown();
-		});
-
-		function insertMentionAtRange(start, end, user) {
-			const editor = $editor[0];
-			const range = createRangeFromCharacterOffsets(editor, start, end);
-			if (!range) return;
-			const mentionEmail = user.email || user.name || "";
-			const mentionName = user.name || mentionEmail;
-			const a = document.createElement("a");
-			a.href = mentionEmail ? `mailto:${mentionEmail} ` : "#";
-			a.textContent = `@${mentionName} `;
-			a.setAttribute("data-id", mentionEmail);
-			a.setAttribute("class", "mention");
-			a.setAttribute("data-mention-email", mentionEmail);
-			range.deleteContents();
-			range.insertNode(a);
-			range.setStartAfter(a);
-			range.setEndAfter(a);
-			range.collapse(false);
-
-			try {
-				const sel = window.getSelection();
-				sel.removeAllRanges();
-				sel.addRange(range);
-			} catch (err) {
-				console.warn("task mention range select failed", err);
-			}
-
-			$editor.trigger("input");
-		}
-	}
-
-	bindTaskEmailHandler(taskName) {
-		const me = this;
-		const $emailBtn = $("#task-email-send");
-
-		if ($emailBtn.length === 0) return;
-
-		$emailBtn.off("click").on("click", async function (e) {
-			e.preventDefault();
-
-			const normalizeEmails = (items) => {
-				const map = new Map();
-				(items || []).forEach((email) => {
-					if (!email) return;
-					const value = String(email).trim();
-					if (!value) return;
-					const key = value.toLowerCase();
-					if (!map.has(key)) map.set(key, value);
-				});
-				return Array.from(map.values());
-			};
-
-			const getCurrentUserEmailSignature = async () => {
-				try {
-					const response = await frappe.db.get_value("User", frappe.session.user, "email_signature");
-					return String(response?.message?.email_signature || "").trim();
-				} catch (err) {
-					console.warn("Unable to fetch current user email signature", err);
-					return "";
-				}
-			};
-
-			const readMultiSelect = (dialog, fieldname) => {
-				const value = dialog.get_value(fieldname);
-				if (Array.isArray(value)) {
-					return value
-						.map((item) => (item && typeof item === "object")
-							? (item.value || item.email || item.name || item.label || "")
-							: item)
-						.filter(Boolean);
-				}
-				if (typeof value === "string") {
-					return value.split(",").map((item) => item.trim()).filter(Boolean);
-				}
-				return [];
-			};
-
-			const task = await frappe.db.get_doc("Task", taskName);
-
-			let enabledUsers = [];
-			try {
-				const usersRes = await frappe.call({
-					method: "renewal_module.custom_module.page.tasks.tasks.get_enabled_users",
-					silent: true
-				});
-				enabledUsers = Array.isArray(usersRes?.message) ? usersRes.message : [];
-			} catch (err) {
-				console.warn("Failed to load enabled users for email options", err);
-			}
-
-			const enabledUserEmailMap = new Map();
-			enabledUsers.forEach((u) => {
-				const keyName = (u?.name || "").trim().toLowerCase();
-				const email = (u?.email || u?.name || "").trim();
-				if (!email) return;
-				enabledUserEmailMap.set(email.toLowerCase(), email);
-				if (keyName) enabledUserEmailMap.set(keyName, email);
-			});
-
-			let taskEmails = [];
-			if (task.owner) taskEmails.push(task.owner);
-			if (task.assigned_to) taskEmails.push(task.assigned_to);
-			if (task.completed_by) taskEmails.push(task.completed_by);
-
-			try {
-				const assignedUsers = JSON.parse(task._assign || "[]");
-				if (Array.isArray(assignedUsers)) taskEmails = [...taskEmails, ...assignedUsers];
-			} catch (e2) {
-				// Ignore malformed assignment payload.
-			}
-
-			taskEmails = taskEmails.map((value) => {
-				const key = String(value || "").trim().toLowerCase();
-				return enabledUserEmailMap.get(key) || value;
-			});
-			taskEmails = normalizeEmails(taskEmails);
-
-			const systemUserEmails = normalizeEmails(
-				enabledUsers.map((u) => (u?.email || u?.name || "").trim()).filter(Boolean)
-			);
-			const recipientOptions = normalizeEmails([...taskEmails, ...systemUserEmails]);
-			const userEmailSignature = await getCurrentUserEmailSignature();
-			const defaultMessageContent = userEmailSignature
-				? `${"<p><br></p>".repeat(5)}${userEmailSignature}`
-				: "";
-
-			const emailDialog = new frappe.ui.Dialog({
-				title: __("Send Email"),
-				fields: [
-					{
-						label: __("TO"),
-						fieldname: "recipients",
-						fieldtype: "MultiSelect",
-						reqd: 1,
-						options: recipientOptions,
-						default: taskEmails,
-						description: __("Select one or more recipients")
-					},
-					{
-						fieldtype: "HTML",
-						fieldname: "cc_bcc_links",
-						options: `
-								<div style="margin-top:-10px; font-size:12px;">
-									<a href="#" class="add-cc">${__("Add CC")}</a> |
-									<a href="#" class="add-bcc">${__("Add BCC")}</a>
-								</div>
-						`
-					},
-					{
-						label: __("CC"),
-						fieldname: "cc",
-						fieldtype: "MultiSelect",
-						options: recipientOptions
-					},
-					{
-						label: __("BCC"),
-						fieldname: "bcc",
-						fieldtype: "MultiSelect",
-						options: recipientOptions,
-						hidden: 1
-					},
-					{
-						label: __("Subject"),
-						fieldname: "subject",
-						fieldtype: "Data",
-						reqd: 1,
-						default: `Task: ${task.name} `
-					},
-					{
-						label: __("Message"),
-						fieldname: "content",
-						fieldtype: "TextEditor",
-						reqd: 1,
-						default: defaultMessageContent
-					},
-					{
-						fieldtype: "Section Break",
-						label: __("Attachments")
-					},
-					{
-						fieldtype: "HTML",
-						fieldname: "attachments_list",
-						options: `< div id = "task-email-attachments-list" class="text-muted small" > ${__("No attachments")}</div > `
-					},
-					{
-						label: __("Add Attachments"),
-						fieldname: "add_attachments_btn",
-						fieldtype: "Button"
-					},
-					{
-						label: __("Send me a copy"),
-						fieldname: "send_me_a_copy",
-						fieldtype: "Check",
-						default: 1
-					}
-				],
-				primary_action_label: __("Send"),
-				primary_action: function (values) {
-					const recipientsList = readMultiSelect(emailDialog, "recipients");
-					const ccList = readMultiSelect(emailDialog, "cc");
-					const bccList = readMultiSelect(emailDialog, "bcc");
-
-					if (!recipientsList.length || !values.subject || !values.content) {
-						frappe.msgprint(__("Please fill in all required fields."));
-						return;
-					}
-
-					let attachments = Array.isArray(emailDialog.__attachments) ? emailDialog.__attachments : [];
-
-					frappe.call({
-						method: "renewal_module.custom_module.page.tasks.tasks.send_task_email",
-						args: {
-							task_name: taskName,
-							recipients: recipientsList.join(", "),
-							cc: ccList.join(", "),
-							bcc: bccList.join(", "),
-							subject: values.subject,
-							content: values.content,
-							attachments: attachments,
-							send_me_a_copy: values.send_me_a_copy || 0
-						},
-						freeze_message: __("Sending email..."),
-						callback: function (r) {
-							if (!r.exc) {
-								frappe.show_alert({ message: __("Email sent successfully"), indicator: "green" });
-								emailDialog.hide();
-								me.loadTaskActivityTimeline(taskName);
-							} else {
-								frappe.msgprint(__("Failed to send email."));
-							}
-						}
-					});
-				}
-			});
-
-			emailDialog.__attachments = [];
-			const getAttachmentsList = () => emailDialog.get_field("attachments_list")?.$wrapper.find("#task-email-attachments-list");
-
-			function renderAttachmentList() {
-				const $list = getAttachmentsList();
-				if (!$list || !$list.length) return;
-				const items = emailDialog.__attachments || [];
-				if (!items.length) {
-					$list.html(__("No attachments"));
-					return;
-				}
-				const html = items.map((att, idx) => {
-					const name = att.file_name || att.file_url || att.name || `File ${idx + 1} `;
-					return `< div class="d-flex align-items-center gap-1 mb-1" >
-						<i class="fa fa-paperclip text-muted"></i>
-						<span class="text-truncate" title="${frappe.utils.escape_html(name)}">${frappe.utils.escape_html(name)}</span>
-						<a href="#" data-idx="${idx}" class="text-danger remove-att" title="${__("Remove")}" >& times;</a >
-					</div > `;
-				}).join("");
-				$list.html(html);
-			}
-
-			const addBtn = emailDialog.get_field("add_attachments_btn");
-			if (addBtn) {
-				addBtn.$input.off("click.addatt").on("click.addatt", () => {
-					new frappe.ui.FileUploader({
-						allow_multiple: true,
-						on_success(file) {
-							emailDialog.__attachments.push({
-								file_url: file.file_url,
-								file_name: file.file_name || file.name || null
-							});
-							renderAttachmentList();
-						}
-					});
-				});
-			}
-
-			emailDialog.get_field("attachments_list").$wrapper.off("click.removeatt").on("click.removeatt", "a.remove-att", function (ev) {
-				ev.preventDefault();
-				const idx = Number($(this).data("idx"));
-				if (Number.isInteger(idx) && emailDialog.__attachments[idx]) {
-					emailDialog.__attachments.splice(idx, 1);
-					renderAttachmentList();
-				}
-			});
-
-			renderAttachmentList();
-			emailDialog.show();
-
-			emailDialog.$wrapper.find(".add-cc").on("click", function (ev) {
-				ev.preventDefault();
-				const ccField = emailDialog.get_field("cc");
-				ccField.df.hidden = 0;
-				ccField.refresh();
-				$(this).hide();
-			});
-
-			emailDialog.$wrapper.find(".add-bcc").on("click", function (ev) {
-				ev.preventDefault();
-				const bccField = emailDialog.get_field("bcc");
-				bccField.df.hidden = 0;
-				bccField.refresh();
-				$(this).hide();
-			});
-
-			setTimeout(() => {
-				const closeBtn = emailDialog.get_close_btn();
-				if (!closeBtn || !closeBtn.length) {
-					return;
-				}
-				closeBtn.off("click.task_email_dialog").on("click.task_email_dialog", function () {
-					emailDialog.hide();
-				});
-			}, 50);
-
-			$(document).off("click.taskmsgprintclose").on("click.taskmsgprintclose", ".msgprint-dialog .btn-modal-close, .msgprint-dialog .modal-header .close", function (ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-
-				if (frappe.msg_dialog && frappe.msg_dialog.hide) {
-					frappe.msg_dialog.hide();
-					return;
-				}
-
-				const $dialog = $(this).closest(".msgprint-dialog");
-				$dialog.remove();
-				$(".modal-backdrop").remove();
-			});
+			w[f] = v;
+			if (f === "end") { w.dur = ""; $r.find("[data-wdur]").removeClass("on"); }
+			if (f === "search") { $r.find("[data-act='psearch-clear']").toggle(!!v); this.drawPeople(); }
+			else this.drawSummary();
 		});
 	}
 
-	formatRelDate(dateString) {
-		if (!dateString) return "";
-		const modifiedDate = new Date(dateString);
-		const now = new Date();
-		const diffMs = now - modifiedDate;
-		const seconds = Math.floor(diffMs / 1000);
-		const minutes = Math.floor(seconds / 60);
-		const hours = Math.floor(minutes / 60);
-		const days = Math.floor(hours / 24);
-		if (days > 0) return `${days}d ago`;
-		if (hours > 0) return `${hours}h ago`;
-		if (minutes > 0) return `${minutes}m ago`;
-		return "Just now";
-	}
-
-	normalize_assignees(value) {
-		const result = [];
-
-		if (Array.isArray(value)) {
-			value.forEach((item) => {
-				if (!item) return;
-				if (typeof item === "string") {
-					result.push(item.trim());
-					return;
-				}
-				if (typeof item === "object") {
-					const picked = item.user || item.value || item.name || item.email || "";
-					if (picked) result.push(String(picked).trim());
-				}
-			});
-		}
-
-		if (!Array.isArray(value) && typeof value === "string") {
-			value.split(",").forEach((item) => {
-				const v = item.trim();
-				if (v) result.push(v);
-			});
-		}
-
-		const unique = Array.from(new Set(result.filter(Boolean)));
-		if (!unique.length && frappe.session && frappe.session.user) {
-			unique.push(frappe.session.user);
-		}
-		return unique;
-	}
-
-	// ===================== NEW FORM VIEW =====================
-	show_new() {
-		$(".task-list-view").addClass("d-none");
-		$(".task-details-view").addClass("d-none");
-		$(".new-tasks").removeClass("d-none");
-		this.setPageTitle("New Task");
-		this.setActiveSidebar();
-		this._newTaskCurrentStep = 1;
-		this.render_new_task_form();
-		this.gotoNewTaskWizardStep(1);
-		this.bind_new_task_form_events();
-	}
-
-	render_new_task_form() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const formContainer = wrapper.querySelector(".new-tasks-content");
-		if (!formContainer) return;
-
-		formContainer.innerHTML = `
-			<div class="new-task-wrap">
-				<div class="new-task-wizard-bar">
-					<div class="new-task-wizard-step is-active" data-step="1">
-						<div class="new-task-wizard-circle">1</div>
-						<div class="new-task-wizard-label">Task Info</div>
-					</div>
-					<div class="new-task-wizard-connector"></div>
-					<div class="new-task-wizard-step" data-step="2">
-						<div class="new-task-wizard-circle">2</div>
-						<div class="new-task-wizard-label">Schedule</div>
-					</div>
-					<div class="new-task-wizard-connector"></div>
-					<div class="new-task-wizard-step" data-step="3">
-						<div class="new-task-wizard-circle">3</div>
-						<div class="new-task-wizard-label">Assignees &amp; Details</div>
-					</div>
-				</div>
-
-				<div class="new-task-wizard-panel" data-panel="1">
-					<div class="new-task-card">
-						<div class="new-task-row one-col">
-							<div class="new-task-field"><div id="task-subject-field"></div></div>
-						</div>
-						<div class="new-task-row two-col">
-							<div class="new-task-field"><div id="task-status-field"></div></div>
-							<div class="new-task-field"><div id="task-priority-field"></div></div>
-						</div>
-					</div>
-				</div>
-
-				<div class="new-task-wizard-panel d-none" data-panel="2">
-					<div class="new-task-card">
-						<div class="new-task-row two-col">
-							<div class="new-task-field"><div id="task-exp-start-field"></div></div>
-							<div class="new-task-field"><div id="task-exp-end-field"></div></div>
-						</div>
-					</div>
-				</div>
-
-				<div class="new-task-wizard-panel d-none" data-panel="3">
-					<div class="new-task-card">
-						<div class="new-task-row one-col">
-							<div class="new-task-field"><div id="task-assignees-field"></div></div>
-						</div>
-					</div>
-					<div class="new-task-card">
-						<div class="new-task-row one-col">
-							<div class="new-task-field"><div id="task-description-field"></div></div>
-						</div>
-					</div>
-				</div>
-
-				<div class="new-task-wizard-footer">
-					<button type="button" class="btn btn-light new-task-wizard-nav" id="task-cancel-btn">Cancel</button>
-					<div class="d-flex gap-2">
-						<button type="button" class="btn btn-light new-task-wizard-nav d-none" id="task-back-btn">Back</button>
-						<button type="button" class="btn btn-primary1 new-task-wizard-nav" id="task-next-btn">Next</button>
-						<button type="button" class="btn btn-primary1 new-task-wizard-nav d-none" id="task-create-btn">Save Task</button>
-					</div>
-				</div>
-			</div>
-		`;
-	}
-
-	gotoNewTaskWizardStep(step) {
-		this._newTaskCurrentStep = step;
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const formContainer = wrapper.querySelector(".new-tasks-content");
-		if (!formContainer) return;
-
-		formContainer.querySelectorAll(".new-task-wizard-step").forEach(el => {
-			const s = parseInt(el.dataset.step);
-			el.classList.remove("is-active", "is-done");
-			if (s === step) el.classList.add("is-active");
-			else if (s < step) el.classList.add("is-done");
-		});
-
-		formContainer.querySelectorAll(".new-task-wizard-connector").forEach((el, i) => {
-			el.classList.toggle("is-done", i + 1 < step);
-		});
-
-		formContainer.querySelectorAll(".new-task-wizard-panel").forEach(el => {
-			const p = parseInt(el.dataset.panel);
-			el.classList.toggle("d-none", p !== step);
-		});
-
-		const backBtn = formContainer.querySelector("#task-back-btn");
-		const nextBtn = formContainer.querySelector("#task-next-btn");
-		const saveBtn = formContainer.querySelector("#task-create-btn");
-		if (backBtn) backBtn.classList.toggle("d-none", step === 1);
-		if (nextBtn) nextBtn.classList.toggle("d-none", step === 3);
-		if (saveBtn) saveBtn.classList.toggle("d-none", step !== 3);
-	}
-
-	validateNewTaskWizardStep(step, controls) {
-		const { subjectControl, startDateControl, endDateControl, assigneesControl, normalize_assignees } = controls;
-		if (step === 1) {
-			const subject = (subjectControl.get_value() || "").trim();
-			if (!subject) {
-				frappe.msgprint(__("Subject is required."));
-				return false;
-			}
-		}
-		if (step === 2) {
-			const exp_end_date = endDateControl.get_value();
-			const exp_start_date = startDateControl.get_value();
-			if (!exp_end_date) {
-				frappe.msgprint(__("Expected End Date is required."));
-				return false;
-			}
-			if (exp_start_date && exp_end_date < exp_start_date) {
-				frappe.msgprint(__("Expected End Date cannot be before Expected Start Date."));
-				return false;
+	validateStep(step) {
+		const w = this.w;
+		const need = (fn) => { frappe.show_alert({ message: __("{0} is required", [this.flabel(fn)]), indicator: "red" }); return false; };
+		// mandatory fields as set on the Task doctype
+		const filled = {
+			type: () => !!w.type, subject: () => !!(w.subject || "").trim(), description: () => !!(w.description || "").trim(),
+			priority: () => !!w.priority, custom_department: () => !!w.department, custom_users: () => w.picked.length > 0,
+			reference: () => !!w.reference, reference_to: () => !w.reference || !!w.reference_to, products: () => w.products.length > 0,
+		};
+		const STEP_FIELDS = { 1: ["type", "subject", "description", "priority", "custom_department"], 2: ["custom_users"], 3: ["reference", "reference_to", "products"] };
+		for (const fn of STEP_FIELDS[step] || []) {
+			const must = fn === "subject" || fn === "custom_users" || (this.freq(fn) && this.fshow(fn));
+			if (must && !filled[fn]()) {
+				if (fn === "subject" && w.step === 1) this.$root.find("[data-wf='subject']").trigger("focus");
+				return need(fn);
 			}
 		}
 		if (step === 3) {
-			const raw = assigneesControl.get_value();
-			const users = normalize_assignees(raw);
-			if (!users.length) {
-				frappe.msgprint(__("Assign To is required."));
-				return false;
-			}
+			if (!w.start) return need("exp_start_date");
+			if (!w.end) return need("exp_end_date");
+			if (!moment(w.end).isAfter(moment(w.start))) { frappe.show_alert({ message: __("End must be after start"), indicator: "red" }); return false; }
+			if (w.reference && !w.reference_to) { frappe.show_alert({ message: __("Choose the {0} for {1}, or pick Not linked", [this.flabel("reference_to"), w.reference]), indicator: "red" }); return false; }
 		}
 		return true;
 	}
 
-	async bind_new_task_form_events() {
-		const wrapper = this.page.wrapper[0] || this.page.wrapper;
-		const formContainer = wrapper.querySelector(".new-tasks-content");
-		if (!formContainer) return;
-
-		function normalize_assignees(value) {
-			const result = [];
-			if (Array.isArray(value)) {
-				value.forEach((item) => {
-					if (!item) return;
-					if (typeof item === "string") { result.push(item.trim()); return; }
-					if (typeof item === "object") {
-						const picked = item.user || item.value || item.name || item.email || "";
-						if (picked) result.push(String(picked).trim());
-					}
-				});
-			}
-			if (!Array.isArray(value) && typeof value === "string") {
-				value.split(",").forEach((item) => { const v = item.trim(); if (v) result.push(v); });
-			}
-			const unique = Array.from(new Set(result.filter(Boolean)));
-			if (!unique.length && frappe.session && frappe.session.user) unique.push(frappe.session.user);
-			return unique;
-		}
-
-		const subjectControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-subject-field"),
-			df: { fieldtype: "Data", label: "Subject", reqd: 1 },
-			render_input: true
-		});
-
-		const statusControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-status-field"),
-			df: {
-				fieldtype: "Select",
-				label: "Status",
-				options: ["Open", "Working", "Pending Review", "Overdue", "Completed", "Cancelled"].join("\n")
-			},
-			render_input: true
-		});
-
-		const priorityControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-priority-field"),
-			df: {
-				fieldtype: "Select",
-				label: "Priority",
-				options: ["Low", "Medium", "High", "Urgent"].join("\n")
-			},
-			render_input: true
-		});
-
-		const startDateControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-exp-start-field"),
-			df: { fieldtype: "Date", label: "Expected Start Date" },
-			render_input: true
-		});
-
-		const endDateControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-exp-end-field"),
-			df: { fieldtype: "Datetime", label: "Expected End Date", reqd: 1 },
-			render_input: true
-		});
-
-		// await frappe.model.with_doctype("Task Users");
-		// const assigneesControl = frappe.ui.form.make_control({
-		// 	parent: formContainer.querySelector("#task-assignees-field"),
-		// 	df: { fieldtype: "Table MultiSelect", label: "Assign To", name: "custom_users", options: "Task Users" },
-		// 	render_input: true
-		// });
-
-		let userOptions = [];
-		try {
-			const res = await frappe.call({
-				method: "renewal_module.custom_module.page.tasks.tasks.get_enabled_users",
-				silent: true
-			});
-			const users = res?.message || [];
-			userOptions = users.map((u) => ({
-				label: u.full_name || u.name || u.email,
-				value: u.email || u.name,
-				description: u.name || ""
-			}));
-		} catch (err) {
-			console.warn("Failed to load participant options", err);
-		}
-
-		const assigneesControl = frappe.ui.form.make_control({
-			df: {
-				fieldtype: "MultiSelect",
-				label: "Assign To",
-				fieldname: "custom_users",
-				options: userOptions
-			},
-			parent: formContainer.querySelector("#task-assignees-field"),
-			render_input: true
-
-		});
-
-		const descriptionControl = frappe.ui.form.make_control({
-			parent: formContainer.querySelector("#task-description-field"),
-			df: { fieldtype: "Text Editor", label: "Description" },
-			render_input: true
-		});
-
-		statusControl.set_value("Open");
-		priorityControl.set_value("Medium");
-		if (frappe.session && frappe.session.user) {
-			try { assigneesControl.set_value([frappe.session.user]); } catch (e) { /* ignore */ }
-		}
-
-		const controls = {
-			subjectControl,
-			statusControl,
-			priorityControl,
-			startDateControl,
-			endDateControl,
-			assigneesControl,
-			descriptionControl,
-			normalize_assignees
+	async saveWizard() {
+		const w = this.w;
+		const fmt = (v) => moment(v).format("YYYY-MM-DD HH:mm:ss");
+		const data = {
+			subject: w.subject.trim(), description: tqTextToHtml(w.description), type: w.type, priority: w.priority,
+			department: w.department, users: w.picked, start: fmt(w.start), end: fmt(w.end),
+			reference: w.reference || null, reference_to: w.reference ? w.reference_to : null, products: w.products,
 		};
-
-		const cancelBtn = formContainer.querySelector("#task-cancel-btn");
-		const backBtn = formContainer.querySelector("#task-back-btn");
-		const nextBtn = formContainer.querySelector("#task-next-btn");
-		const saveBtn = formContainer.querySelector("#task-create-btn");
-
-		$(cancelBtn).off("click.newTask").on("click.newTask", () => {
-			frappe.set_route("tasks");
-		});
-
-		$(backBtn).off("click.newTask").on("click.newTask", () => {
-			if (this._newTaskCurrentStep > 1) {
-				this.gotoNewTaskWizardStep(this._newTaskCurrentStep - 1);
-			}
-		});
-
-		$(nextBtn).off("click.newTask").on("click.newTask", () => {
-			if (!this.validateNewTaskWizardStep(this._newTaskCurrentStep, controls)) return;
-			if (this._newTaskCurrentStep < 3) {
-				this.gotoNewTaskWizardStep(this._newTaskCurrentStep + 1);
-			}
-		});
-
-		formContainer.querySelectorAll(".new-task-wizard-step").forEach(el => {
-			$(el).off("click.newTask").on("click.newTask", () => {
-				const targetStep = parseInt(el.dataset.step);
-				if (targetStep < this._newTaskCurrentStep) {
-					this.gotoNewTaskWizardStep(targetStep);
-				} else if (targetStep > this._newTaskCurrentStep) {
-					let valid = true;
-					for (let s = this._newTaskCurrentStep; s < targetStep; s++) {
-						if (!this.validateNewTaskWizardStep(s, controls)) { valid = false; break; }
-					}
-					if (valid) this.gotoNewTaskWizardStep(targetStep);
-				}
+		const $btn = this.$root.find("[data-act='wnext']").prop("disabled", true);
+		try {
+			const r = await frappe.call({
+				method: TQ_API + "save_task", args: { data: JSON.stringify(data), task_name: w.edit || null },
+				freeze: true, freeze_message: w.edit ? __("Saving task…") : __("Creating task…"),
 			});
-		});
-
-		$(saveBtn).off("click.newTask").on("click.newTask", async () => {
-			if (!this.validateNewTaskWizardStep(3, controls)) return;
-
-			const subject = (subjectControl.get_value() || "").trim();
-			const status = statusControl.get_value() || "Open";
-			const priority = priorityControl.get_value() || "Medium";
-			const exp_start_date = startDateControl.get_value() || null;
-			const exp_end_date = endDateControl.get_value() || null;
-			const description = descriptionControl.get_value() || "";
-			const raw_custom_users = assigneesControl.get_value();
-			const custom_users = normalize_assignees(raw_custom_users);
-
-			try {
-				const r = await frappe.call({
-					method: "frappe.client.insert",
-					args: {
-						doc: {
-							doctype: "Task",
-							subject,
-							status,
-							priority,
-							exp_start_date,
-							exp_end_date,
-							custom_users: custom_users.map((user) => ({ doctype: "Task Users", user })),
-							description
-						}
-					},
-					freeze: true,
-					freeze_message: __("Creating Task...")
-				});
-
-				if (r && r.message && r.message.name) {
-					frappe.show_alert({ message: __("Task Created"), indicator: "green" });
-					frappe.set_route("tasks", r.message.name);
-				}
-			} catch (err) {
-				console.error("New Task creation failed:", err);
-				frappe.msgprint(__("Unable to create task. Please try again."));
+			const name = r.message && r.message.name;
+			if (name) {
+				if (!w.edit && data.type && !this.meta.types.includes(data.type)) this.meta.types.push(data.type);
+				frappe.show_alert({ message: w.edit ? __("Task saved") : __("Task {0} created", [name]), indicator: "green" });
+				frappe.set_route("tasks", name);
 			}
-		});
+		} catch (e) {
+			$btn.prop("disabled", false);
+		}
 	}
 }
-
-frappe.tasks_page_template = {
-	body: `
-		<div class="wrapper tasks-wrapper">
-			<div class="task-list-view">
-				<div class="row mb-3">
-					<div class="col-12">
-						<div class="page-title-head d-flex align-items-center justify-content-between p-2">
-							<div>
-								<h3 class="page-title">Tasks</h3>
-							</div>
-							<nav>
-								<ol class="breadcrumb">
-									<li class="breadcrumb-item"><a href="javascript:voild(0);">Activity</a></li>
-									<li class="breadcrumb-item active">Tasks</li>
-								</ol>
-							</nav>
-						</div>
-					</div>
-				</div>
-
-				<div class="controls-wrapper mb-2">
-					<div class="controls">
-						<div class="left-controls">
-							<select class="control-select" data-task-filter="status">
-								<option value="">All Status</option>
-								<option value="Open">Open</option>
-								<option value="Working">Working</option>
-								<option value="Pending Review">Pending Review</option>
-								<option value="Overdue">Overdue</option>
-								<option value="Completed">Completed</option>
-								<option value="Cancelled">Cancelled</option>
-							</select>
-							<input type="text" data-task-filter="ID" placeholder="Search ID..." class="form-control">
-						</div>
-						<div class="right-controls">
-							<div class="btn-group filter-actions">
-								<button class="btn btn-default btn-sm filter-button" title="Filters">
-									<svg class="es-icon es-line icon-sm"><use href="#es-line-filter"></use></svg>
-									<span class="button-label">Filters</span>
-								</button>
-								<button class="btn btn-default btn-sm filter-x-button" title="Clear filters">
-									<svg class="es-icon es-line icon-sm"><use href="#es-small-close"></use></svg>
-								</button>
-							</div>
-							<button class="btn btn-primary1 rounded-pill px-4" id="new-task-btn"><i class="fa fa-plus me-1"></i> New Task</button>
-							<div class="dropdown d-none" id="task-actions-dropdown">
-								<button class="btn btn-outline-secondary rounded-pill px-4 dropdown-toggle" data-bs-toggle="dropdown">Actions</button>
-								<ul class="dropdown-menu shadow">
-									<li><a class="dropdown-item" href="#" data-task-action="set_completed">Mark as Completed</a></li>
-									<li><a class="dropdown-item text-danger" href="#" data-task-action="delete">Delete Selected</a></li>
-								</ul>
-							</div>
-						</div>
-					</div>
-				</div>
-
-				<div class="table-container shadow-sm">
-					<table class="tasks-table">
-						<thead>
-							<tr>
-								<th><input class="form-check-input" type="checkbox" id="selectAllTasks"></th>
-								<th>ID</th>
-								<th>Subject</th>
-								<th>Status</th>
-								<th>Priority</th>
-								<th>Start Date</th>
-								<th>End Date</th>
-								<th class="text-center" id="task-count-header" title="0 of 0">
-									<span id="task-visible-count">0</span> of <span id="task-total-count">0</span>
-								</th>
-							</tr>
-						</thead>
-						<tbody></tbody>
-					</table>
-				</div>
-
-				<div class="d-flex justify-content-between align-items-center mt-2">
-					<div class="list-paging-area d-flex justify-content-between align-items-center w-100">
-						<div class="p-2">
-							<div class="btn-group">
-								<button type="button" class="btn btn-default1 btn-light btn-sm task-btn-paging" data-value="20">20</button>
-								<button type="button" class="btn btn-default1 btn-light btn-sm task-btn-paging" data-value="100">100</button>
-								<button type="button" class="btn btn-default1 btn-light btn-sm task-btn-paging" data-value="500">500</button>
-								<button type="button" class="btn btn-default1 btn-light btn-sm task-btn-paging" data-value="1500">1500</button>
-							</div>
-						</div>
-						<div class="p-2">
-							<button class="btn btn-default1 btn-light task-btn-more btn-sm">Load More</button>
-						</div>
-					</div>
-				</div>
-			</div>
-
-			<div class="task-details-view d-none">
-				<div class="row">
-					<div class="col-12">
-						<div class="d-flex align-items-center justify-content-between">
-							<div class="d-flex align-items-center">
-								<h3 class="page-title">Task Details</h3>
-							</div>
-							<nav>
-								<ol class="breadcrumb">
-									<li class="breadcrumb-item"><a href="/app/tasks">Tasks</a></li>
-									<li class="breadcrumb-item active">Details</li>
-								</ol>
-							</nav>
-						</div>
-					</div>
-				</div>
-				<div class="row mb-2">
-					<div class="col-12">
-						<div class="task-meta">
-							<div class="task-title">
-								<span id="task-detail-name" class="task-id"></span>
-								<span class="separator">-</span>
-								<span id="task-detail-status" class="badge badge-sm rounded-pill"></span>
-							</div>
-
-							<div class="d-flex align-items-center justify-content-between gap-2 mt-2">
-								<div id="task-detail-priority" class="btn btn-default2"></div>
-								<div id="edit-task-details-btn" class="btn btn-default2 btn-light contact-info-action-btn d-flex align-items-center">
-									<i class="fa fa-pencil me-1"></i>Edit
-								</div>
-								<div class="dropdown" id="task-details-actions-dropdown">
-									<button class="btn btn-default2 btn-navblue btn-sm dropdown-toggle"
-											type="button" data-bs-toggle="dropdown">
-										Actions
-									</button>
-									
-									<ul class="dropdown-menu dropdown-menu-end">
-										<li><a class="dropdown-item" href="#" data-task-action="set_open">Set as Open</a></li>
-										<li><a class="dropdown-item" href="#" data-task-action="set_working">Set as Working</a></li>
-										<li><a class="dropdown-item" href="#" data-task-action="set_completed">Set as Completed</a></li>
-										<li><a class="dropdown-item" href="#" data-task-action="set_cancelled">Set as Cancelled</a></li>
-										<li><hr class="dropdown-divider"></li>
-										<li><a class="dropdown-item text-danger" href="#" data-task-action="delete">Delete</a></li>
-									</ul>
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-				<div class="task-details-view-content"></div>
-			</div>
-
-			<div class="new-tasks d-none">
-				<div class="row mb-4">
-					<div class="col-12">
-						<div class="d-flex align-items-center justify-content-between">
-							<div class="d-flex align-items-center">
-								<button class="btn btn-light rounded-circle p-2 me-3" onclick="frappe.set_route('tasks')">
-									<i class="fa fa-arrow-left"></i>
-								</button>
-								<h3 class="page-title">New Task</h3>
-							</div>
-							<nav>
-								<ol class="breadcrumb">
-									<li class="breadcrumb-item"><a href="/app/tasks">Tasks</a></li>
-									<li class="breadcrumb-item active">New</li>
-								</ol>
-							</nav>
-						</div>
-					</div>
-				</div>
-				<div class="new-tasks-content"></div>
-			</div>
-
-			<footer class="footer mt-5 py-3 text-center">
-				<span class="text-muted small">© 2026 64 Network Security Pvt Ltd. All rights reserved.</span>
-			</footer>
-		</div >
-	`
-};

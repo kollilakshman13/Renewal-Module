@@ -1,0 +1,65 @@
+<!-- renewal_module/custom_module/page/saleiq_access_levels/saleiq_access_levels.html -->
+<!-- Page layout only. The JS fills the document table, the checker and the popup. Do not use single quotes in this file. -->
+<div class="al-wrap">
+    <div class="al-head">
+        <div class="al-head-text">
+            <div class="al-crumb">Settings › Access levels</div>
+            <h2 class="al-title">Access levels</h2>
+            <p class="al-sub">Decides <b>which records</b> each person sees, on top of their role. Turn it on per
+                document, choose what new records start as, and test any person against any record.</p>
+        </div>
+    </div>
+
+    <section class="al-card al-how">
+        <div class="al-h">How a person gets to see a record <span class="al-hint">1 and 2 must both pass; then any one
+                of 3 to 6 is enough</span></div>
+        <div class="al-steps">
+            <div class="al-step"><span class="al-num">1</span><span><b>Role allows the document</b><small>Role
+                        permissions: Records All or Own. None = never. Own = only their own records.</small></span>
+            </div>
+            <div class="al-step"><span class="al-num">2</span><span><b>Brand</b><small>If the person has brands set, any
+                        item must be one of them.</small></span></div>
+            <div class="al-step"><span class="al-num">3</span><span><b>Own record</b><small>They created it, or it is
+                        assigned to them.</small></span></div>
+            <div class="al-step"><span class="al-num">4</span><span><b>Their people</b><small>The owner reports to them
+                        (any level). Managers see Private too.</small></span></div>
+            <div class="al-step"><span class="al-num">5</span><span><b>Team</b><small>Record is set to Team and they are
+                        in one of its teams.</small></span></div>
+            <div class="al-step"><span class="al-num">6</span><span><b>Global or shared</b><small>Record is Global, or
+                        shared with them directly.</small></span></div>
+        </div>
+    </section>
+
+    <section class="al-card al-docs">
+        <div class="al-docs-head">
+            <div class="al-h" style="margin:0">Per document <span class="al-hint">each change is saved at once</span>
+            </div>
+            <span class="al-spacer"></span>
+            <button type="button" class="al-b al-b-soft al-b-sm al-open-add">+ Add document</button>
+        </div>
+        <div class="al-scroll">
+            <div class="al-table">
+                <div class="al-empty">Loading…</div>
+            </div>
+        </div>
+        <div class="al-notes">
+            <div class="al-note"><b>Access engine off</b> = the document works as today (only Role permissions). Turn it
+                on one document at a time and test with the checker below.</div>
+            <div class="al-note"><b>Add fields</b> adds <b>Visibility</b> (Private / Team / Global) and <b>Teams</b> in
+                an Access section at the end of the form. Existing records get the start-as value.</div>
+            <div class="al-note">The engine only decides what the checker shows for now. Lists and forms follow it once
+                the hooks are switched on (the last step).</div>
+        </div>
+    </section>
+
+    <section class="al-card al-checker">
+        <div class="al-h">Check access <span class="al-hint">why can (or cannot) this person see this record?</span>
+        </div>
+        <div class="al-check-row"></div>
+        <div class="al-result"></div>
+    </section>
+
+    <div class="al-modal-bg">
+        <div class="al-modal" role="dialog" aria-modal="true" aria-label="Add document"></div>
+    </div>
+</div>

@@ -1,0 +1,256 @@
+<div class="apprv3-wrap" id="apprv3-root">
+    <!-- ======================================================== -->
+    <!-- 1. MAIN LIST VIEW                                        -->
+    <!-- ======================================================== -->
+    <main class="apprv3-view-pane apprv3-list-pane" id="apprv3-list-pane">
+        <!-- List header: only on the list, the detail view has its own -->
+        <header class="apprv3-header">
+            <div class="apprv3-header-left">
+                <div class="apprv3-logo-badge">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M9 11l3 3l8 -8"></path>
+                        <path d="M20 12v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h9"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="apprv3-title">Approval Requests</h1>
+                    <p class="apprv3-subtitle">Approvals <span class="sep">/</span> Requests</p>
+                </div>
+            </div>
+
+            <div class="apprv3-header-right">
+                <button type="button" class="apprv3-refresh-btn" id="apprv3-btn-refresh" title="Refresh">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0 -2.3 6.3"></path><path d="M20 4v7h-7"></path></svg>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Filter & Table Card -->
+        <div class="apprv3-table-card">
+        <!-- Category & Status Tabs Bar -->
+        <div class="apprv3-subnav">
+            <div class="apprv3-category-tabs" id="apprv3-category-tabs">
+                <button type="button" class="apprv3-cat-tab is-active" data-cat="All" style="--cat-color: #1d2b86;">
+                    <span class="apprv3-cat-dot" style="background:#1d2b86;"></span>
+                    <span class="apprv3-cat-label">All</span>
+                    <span class="apprv3-cat-count" id="count-cat-all">0</span>
+                </button>
+                <button type="button" class="apprv3-cat-tab" data-cat="PT" style="--cat-color: #2f4de0;">
+                    <span class="apprv3-cat-dot" style="background:#2f4de0;"></span>
+                    <span class="apprv3-cat-label">Payment terms</span>
+                    <span class="apprv3-cat-count" id="count-cat-pt">0</span>
+                </button>
+                <button type="button" class="apprv3-cat-tab" data-cat="ORC" style="--cat-color: #0d9488;">
+                    <span class="apprv3-cat-dot" style="background:#0d9488;"></span>
+                    <span class="apprv3-cat-label">ORC</span>
+                    <span class="apprv3-cat-count" id="count-cat-orc">0</span>
+                </button>
+                <button type="button" class="apprv3-cat-tab" data-cat="COF" style="--cat-color: #ea7a1a;">
+                    <span class="apprv3-cat-dot" style="background:#ea7a1a;"></span>
+                    <span class="apprv3-cat-label">COF</span>
+                    <span class="apprv3-cat-count" id="count-cat-cof">0</span>
+                </button>
+            </div>
+
+            <!-- Status Switcher -->
+            <div class="apprv3-status-switcher" id="apprv3-status-switcher">
+                <button type="button" class="apprv3-status-btn is-active" data-status="Pending">Pending</button>
+                <button type="button" class="apprv3-status-btn" data-status="Approved">Approved</button>
+                <button type="button" class="apprv3-status-btn" data-status="Rejected">Rejected</button>
+                <button type="button" class="apprv3-status-btn" data-status="All">All</button>
+            </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="apprv3-filter-bar">
+            <div class="apprv3-search-box">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8a90ad" stroke-width="2" stroke-linecap="round">
+                    <circle cx="10" cy="10" r="7"></circle>
+                    <path d="M21 21l-6 -6"></path>
+                </svg>
+                <input type="text" id="apprv3-search-input" class="apprv3-search-input" placeholder="Search customer, ID or person" autocomplete="off" />
+                <button type="button" id="apprv3-search-clear" class="apprv3-search-clear" style="display:none;" title="Clear search">×</button>
+            </div>
+            <div class="apprv3-filter-dropdowns">
+                <!-- Raised by Dropdown -->
+                <div class="apprv3-popover-anchor" id="anchor-raiser" data-pick="raiser">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-raiser" data-pick="raiser">
+                        <span class="lbl" id="label-filter-raiser">Raised by: Anyone</span>
+                        <span class="bd" style="display:none;"></span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+
+                <!-- Customer Dropdown -->
+                <div class="apprv3-popover-anchor" id="anchor-cust" data-pick="cust">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-cust" data-pick="cust">
+                        <span class="lbl" id="label-filter-cust">Customer: All</span>
+                        <span class="bd" style="display:none;"></span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+
+                <!-- Date Dropdown -->
+                <div class="apprv3-popover-anchor" id="anchor-date" data-pick="date">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-date" data-pick="date">
+                        <span class="lbl" id="label-filter-date">Date: All time</span>
+                        <span class="bd" style="display:none;"></span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+
+                <!-- Amount Dropdown -->
+                <div class="apprv3-popover-anchor" id="anchor-amount" data-pick="amount">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-amount" data-pick="amount">
+                        <span class="lbl" id="label-filter-amount">Amount: Any</span>
+                        <span class="bd" style="display:none;"></span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+            </div>
+
+            <div class="apprv3-filter-more">
+                <div class="apprv3-popover-anchor">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-adv" data-pick="adv">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"></path></svg>
+                        <span class="lbl">Filter</span>
+                        <span class="bd" style="display:none;"></span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+                <div class="apprv3-popover-anchor">
+                    <button type="button" class="apprv3-filter-pill" id="btn-filter-saved" data-pick="saved">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4z"></path></svg>
+                        <span class="lbl">Saved filters</span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6l6 -6"></path></svg>
+                    </button>
+                </div>
+                <span class="apprv3-showing-count" id="apprv3-showing-count" title="Requests in this list">0</span>
+            </div>
+        </div>
+
+        <!-- Active Filters -->
+        <div class="apprv3-chips" id="apprv3-chips" style="display:none;"></div>
+
+        <!-- Bulk Selection Bar (Hidden initially, shown dynamically when rows are selected) -->
+        <div class="apprv3-bulk-bar" id="apprv3-bulk-bar" style="display:none;">
+            <span class="apprv3-bulk-count" id="apprv3-bulk-count">0 selected</span>
+            <span class="apprv3-bulk-val" id="apprv3-bulk-val">Total value ₹0</span>
+            <div class="apprv3-bulk-actions">
+                <button type="button" class="apprv3-bulk-btn apprv3-bulk-clear" id="apprv3-bulk-clear">Clear</button>
+                <button type="button" class="apprv3-bulk-btn apprv3-bulk-reject" id="apprv3-bulk-reject">Reject</button>
+                <button type="button" class="apprv3-bulk-btn apprv3-bulk-approve" id="apprv3-bulk-approve">Approve selected</button>
+            </div>
+        </div>
+
+        <div class="apprv3-table-wrap">
+            <!-- Table Header Grid -->
+            <div class="apprv3-grid-header">
+                <div class="apprv3-col-check">
+                    <span class="apprv3-chk" id="apprv3-chk-all" role="checkbox" aria-checked="false" title="Select all"></span>
+                </div>
+                <div class="apprv3-col-id"><button type="button" class="apprv3-sort" data-sort="id">ID<i></i></button></div>
+                <div class="apprv3-col-type"><button type="button" class="apprv3-sort" data-sort="type">Type<i></i></button></div>
+                <div class="apprv3-col-cust"><button type="button" class="apprv3-sort" data-sort="customer">Customer<i></i></button></div>
+                <div class="apprv3-col-ref"><button type="button" class="apprv3-sort" data-sort="reference">Reference<i></i></button></div>
+                <div class="apprv3-col-by"><button type="button" class="apprv3-sort" data-sort="raised_by">Raised by<i></i></button></div>
+                <div class="apprv3-col-amt"><button type="button" class="apprv3-sort" data-sort="amount">Amount<i></i></button></div>
+                <div class="apprv3-col-margin"><button type="button" class="apprv3-sort" data-sort="margin">Margin<i></i></button></div>
+                <div class="apprv3-col-wait"><button type="button" class="apprv3-sort" data-sort="waiting">Waiting<i></i></button></div>
+                <div class="apprv3-col-status"><button type="button" class="apprv3-sort" data-sort="status">Status<i></i></button></div>
+                <div class="apprv3-col-actions">Actions</div>
+            </div>
+
+            <!-- Table Rows Container -->
+            <div class="apprv3-table-body" id="apprv3-table-body">
+                <!-- Dynamically generated from server data -->
+            </div>
+        </div>
+
+            <!-- Empty State -->
+            <div class="apprv3-empty-state" id="apprv3-empty-state" style="display:none;">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#9aa1bd" stroke-width="1.5" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <path d="M12 8v4M12 16h.01"></path>
+                </svg>
+                <h3>No requests found</h3>
+                <p>No approval requests match the current filters or search keywords.</p>
+                <button type="button" class="apprv3-btn-reset-filters" id="apprv3-btn-reset-filters">Reset Filters</button>
+            </div>
+
+            <!-- Table Footer / Pagination -->
+            <footer class="apprv3-table-footer" id="apprv3-footer"></footer>
+        </div>
+        <div class="apprv3-bottom-spacer"></div>
+    </main>
+
+    <!-- ======================================================== -->
+    <!-- 2. DETAIL VIEW PANE                                      -->
+    <!-- ======================================================== -->
+    <section class="apprv3-view-pane apprv3-detail-pane" id="apprv3-detail-pane" style="display:none;">
+        <!-- Payment Terms, COF and ORC views are rendered here from JS -->
+        <div id="apprv3-detail-rich" style="display:none;"></div>
+
+        <div id="apprv3-detail-generic">
+        <div class="apprv3-pane-header">
+            <div>
+                <button type="button" class="apprv3-back-btn" data-back-to-list="1" style="margin-bottom:6px;">
+                    ← Back to List
+                </button>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <h2 class="apprv3-pane-title" id="detail-title">Request Detail</h2>
+                    <span id="detail-type-badge"></span>
+                    <span id="detail-status-badge"></span>
+                </div>
+            </div>
+            <div class="apprv3-detail-actions" id="detail-actions">
+                <button type="button" class="apprv3-bulk-btn apprv3-bulk-reject" id="detail-btn-reject">Reject Request</button>
+                <button type="button" class="apprv3-bulk-btn apprv3-bulk-approve" id="detail-btn-approve">Approve Request</button>
+            </div>
+        </div>
+
+        <div class="apprv3-detail-card">
+            <div class="apprv3-detail-grid">
+                <div class="apprv3-detail-field">
+                    <label>Request ID</label>
+                    <div class="val" id="detail-id">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Customer Name</label>
+                    <div class="val" id="detail-cust">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Reference Document</label>
+                    <div class="val" id="detail-ref">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Raised By</label>
+                    <div class="val" id="detail-by">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Amount</label>
+                    <div class="val val-highlight" id="detail-amt">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Margin</label>
+                    <div class="val" id="detail-margin">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Waiting Duration</label>
+                    <div class="val" id="detail-wait">-</div>
+                </div>
+                <div class="apprv3-detail-field">
+                    <label>Source Doctype</label>
+                    <div class="val" id="detail-doctype">-</div>
+                </div>
+            </div>
+
+            <div class="apprv3-detail-remarks">
+                <label>Request Remarks / Reason</label>
+                <div class="apprv3-remarks-content" id="detail-remarks">No remarks provided.</div>
+            </div>
+        </div>
+        </div>
+    </section>
+</div>

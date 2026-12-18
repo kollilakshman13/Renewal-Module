@@ -141,7 +141,9 @@
 			get_users_basic_info: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.get_users_basic_info",
 			get_sales_person_details: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.get_sales_person_details",
 			get_quotation_analytics: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.get_quotation_analytics",
-			make_quotation_from_quotation: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.make_quotation_from_quotation"
+			make_quotation_from_quotation: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.make_quotation_from_quotation",
+			update_supplier_attachment: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.update_supplier_attachment",
+			delete_supplier_attachment: "renewal_module.custom_module.page.supplier_quotations.supplier_quotations.delete_supplier_attachment"
 		},
 
 		// localStorage keys
@@ -476,6 +478,7 @@
 			const termsTemplate = normalize(payload.tc_name || payload.terms_template);
 			const quotationId = normalize(payload.quotation_id || payload.quotation || payload.reference_quotation || "");
 			const sourceOpportunity = normalize(payload.opportunity || payload.opportunity_name || payload.prevdoc_docname || "");
+			const supplierAttachment = normalize(payload.supplier_attachment || payload.attachment || "");
 
 			this._newOppPreserveFromOpportunityUntil = Date.now() + 2000;
 			this._newOppSourceOpportunity = sourceOpportunity;
@@ -491,6 +494,7 @@
 			if (termsTemplate) this.setNewOpportunityTermsTemplate(termsTemplate);
 			if (sourceOpportunity) this.setNewOpportunityOpportunityId(sourceOpportunity);
 			if (quotationId) this.setNewOpportunityQuotationId(quotationId);
+			if (supplierAttachment) this.setNewOpportunitySupplierAttachment(supplierAttachment);
 			if (subject) {
 				$scope.find("#new-opp-subject").val(subject);
 			}
@@ -3213,6 +3217,7 @@
 						const partyName = me.getNewOpportunityPartyName();
 						const transactionDate = String($scope.find("#new-opp-transaction-date").val() || "").trim();
 						const validTill = String($scope.find("#new-opp-valid-till").val() || "").trim();
+						const supplierAttachment = me.getNewOpportunitySupplierAttachment();
 						if (!partyName) {
 							frappe.show_alert({ message: __("Please select a Supplier before proceeding."), indicator: "red" }, 4);
 							return;
@@ -3227,6 +3232,10 @@
 						}
 						if (validTill < transactionDate) {
 							frappe.show_alert({ message: __("Valid Till cannot be earlier than Transaction Date."), indicator: "red" }, 4);
+							return;
+						}
+						if (!supplierAttachment) {
+							frappe.show_alert({ message: __("Please upload Supplier Attachment before proceeding."), indicator: "red" }, 4);
 							return;
 						}
 					}
@@ -3245,8 +3254,13 @@
 
 					if (safeStep > 1) {
 						const partyName = me.getNewOpportunityPartyName();
+						const supplierAttachment = me.getNewOpportunitySupplierAttachment();
 						if (!partyName) {
 							frappe.show_alert({ message: __("Please select a Supplier before proceeding."), indicator: "red" }, 4);
+							return;
+						}
+						if (!supplierAttachment) {
+							frappe.show_alert({ message: __("Please upload Supplier Attachment before proceeding."), indicator: "red" }, 4);
 							return;
 						}
 					}
@@ -3297,6 +3311,7 @@
 					const opportunityFrom = "Supplier";
 					const linkedOpportunityId = me.getNewOpportunityOpportunityId();
 					const linkedQuotationId = me.getNewOpportunityQuotationId();
+					const supplierAttachment = me.getNewOpportunitySupplierAttachment();
 					const title = subject || [partyName || "Supplier", frappe.datetime.nowdate()]
 						.filter(Boolean)
 						.join(" - ");
@@ -3449,6 +3464,10 @@
 						frappe.msgprint(__("Please fill Party"));
 						return;
 					}
+					if (!supplierAttachment) {
+						frappe.msgprint(__("Please upload Supplier Attachment"));
+						return;
+					}
 
 					await frappe.model.with_doctype(OPP_CFG.DOCTYPE);
 					const meta = frappe.get_meta(OPP_CFG.DOCTYPE);
@@ -3539,6 +3558,7 @@
 					if (taxTemplate && hasField("taxes_and_charges")) doc.taxes_and_charges = taxTemplate;
 					if (termsTemplate && hasField("tc_name")) doc.tc_name = termsTemplate;
 					if (description && hasField("terms")) doc.terms = description;
+					if (supplierAttachment && hasField("supplier_attachment")) doc.supplier_attachment = supplierAttachment;
 
 					const sourceOpportunityFromItems = String(
 						(itemRows.find((row) => String(row?.source_opportunity || "").trim())?.source_opportunity) || ""
@@ -3752,6 +3772,24 @@
 						).trim();
 
 						frappe.show_alert({ message: __("Quotation created"), indicator: "green" });
+
+						if (insertedName && supplierAttachment) {
+							try {
+								const files = await frappe.db.get_list("File", {
+									filters: { file_url: supplierAttachment },
+									limit: 1,
+								});
+								if (files && files.length) {
+									await frappe.db.set_value("File", files[0].name, {
+										attached_to_doctype: OPP_CFG.DOCTYPE,
+										attached_to_name: insertedName,
+										attached_to_field: "supplier_attachment",
+									});
+								}
+							} catch (e) {
+								console.warn("Unable to link attachment file:", e);
+							}
+						}
 
 						if (insertedName) {
 							frappe.set_route(OPP_CFG.ROUTE, insertedName);
@@ -5509,6 +5547,37 @@
 				},
 			});
 			ensureLinkControl("#new-opp-terms-template-control", "_newOppTermsTemplateControl", "Terms and Conditions");
+
+			const ensureAttachControl = (selector, stateKey, fieldname) => {
+				const $host = $scope.find(selector);
+				if (!$host.length) return;
+
+				const existingControl = this[stateKey];
+				if (existingControl) {
+					const wrapperEl = existingControl.$wrapper?.get?.(0);
+					const hostEl = $host.get(0);
+					if (wrapperEl && hostEl && !hostEl.contains(wrapperEl)) {
+						$host.empty().append(existingControl.$wrapper);
+					}
+					if (typeof existingControl.refresh === "function") {
+						existingControl.refresh();
+					}
+					return;
+				}
+
+				$host.empty();
+				this[stateKey] = frappe.ui.form.make_control({
+					parent: $host,
+					df: {
+						fieldtype: "Attach",
+						fieldname: fieldname,
+						label: "",
+					},
+					render_input: true,
+				});
+			};
+
+			ensureAttachControl("#new-opp-supplier-attachment-control", "_newOppSupplierAttachmentControl", "supplier_attachment");
 		}
 
 		getNewOpportunityPartyName() {
@@ -5588,6 +5657,19 @@
 		setNewOpportunityQuotationId(value = "") {
 			if (this._newOppQuotationIdControl?.set_value) {
 				this._newOppQuotationIdControl.set_value(String(value || "").trim());
+			}
+		}
+
+		getNewOpportunitySupplierAttachment() {
+			if (this._newOppSupplierAttachmentControl?.get_value) {
+				return String(this._newOppSupplierAttachmentControl.get_value() || "").trim();
+			}
+			return "";
+		}
+
+		setNewOpportunitySupplierAttachment(value = "") {
+			if (this._newOppSupplierAttachmentControl?.set_value) {
+				this._newOppSupplierAttachmentControl.set_value(value ? String(value).trim() : null);
 			}
 		}
 
@@ -5776,6 +5858,7 @@
 			this.setNewOpportunityPartyName("");
 			this.setNewOpportunityOpportunityId("");
 			this.setNewOpportunityQuotationId("");
+			this.setNewOpportunitySupplierAttachment("");
 			this.setNewOpportunityContact(this._currentContactId || "");
 			$scope.find("#new-opp-subject").val("");
 			$scope.find("#new-opp-terms-and-conditions").html("");
@@ -6679,6 +6762,8 @@
 			await this.renderOpportunitySalesTeamSection(d);
 			if (this._detailLoadRequestToken !== requestToken) return;
 			await this.renderOpportunityAddressSection(d);
+			if (this._detailLoadRequestToken !== requestToken) return;
+			this.renderSupplierAttachmentSection(d);
 			if (this._detailLoadRequestToken !== requestToken) return;
 			this.hideRightPanelPersonCard();
 			await this.ensureItemCodeSuggestions();
@@ -7693,6 +7778,128 @@
 						secondaryMetaValue: gstin || "",
 					});
 				});
+		}
+
+		renderSupplierAttachmentSection(doc) {
+			const me = this;
+			const $scope = $(this.page.wrapper);
+			const docname = String(doc?.name || this._currentOpportunityName || "").trim();
+			const fileUrl = String(doc?.supplier_attachment || "").trim();
+			const $val = $scope.find("#detail-supplier-attachment");
+			const $addBtn = $scope.find("#detail-add-supplier-attachment-btn");
+
+			if (!$val.length) return;
+
+			if (fileUrl) {
+				const fileName = fileUrl.split("/").pop() || "Attachment";
+				const safeFileName = frappe.utils.escape_html(decodeURIComponent(fileName));
+				const safeUrl = encodeURI(fileUrl);
+
+				$val.html(`
+					<div class="d-inline-flex align-items-center gap-2" style="max-width: 100%;">
+						<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="detail-attachment-link text-primary text-truncate" title="${safeFileName}" style="display: inline-flex; align-items: center; gap: 4px; max-width: 180px;">
+							<i class="fa fa-paperclip"></i>
+							<span class="text-truncate">${safeFileName}</span>
+						</a>
+						<button type="button" class="btn btn-xs btn-link text-danger p-0 detail-attachment-del-btn" id="detail-delete-supplier-attachment-btn" title="Delete Attachment" style="line-height:1; font-size:12px;">
+							<i class="fa fa-trash"></i>
+						</button>
+					</div>
+				`);
+				$addBtn.attr("title", __("Replace Attachment")).show();
+			} else {
+				$val.html(`
+					<span class="text-muted" style="cursor:pointer;" id="detail-add-supplier-attachment-placeholder" title="Click to attach file">
+						<i class="fa fa-paperclip me-1"></i>${__("No attachment")}
+					</span>
+				`);
+				$addBtn.attr("title", __("Add Attachment")).show();
+			}
+
+			// Bind Add / Replace
+			$scope.find("#detail-add-supplier-attachment-btn, #detail-add-supplier-attachment-placeholder")
+				.off("click.supplierAttachmentAdd")
+				.on("click.supplierAttachmentAdd", function (e) {
+					e.preventDefault();
+					e.stopPropagation();
+					me.uploadSupplierAttachment(docname);
+				});
+
+			// Bind Delete
+			$scope.find("#detail-delete-supplier-attachment-btn")
+				.off("click.supplierAttachmentDelete")
+				.on("click.supplierAttachmentDelete", function (e) {
+					e.preventDefault();
+					e.stopPropagation();
+					me.deleteSupplierAttachment(docname);
+				});
+		}
+
+		uploadSupplierAttachment(docname) {
+			const me = this;
+			const targetName = String(docname || this._currentOpportunityName || "").trim();
+			if (!targetName) {
+				frappe.msgprint(__("Quotation context is missing."));
+				return;
+			}
+
+			new frappe.ui.FileUploader({
+				doctype: OPP_CFG.DOCTYPE,
+				docname: targetName,
+				fieldname: "supplier_attachment",
+				allow_multiple: false,
+				make_attachments_public: true,
+				on_success: async (file) => {
+					const fileUrl = file?.file_url;
+					if (!fileUrl) return;
+
+					try {
+						await frappe.call({
+							method: OPP_CFG.API.update_supplier_attachment,
+							args: {
+								docname: targetName,
+								file_url: fileUrl,
+							},
+						});
+
+						if (me._currentOpportunityDoc && me._currentOpportunityDoc.name === targetName) {
+							me._currentOpportunityDoc.supplier_attachment = fileUrl;
+						}
+						frappe.show_alert({ message: __("Supplier attachment added"), indicator: "green" });
+						me.renderSupplierAttachmentSection(me._currentOpportunityDoc);
+					} catch (e) {
+						frappe.msgprint(__("Unable to update supplier attachment"));
+					}
+				},
+			});
+		}
+
+		async deleteSupplierAttachment(docname) {
+			const me = this;
+			const targetName = String(docname || this._currentOpportunityName || "").trim();
+			if (!targetName) return;
+
+			frappe.confirm(
+				__("Are you sure you want to delete the supplier attachment?"),
+				async () => {
+					try {
+						await frappe.call({
+							method: OPP_CFG.API.delete_supplier_attachment,
+							args: {
+								docname: targetName,
+							},
+						});
+
+						if (me._currentOpportunityDoc && me._currentOpportunityDoc.name === targetName) {
+							me._currentOpportunityDoc.supplier_attachment = null;
+						}
+						frappe.show_alert({ message: __("Supplier attachment deleted"), indicator: "green" });
+						me.renderSupplierAttachmentSection(me._currentOpportunityDoc);
+					} catch (e) {
+						frappe.msgprint(__("Unable to delete supplier attachment"));
+					}
+				}
+			);
 		}
 
 		renderQuotationTaxesSection(doc) {
@@ -16566,6 +16773,42 @@
 		align-items: center;
 		gap: 8px;
 	}
+
+	.detail-attachment-link {
+		color: #2563eb;
+		text-decoration: none;
+		font-size: 13px;
+		font-weight: 500;
+	}
+	.detail-attachment-link:hover {
+		text-decoration: underline;
+	}
+	.detail-attachment-del-btn {
+		border: none;
+		background: transparent;
+		cursor: pointer;
+		font-size: 13px;
+		color: #dc2626 !important;
+		padding: 0 4px;
+	}
+	.detail-attachment-del-btn:hover {
+		color: #991b1b !important;
+	}
+	.new-opp-attach-control .frappe-control {
+		margin-bottom: 0;
+	}
+	.new-opp-attach-control .btn-attach {
+		font-size: 12px;
+		padding: 5px 12px;
+		border-radius: 6px;
+	}
+	.new-opp-attach-control .attached-file {
+		padding: 5px 8px;
+		background: #f8fafc;
+		border: 1px solid #e2e8f0;
+		border-radius: 6px;
+		font-size: 12px;
+	}
     
     .badge{
       border-radius: 999px;
@@ -19144,7 +19387,12 @@
 							</div>
 						</div>
 						<div class="info-col">
-							
+							<div class="info-row">
+								<span class="label with-action">SUPPLIER ATTACHMENT <i id="detail-add-supplier-attachment-btn" class="fa fa-plus" title="Add Supplier Attachment" style="cursor:pointer;"></i></span>
+								<div class="value detail-value-with-action" id="detail-supplier-attachment-container">
+									<div id="detail-supplier-attachment">-</div>
+								</div>
+							</div>
 						</div>
 					</div>
 				</div>
@@ -19487,6 +19735,15 @@
 									<div class="new-opp-field">
 										<label>Quotation ID</label>
 										<div id="new-opp-quotation-id-control" class="new-opp-link-control"></div>
+									</div>
+								</div>
+
+								<div class="new-opp-row two-col">
+									<div class="new-opp-field">
+									<label>Supplier Attachment <span style="color:#eb9091">*</span></label>
+										<div id="new-opp-supplier-attachment-control" class="new-opp-attach-control"></div>
+									</div>
+									<div class="new-opp-field">
 									</div>
 								</div>
 

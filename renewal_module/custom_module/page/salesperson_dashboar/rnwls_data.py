@@ -32,7 +32,7 @@ def get_rnwls_new_opp_count(time_filter2,sales_person=None,from_date=None, to_da
     if time_filter2 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -72,7 +72,7 @@ def get_rnwls_cofed_count(time_filter2,sales_person=None,from_date=None, to_date
     if time_filter2 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -112,7 +112,7 @@ def get_rnwls_lost_count(time_filter2,sales_person=None,from_date=None, to_date=
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date 
     # frappe.msgprint("<pre>{}</pre>".format(frappe.as_json(filters_data)))     
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -150,7 +150,7 @@ def get_rnwls_renewed_count(time_filter2,sales_person=None,from_date=None, to_da
     if time_filter2 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -189,7 +189,7 @@ def get_rnwls_pending_count(time_filter2,sales_person=None,from_date=None, to_da
     if time_filter2 == "custom" and from_date and to_date:
         filters_data["from_date"] = from_date
         filters_data["to_date"] = to_date  
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0

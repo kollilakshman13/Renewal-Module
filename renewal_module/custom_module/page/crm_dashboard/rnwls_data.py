@@ -28,7 +28,7 @@ def get_rnwls_new_opp_count(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -72,7 +72,7 @@ def get_rnwls_cofed_count(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -102,7 +102,7 @@ def get_rnwls_lost_count(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -133,7 +133,7 @@ def get_rnwls_renewed_count(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0
@@ -164,7 +164,7 @@ def get_rnwls_pending_count(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
 
-    columns = get_columns(filters_data)	
+    columns = get_columns(filters_data) 
     data = get_data(filters_data)
     list_rnwl = []
     count =0

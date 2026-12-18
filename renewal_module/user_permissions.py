@@ -1,4 +1,11 @@
 import frappe
+
+def is_account_user_or_manager(user):
+    roles = frappe.get_roles(user)
+    return "Accounts User" in roles or "Accounts Manager" in roles
+
+
+
 def is_tech_user_or_team(owner, user):
     owner_emp = frappe.db.get_value("Employee", {"user_id": owner}, "name")
     user_emp = frappe.db.get_value("Employee", {"user_id": user}, "name")
@@ -132,79 +139,51 @@ import frappe
 
 def has_common_permission(doc, user, sales_person_field=None):
 
-    # System Manager → full access
-
     if "System Manager" in frappe.get_roles(user):
-
         return True
- 
-    # Creator
+
+    if is_account_user_or_manager(user):
+        return True  # full read visibility, no restriction
 
     if doc.owner == user:
-
         return True
- 
-    # TECH SIDE
 
     if is_tech_user_or_team(doc.owner, user):
-
         return True
- 
-    # SALES SIDE
 
     if sales_person_field:
-
         sales_person = doc.get(sales_person_field)
-
         if sales_person and is_sales_user_or_team(sales_person, user):
-
             return True
- 
-    # Assigned user
 
     if doc._assign and user in frappe.parse_json(doc._assign):
-
         return True
- 
+
     return False
 
- 
+
 def common_permission_query(user, doctype, sales_person_field=None):
- 
+
     if "System Manager" in frappe.get_roles(user):
-
         return ""
- 
+
+    if is_account_user_or_manager(user):
+        return ""  # no filter — sees everything
+
     conditions = []
- 
-    # TECH SIDE (creator based)
-
     conditions.append(f"`tab{doctype}`.owner = '{user}'")
- 
+
     tech_users = get_tech_team_users(user)
-
     if tech_users:
-
         tech_list = "', '".join(tech_users)
-
         conditions.append(f"`tab{doctype}`.owner IN ('{tech_list}')")
- 
-    # SALES SIDE
 
     if sales_person_field:
-
         sales_persons = get_visible_sales_persons(user)
-
         if sales_persons:
-
             sp_list = "', '".join(sales_persons)
+            conditions.append(f"`tab{doctype}`.{sales_person_field} IN ('{sp_list}')")
 
-            conditions.append(
-
-                f"`tab{doctype}`.{sales_person_field} IN ('{sp_list}')"
-
-            )
- 
     return "(" + " OR ".join(conditions) + ")" if conditions else "1=0"
 
 import frappe
@@ -400,72 +379,36 @@ def _is_read_only_team_lead_access(doc, user: str) -> bool:
 def opportunity_has_permission(doc, ptype, user):
     ptype = (ptype or "read").lower()
 
-    # System Manager keeps full access.
     if "System Manager" in frappe.get_roles(user):
         return True
 
-    # Owner / assigned user can read and edit.
+    if is_account_user_or_manager(user):
+        return ptype not in {"write", "create", "delete", "submit", "cancel", "amend"}
+
     if _is_owner_or_assigned(doc, user):
         return True
-    
-    # Allowed Customer
-    allowed_customers = get_allowed_customers(user)
-    if hasattr(doc, "party_name") and doc.party_name in allowed_customers:
-        return True
-    
-    # Allowed Sales Person (check all in Sales Team child table)
-    allowed_sales_persons = set(get_visible_sales_persons(user))
-    # Check main sales_person field if present
-    if hasattr(doc, "sales_person") and doc.sales_person in allowed_sales_persons:
-        return True
-    # Check Sales Team child table if present
-    sales_team = getattr(doc, "sales_team", None)
-    if sales_team and isinstance(sales_team, list):
-        for row in sales_team:
-            if row.get("sales_person") in allowed_sales_persons:
-                return True
 
-    # Team lead access is read-only for direct-report docs.
     edit_ptypes = {"write", "create", "delete", "submit", "cancel", "amend"}
     if ptype in edit_ptypes:
         return False
 
     return _is_read_only_team_lead_access(doc, user)
 
+
 def opportunity_permission_query(user):
     if "System Manager" in frappe.get_roles(user):
         return ""
 
-    conditions = [f"`tabOpportunity`.owner = {frappe.db.escape(user)}"]
+    if is_account_user_or_manager(user):
+        return ""
 
-    # Keep assignment-based visibility for the logged-in user.
+    conditions = [f"`tabOpportunity`.owner = {frappe.db.escape(user)}"]
     conditions.append(_assigned_to_exists_sql("Opportunity", user))
 
-    # Team lead can read docs owned by direct reports.
     team_users = _get_direct_report_users(user)
     if team_users:
         team_users_sql = ", ".join(frappe.db.escape(u) for u in team_users)
         conditions.append(f"`tabOpportunity`.owner IN ({team_users_sql})")
-
-    # Allowed Customers
-    allowed_customers = get_allowed_customers(user)
-    if allowed_customers:
-        customers_sql = ", ".join(frappe.db.escape(c) for c in allowed_customers)
-        conditions.append(f"`tabOpportunity`.party_name IN ({customers_sql})")
-
-    # Allowed Sales Persons (main field or any in Sales Team child table)
-    allowed_sales_persons = get_visible_sales_persons(user)
-    if allowed_sales_persons:
-        sales_sql = ", ".join(frappe.db.escape(s) for s in allowed_sales_persons)
-        # Main sales_person field
-        conditions.append(f"`tabOpportunity`.sales_person IN ({sales_sql})")
-        # Any row in Sales Team child table
-        conditions.append(f"EXISTS (SELECT 1 FROM `tabSales Team` st WHERE st.parent = `tabOpportunity`.name AND st.sales_person IN ({sales_sql}))")
-
-    # DocShare: include records shared with the user
-    conditions.append(
-        f"EXISTS (SELECT 1 FROM `tabDocShare` ds WHERE ds.share_doctype = 'Opportunity' AND ds.share_name = `tabOpportunity`.name AND ds.user = {frappe.db.escape(user)} AND ds.read = 1)"
-    )
 
     return "(" + " OR ".join(conditions) + ")" if conditions else "1=0"
 
@@ -474,117 +417,108 @@ def opportunity_permission_query(user):
 def quotation_has_permission(doc, ptype, user):
     ptype = (ptype or "read").lower()
 
-    # System Manager keeps full access.
     if "System Manager" in frappe.get_roles(user):
         return True
 
-    # Owner / assigned user can read and edit.
+    if is_account_user_or_manager(user):
+        return ptype not in {"write", "create", "delete", "submit", "cancel", "amend"}
+
     if _is_owner_or_assigned(doc, user):
         return True
 
-    # Allowed Customer
-    allowed_customers = get_allowed_customers(user)
-    if hasattr(doc, "party_name") and doc.party_name in allowed_customers:
-        return True
-
-    # Allowed Sales Person (check all in Sales Team child table)
-    allowed_sales_persons = set(get_visible_sales_persons(user))
-    # Check main sales_person field if present
-    if hasattr(doc, "sales_person") and doc.sales_person in allowed_sales_persons:
-        return True
-    # Check Sales Team child table if present
-    sales_team = getattr(doc, "sales_team", None)
-    if sales_team and isinstance(sales_team, list):
-        for row in sales_team:
-            if row.get("sales_person") in allowed_sales_persons:
-                return True
-
-    # Team lead access is read-only for direct-report docs.
     edit_ptypes = {"write", "create", "delete", "submit", "cancel", "amend"}
     if ptype in edit_ptypes:
         return False
 
     return _is_read_only_team_lead_access(doc, user)
- 
- 
+
+
 def quotation_permission_query(user):
     if "System Manager" in frappe.get_roles(user):
         return ""
 
-    conditions = [f"`tabQuotation`.owner = {frappe.db.escape(user)}"]
+    if is_account_user_or_manager(user):
+        return ""
 
-    # Keep assignment-based visibility for the logged-in user.
+    conditions = [f"`tabQuotation`.owner = {frappe.db.escape(user)}"]
     conditions.append(_assigned_to_exists_sql("Quotation", user))
 
-    # Team lead can read docs owned by direct reports.
     team_users = _get_direct_report_users(user)
     if team_users:
         team_users_sql = ", ".join(frappe.db.escape(u) for u in team_users)
         conditions.append(f"`tabQuotation`.owner IN ({team_users_sql})")
 
+    return "(" + " OR ".join(conditions) + ")" if conditions else "1=0" 
 
-    # Allowed Customers
-    allowed_customers = get_allowed_customers(user)
-    if allowed_customers:
-        customers_sql = ", ".join(frappe.db.escape(c) for c in allowed_customers)
-        conditions.append(f"`tabQuotation`.party_name IN ({customers_sql})")
 
-    # Allowed Sales Persons (main field or any in Sales Team child table)
-    allowed_sales_persons = get_visible_sales_persons(user)
-    if allowed_sales_persons:
-        sales_sql = ", ".join(frappe.db.escape(s) for s in allowed_sales_persons)
-        # Main sales_person field
-        conditions.append(f"`tabQuotation`.sales_person IN ({sales_sql})")
-        # Any row in Sales Team child table
-        conditions.append(f"EXISTS (SELECT 1 FROM `tabSales Team` st WHERE st.parent = `tabQuotation`.name AND st.sales_person IN ({sales_sql}))")
 
-    # DocShare: include records shared with the user
-    conditions.append(
-        f"EXISTS (SELECT 1 FROM `tabDocShare` ds WHERE ds.share_doctype = 'Quotation' AND ds.share_name = `tabQuotation`.name AND ds.user = {frappe.db.escape(user)} AND ds.read = 1)"
-    )
 
-    return "(" + " OR ".join(conditions) + ")" if conditions else "1=0"
- 
 def cof_has_permission(doc, ptype, user):
+    ptype = (ptype or "read").lower()
 
-    return has_common_permission(
+    if "System Manager" in frappe.get_roles(user):
+        return True
 
-        doc,
+    if is_account_user_or_manager(user):
+        if ptype in ("read", "write", "submit"):
+            return True   # write/submit allowed; field-guard still limits edits to status only
+        return False       # no create/delete/cancel/amend
 
-        user,
+    return has_common_permission(doc, user, sales_person_field="sales_person")
 
-        sales_person_field="sales_person"
 
-    )
- 
- 
 def cof_permission_query(user):
+    if "System Manager" in frappe.get_roles(user):
+        return ""
 
-    return common_permission_query(
+    if is_account_user_or_manager(user):
+        return ""
 
+    return has_common_permission and common_permission_query(
         user,
-
         doctype="Customer Order Form",
-
         sales_person_field="sales_person"
-
     )
 
- 
+
+def restrict_account_user_to_status_field(doc, method=None):
+    user = frappe.session.user
+
+    if "System Manager" in frappe.get_roles(user):
+        return
+
+    if not is_account_user(user):
+        return  # other permission logic already governs non-account users
+
+    if doc.is_new():
+        return  # shouldn't happen — create is blocked by cof_has_permission anyway
+
+    old_doc = doc.get_doc_before_save()
+    if not old_doc:
+        return
+
+    restricted_fields = {"status", "workflow_state"}  # add "workflow_state" here too if you use it
+
+    for field, old_value in old_doc.as_dict().items():
+        if field in ("modified", "modified_by"):
+            continue
+        new_value = doc.get(field)
+        if field in restricted_fields:
+            continue
+        if new_value != old_value:
+            frappe.throw(
+                f"Account users can only update the Status field on {doc.doctype}."
+            )
+
+
+
 def orc_has_permission(doc, ptype, user):
-    return has_common_permission(
-        doc,
-        user,
-        sales_person_field="sales_person"
-    )
- 
- 
+    return has_common_permission(doc, user, sales_person_field="sales_person")
+
+
 def orc_permission_query(user):
-    return common_permission_query(
-        user,
-        doctype="ORC List",
-        sales_person_field="sales_person"
-    )
+    return common_permission_query(user, doctype="ORC List", sales_person_field="sales_person")
+
 
 import frappe
 
@@ -620,4 +554,148 @@ def get_allowed_customers(user):
     """, pluck="customer")
 
 
- 
+def calllist_has_permission(doc, ptype, user):
+    ptype = (ptype or "read").lower()
+
+    if not user:
+        user = frappe.session.user
+
+    if "System Manager" in frappe.get_roles(user):
+        return True
+
+    if is_account_user_or_manager(user):
+        return ptype not in {"write", "create", "delete", "submit", "cancel", "amend"}
+
+    if _is_owner_or_assigned(doc, user):
+        return True
+
+    if _has_docshare_access(doc, user):
+        return True
+
+    if _has_user_reference_access(doc, user):
+        return True
+
+    if _has_customer_access(doc, user):
+        return True
+
+    if is_technical_hierarchy_user(user):
+        hierarchy_users = set(get_tech_team_users(user))
+        if getattr(doc, "owner", None) in hierarchy_users:
+            return True
+        if _has_user_reference_access_for_users(doc, hierarchy_users):
+            return True
+        if _has_hierarchy_assignment(doc, hierarchy_users):
+            return True
+
+    if _has_sales_team_access(doc, user):
+        sales_person = doc.get("custom_sales_person")
+        if sales_person and is_sales_user_or_team(sales_person, user):
+            return True
+        if _get_sales_team_members_for_doc(doc):
+            return True
+
+    return False
+
+
+def calllist_permission_query(user):
+    if "System Manager" in frappe.get_roles(user):
+        return ""
+
+    if is_account_user_or_manager(user):
+        return ""
+
+    conditions = [
+        f"`tabCall List`.owner = {frappe.db.escape(user)}",
+        _assigned_to_exists_sql("Call List", user),
+        _get_docshare_condition("Call List", user),
+    ]
+
+    if is_technical_hierarchy_user(user):
+        tech_users = get_tech_team_users(user)
+        if tech_users:
+            tech_list_sql = ", ".join(frappe.db.escape(team_user) for team_user in tech_users)
+            conditions.append(f"`tabCall List`.owner IN ({tech_list_sql})")
+            assignment_condition = _assigned_to_exists_for_users_sql("Call List", tech_users)
+            if assignment_condition:
+                conditions.append(assignment_condition)
+            conditions.extend(_get_user_reference_conditions_for_users("Call List", tech_users))
+
+    conditions.extend(_get_sales_access_conditions("Call List", user, sales_person_field="custom_sales_person"))
+    conditions.extend(_get_user_reference_conditions("Call List", user))
+    conditions.extend(_get_customer_access_conditions("Call List", user))
+
+    deduped_conditions = list(dict.fromkeys(c for c in conditions if c))
+    return "(" + " OR ".join(deduped_conditions) + ")" if deduped_conditions else "1=0"
+
+
+
+def appointment_has_permission(doc, ptype, user):
+    ptype = (ptype or "read").lower()
+
+    if not user:
+        user = frappe.session.user
+
+    if "System Manager" in frappe.get_roles(user):
+        return True
+
+    if is_account_user_or_manager(user):
+        return ptype not in {"write", "create", "delete", "submit", "cancel", "amend"}
+
+    if _is_owner_or_assigned(doc, user):
+        return True
+
+    if _has_user_reference_access(doc, user):
+        return True
+
+    if _has_customer_access(doc, user):
+        return True
+
+    if is_technical_hierarchy_user(user):
+        hierarchy_users = set(get_tech_team_users(user))
+        if getattr(doc, "owner", None) in hierarchy_users:
+            return True
+        if _has_user_reference_access_for_users(doc, hierarchy_users):
+            return True
+        if _has_appointment_hierarchy_assignment(doc, hierarchy_users):
+            return True
+
+    if user in _get_appointment_custom_participants(doc):
+        return True
+
+    if _has_docshare_for_appointment(doc, user):
+        return True
+
+    return False
+
+
+def appointment_permission_query(user):
+    if "System Manager" in frappe.get_roles(user):
+        return ""
+
+    if is_account_user_or_manager(user):
+        return ""
+
+    user_esc = frappe.db.escape(user).strip("'")
+
+    conditions = [
+        f"`tabAppointment`.owner = {frappe.db.escape(user)}",
+        _assigned_to_exists_sql("Appointment", user),
+        f"`tabAppointment`._assign LIKE '%\"{user_esc}\"%'",
+        f"EXISTS (SELECT 1 FROM `tabMultiselect Users` mu WHERE mu.parenttype = 'Appointment' AND mu.parent = `tabAppointment`.name AND mu.parentfield = 'custom_participants' AND mu.user = {frappe.db.escape(user)})",
+        f"EXISTS (SELECT 1 FROM `tabDocShare` ds WHERE ds.user = {frappe.db.escape(user)} AND ds.share_doctype = 'Appointment' AND ds.share_name = `tabAppointment`.name)",
+    ]
+    if is_technical_hierarchy_user(user):
+        tech_users = get_tech_team_users(user)
+        if tech_users:
+            tech_list_sql = ", ".join(frappe.db.escape(team_user) for team_user in tech_users)
+            conditions.append(f"`tabAppointment`.owner IN ({tech_list_sql})")
+            assignment_condition = _assigned_to_exists_for_users_sql("Appointment", tech_users)
+            if assignment_condition:
+                conditions.append(assignment_condition)
+            conditions.extend(_get_user_reference_conditions_for_users("Appointment", tech_users))
+
+    conditions.extend(_get_user_reference_conditions("Appointment", user))
+    conditions.extend(_get_customer_access_conditions("Appointment", user))
+
+    deduped_conditions = list(dict.fromkeys(c for c in conditions if c))
+    return "(" + " OR ".join(deduped_conditions) + ")" if deduped_conditions else "1=0"

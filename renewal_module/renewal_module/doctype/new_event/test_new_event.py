@@ -6,4 +6,4 @@ from frappe.tests.utils import FrappeTestCase
 
 
 class TestNewEvent(FrappeTestCase):
-	pass
+    pass

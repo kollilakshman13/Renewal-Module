@@ -1,0 +1,55 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-09-02 16:04:55.969549",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "type",
+  "advance",
+  "on_delivery",
+  "after_delivery"
+ ],
+ "fields": [
+  {
+   "fieldname": "type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Type",
+   "options": "\nPercentage\nDays"
+  },
+  {
+   "fieldname": "advance",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Advance"
+  },
+  {
+   "fieldname": "on_delivery",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "On Delivery"
+  },
+  {
+   "fieldname": "after_delivery",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "After Delivery"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-09-02 16:06:58.320764",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "Custom Payment Terms",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

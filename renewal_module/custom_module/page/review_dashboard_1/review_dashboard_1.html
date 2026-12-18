@@ -1,0 +1,114 @@
+<div class="omd-page">
+
+  <div class="omd-header">
+    <div>
+      <h1>Opportunity Dashboard</h1>
+      <div class="omd-sub">Weekly closures, commitments and pipeline health across the funnel</div>
+    </div>
+    <div class="omd-role-toggle">
+      <button class="active" data-role="manager"><i class="ti ti-users"></i>&nbsp; Manager</button>
+      <button data-role="user"><i class="ti ti-user"></i>&nbsp; User</button>
+    </div>
+  </div>
+
+  <div class="omd-scope-bar">
+    <div class="omd-scope-left">
+      <span class="omd-scope-label">Scope</span>
+      <div class="omd-chip-group" id="omd-scope-toggle">
+        <button class="active" data-scope="team">My Team</button>
+        <button data-scope="org">Organization</button>
+      </div>
+    </div>
+     <div class="omd-scope-right">
+      <div class="omd-multiselect" id="omd-brand-multiselect">
+        <button type="button" class="omd-multiselect-btn" id="omd-brand-multiselect-btn">
+          <span class="omd-multiselect-label">All Brands</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="omd-brand-multiselect-panel"></div>
+      </div>
+      <div class="omd-multiselect" id="omd-salesperson-multiselect" style="display:none;">
+        <button type="button" class="omd-multiselect-btn" id="omd-salesperson-multiselect-btn">
+          <span class="omd-multiselect-label">All Sales Persons</span>
+          <i class="ti ti-chevron-down"></i>
+        </button>
+        <div class="omd-multiselect-panel" id="omd-salesperson-multiselect-panel"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="omd-kpis-row-top" style="display:grid;grid-template-columns:1.5fr 0.7fr 1fr;gap:16px;margin-bottom:16px;">
+    <div class="omd-kpis omd-kpis-monthly" id="omd-kpis-monthly" style="display:contents;"></div>
+    <div id="omd-kpis-newcust"></div>
+  </div>
+
+  <div class="omd-kpis omd-kpis-weekly" id="omd-kpis-weekly"></div>
+
+  <div class="omd-section">
+    <div class="omd-section-head">
+      <div>
+        <h2>Week-wise View — FY26 (W1–W52)</h2>
+        <div class="omd-sub">Closed Won vs Committed, by expected date</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;">
+    <div class="omd-chip-group" id="omd-granularity-toggle">
+        <button class="active" data-granularity="weekly">Weekly</button>
+        <button data-granularity="monthly">Monthly</button>
+        <button data-granularity="quarterly">Quarterly</button>
+        <button data-granularity="yearly">Yearly</button>
+    </div>
+    <div class="omd-week-nav">
+        <button id="omd-wk-prev"><i class="ti ti-chevron-left"></i></button>
+        <span class="omd-week-range" id="omd-wk-range">W1 – W4</span>
+        <button id="omd-wk-next"><i class="ti ti-chevron-right"></i></button>
+    </div>
+</div>
+    </div>
+    <div class="omd-weeks-grid" id="omd-weeks-grid"></div>
+  </div>
+
+  <div class="omd-section">
+    <div class="omd-section-head">
+      <div>
+        <h2>Brand-wise Split</h2>
+        <div class="omd-sub">Share of value across brands, per metric</div>
+      </div>
+    </div>
+    <div class="omd-donut-grid" id="omd-donut-grid"></div>
+  </div>
+
+  <div class="omd-section">
+    <div class="omd-section-head">
+      <div>
+        <h2>Sales Funnel by Stage</h2>
+        <div class="omd-sub">Actual value vs target, with stage-to-stage drop-off</div>
+      </div>
+    </div>
+    <div class="omd-nf-wrap" id="omd-funnel"></div>
+  </div>
+
+
+
+  <div class="omd-section">
+    <div class="omd-section-head">
+      <div>
+        <h2>Renewals</h2>
+        <div class="omd-sub">This month renewals, newly created, and overdue — scoped to your renewals</div>
+     </div>
+    </div>
+    <div class="omd-kpis" style="grid-template-columns: repeat(3, 1fr);" id="omd-kpis-renewals"></div>
+  </div>
+
+ 
+
+  <div class="omd-section">
+  <div class="omd-section-head">
+    <div>
+      <h2>Activity</h2>
+      <div class="omd-sub">Calls and appointments created, by period</div>
+    </div>
+  </div>
+  <div class="omd-activity-grid" id="omd-activity-grid"></div>
+</div>
+
+</div>

@@ -144,7 +144,7 @@
    "fieldname": "related_to",
    "fieldtype": "Select",
    "label": "Related To",
-   "options": "\nCustomer\nContact"
+   "options": "\nCustomer\nContact\nSupplier"
   },
   {
    "fieldname": "column_break_17",
@@ -181,7 +181,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-02-03 17:49:28.926369",
+ "modified": "2026-09-04 15:39:01.317132",
  "modified_by": "Administrator",
  "module": "Renewal Module",
  "name": "Call List",

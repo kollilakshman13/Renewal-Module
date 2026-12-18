@@ -58,8 +58,8 @@ web_include_css = "/assets/renewal_module/css/renewal_module_website.css"
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
 doctype_js={
-	"Opportunity": "renewal_module/test.js",
-	"Issue": "renewal_module/issue.js"
+    "Opportunity": "renewal_module/test.js",
+    "Issue": "renewal_module/issue.js"
 }
 
 #Export Fixtures
@@ -100,7 +100,7 @@ page_js = {
 
 # website user home page (by Role)
 # role_home_page = {
-#	"Role": "home_page"
+#   "Role": "home_page"
 # }
 
 role_home_page = {
@@ -232,6 +232,58 @@ after_migrate = "renewal_module.customizations.login_navbar.ensure_login_navbar_
 
 # Generators
 # ----------
+# has_permission = {
+#     "Opportunity": "renewal_module.user_permissions.opportunity_has_permission",
+#     "Quotation": "renewal_module.user_permissions.quotation_has_permission",
+#     "Customer Order Form": "renewal_module.user_permissions.cof_has_permission",
+#     # "ORC List": "renewal_module.user_permissions.orc_has_permission",
+# }
+
+# permission_query_conditions = {
+#     "Opportunity": "renewal_module.user_permissions.opportunity_permission_query",
+#     "Quotation": "renewal_module.user_permissions.quotation_permission_query",
+#     "Customer Order Form": "renewal_module.user_permissions.cof_permission_query",
+#     # "ORC List": "renewal_module.user_permissions.orc_permission_query",
+# }
+
+# has_permission = {
+#     "Opportunity": "renewal_module.user_permissions.opportunity_has_permission",
+#     #"Quotation": "renewal_module.user_permissions.quotation_has_permission",
+#     #"Customer Order Form": "renewal_module.user_permissions.cof_has_permission",
+#     #"ORC List": "renewal_module.user_permissions.orc_has_permission",
+# }
+ 
+# permission_query_conditions = {
+#     "Opportunity": "renewal_module.user_permissions.opportunity_permission_query",
+#     #"Quotation": "renewal_module.user_permissions.quotation_permission_query",
+#     #"Customer Order Form": "renewal_module.user_permissions.cof_permission_query",
+#     #"ORC List": "renewal_module.user_permissions.orc_permission_query",
+# }
+
+
+permission_query_conditions = {
+    "Opportunity": "renewal_module.access.pqc_opportunity",
+    "Quotation": "renewal_module.access.pqc_quotation",
+    "Customer": "renewal_module.access.pqc_customer",
+    "Contact": "renewal_module.access.pqc_contact",
+    "ORC List": "renewal_module.access.pqc_orc_list",
+    "Customer Order Form": "renewal_module.access.pqc_customer_order_form",
+    "Renewal List": "renewal_module.access.pqc_renewal_list",
+    "Supplier Quotation": "renewal_module.access.pqc_supplier_quotation",
+    "Issue": "renewal_module.access.pqc_issue",
+}
+ 
+has_permission = {
+    "Opportunity": "renewal_module.access.has_perm",
+    "Quotation": "renewal_module.access.has_perm",
+    "Customer": "renewal_module.access.has_perm",
+    "Contact": "renewal_module.access.has_perm",
+    "ORC List": "renewal_module.access.has_perm",
+    "Customer Order Form": "renewal_module.access.has_perm",
+    "Renewal List": "renewal_module.access.has_perm",
+    "Supplier Quotation": "renewal_module.access.has_perm",
+    "Issue": "renewal_module.access.has_perm",
+}
 
 # automatically create page for each record of this doctype
 # website_generators = ["Web Page"]
@@ -259,11 +311,11 @@ after_migrate = "renewal_module.customizations.login_navbar.ensure_login_navbar_
 # Permissions evaluated in scripted ways
 
 # permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
+#   "Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
 # }
 
 # permission_query_conditions = {
-# 	"Opportunity":"renewal_module.tasks.filter_opportunities",
+#   "Opportunity":"renewal_module.tasks.filter_opportunities",
 # }
 
 # has_permission = {
@@ -272,21 +324,22 @@ after_migrate = "renewal_module.customizations.login_navbar.ensure_login_navbar_
 
 #
 # has_permission = {
-# 	"Event": "frappe.desk.doctype.event.event.has_permission",
+#   "Event": "frappe.desk.doctype.event.event.has_permission",
 # }
 
 # DocType Class
 # ---------------
 # Override standard doctype classes
 #override_doctype_class = {
-#	"Notification": "renewal_module.overrides.cust_nofitication.Cust_Notification"
+#   "Notification": "renewal_module.overrides.cust_nofitication.Cust_Notification"
 #}
 # override_doctype_class = {
-# 	"ToDo": "custom_app.overrides.CustomToDo"
+#   "ToDo": "custom_app.overrides.CustomToDo"
 # }
 
 override_doctype_class = {
-	"Employee": "renewal_module.overrides.EmployeeStatus",
+    "Task": "renewal_module.task_override.CustomTask",
+    "Employee": "renewal_module.overrides.EmployeeStatus",
     "Appointment":"renewal_module.appointment_override.CustomAppointment"
 }
 
@@ -295,37 +348,47 @@ override_doctype_class = {
 # Hook on document methods and events
 
 # doc_events = {
-# 	"*": {
-# 		"on_update": "method",
-# 		"on_cancel": "method",
-# 		"on_trash": "method"
-#	}
+#   "*": {
+#       "on_update": "method",
+#       "on_cancel": "method",
+#       "on_trash": "method"
+#   }
 # }
 
 doc_events = {
-	"Customer":{
-		"onload":"renewal_module.api.get_renewals"
-	},
-	"Customer Order Form":{
-		"onload":"renewal_module.api.show_error"
-	},
-	# "Event Registration": {
-	# 	"on_update":"renewal_module.api.email_on_approval"
-	# },
-	# "Event Registration" : {
-	# 	"on_update":"renewal_module.custom_website.doctype.event_registration.event_registration.email_on_approval"
-	# },
-	"Customer Order Form":{
-		"on_update":"renewal_module.api.update_margin_table"
-	},
+    "Notification Log": {
+        "before_insert": "renewal_module.notification_email_ref.remember_reference",
+        "after_insert": "renewal_module.notification_email_ref.forget_reference",
+    },
+    "Email Queue": {
+        "before_insert": "renewal_module.notification_email_ref.fill_email_reference",
+    },
+    "Opportunity": {
+        "on_update": "renewal_module.custom_module.page.opp_list_v3.opp_list_v3.on_opportunity_update"
+    },
+    "Customer":{
+        "onload":"renewal_module.api.get_renewals"
+    },
+    "Customer Order Form":{
+        "onload":"renewal_module.api.show_error"
+    },
+    # "Event Registration": {
+    #   "on_update":"renewal_module.api.email_on_approval"
+    # },
+    # "Event Registration" : {
+    #   "on_update":"renewal_module.custom_website.doctype.event_registration.event_registration.email_on_approval"
+    # },
+    "Customer Order Form":{
+        "on_update":"renewal_module.api.update_margin_table"
+    },
     "Issue": {
         "after_insert": [
-            "renewal_module.api.send_issue_email",
+            #"renewal_module.api.send_issue_email",
             #"renewal_module.sla_escalation.assign_initial_l1"
         ],
         "before_save": [
             "renewal_module.issue_hooks.before_save",
-            "renewal_module.api.send_issue_email_on_agent_change"
+            #"renewal_module.api.send_issue_email_on_agent_change"
         ]
     },
     # "ToDo":{
@@ -344,10 +407,13 @@ doc_events = {
     "Appointment":{
         "after_insert": "renewal_module.appointment_notifications.appointment_after_insert",
         "on_update": "renewal_module.appointment_notifications.appointment_on_update"
+    },
+    "Quotation": {
+        "after_insert": "renewal_module.custom_module.page.quote_list.quote_list.on_quotation_insert",
+        "on_update": "renewal_module.custom_module.page.quote_list.quote_list.on_quotation_update",
+        "on_submit": "renewal_module.custom_module.page.quote_list.quote_list.on_quotation_submit",
+        "on_cancel": "renewal_module.custom_module.page.quote_list.quote_list.on_quotation_cancel",
     }
-
-   
-	
 }
 
 # Scheduled Tasks
@@ -385,16 +451,16 @@ scheduler_events = {
 
 # Overriding Methods
 # ------------------------------
-#
-# override_whitelisted_methods = {
-# 	"frappe.desk.doctype.event.event.get_events": "renewal_module.event.get_events"
-# }
+
+override_whitelisted_methods = {
+    "frappe.desk.desk_page.getpage": "renewal_module.api.custom_getpage"
+}
 #
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,
 # along with any modifications made in other Frappe apps
 # override_doctype_dashboards = {
-# 	"Task": "renewal_module.task.get_dashboard_data"
+#   "Task": "renewal_module.task.get_dashboard_data"
 # }
 
 # exempt linked doctypes from being automatically cancelled
@@ -406,31 +472,31 @@ scheduler_events = {
 # --------------------
 
 user_data_fields = [
-	{
-		"doctype": "{doctype_1}",
-		"filter_by": "{filter_by}",
-		"redact_fields": ["{field_1}", "{field_2}"],
-		"partial": 1,
-	},
-	{
-		"doctype": "{doctype_2}",
-		"filter_by": "{filter_by}",
-		"partial": 1,
-	},
-	{
-		"doctype": "{doctype_3}",
-		"strict": False,
-	},
-	{
-		"doctype": "{doctype_4}"
-	}
+    {
+        "doctype": "{doctype_1}",
+        "filter_by": "{filter_by}",
+        "redact_fields": ["{field_1}", "{field_2}"],
+        "partial": 1,
+    },
+    {
+        "doctype": "{doctype_2}",
+        "filter_by": "{filter_by}",
+        "partial": 1,
+    },
+    {
+        "doctype": "{doctype_3}",
+        "strict": False,
+    },
+    {
+        "doctype": "{doctype_4}"
+    }
 ]
 
 # Authentication and authorization
 # --------------------------------
 
 # auth_hooks = [
-# 	"renewal_module.auth.validate"
+#   "renewal_module.auth.validate"
 # ]
 
 # Translation

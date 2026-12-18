@@ -45,165 +45,82 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 		ticket_type=ticket_type
 	)
 
-	# Statuses that count as "open / active"
-	open_statuses = ("Open", "created", "assigned")
-
 	# Base conditions matching page filters (status, priority, working_agent, etc.)
 	where_clause_base = " AND ".join(conditions)
 
-	# ── Total tickets (matching all filters)
-	total_tickets = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {where_clause_base}",
-		values
-	)[0][0]
+	# Helper to build "My..." condition clause
+	my_clause = "1=1"
+	my_vals = dict(values)
+	if not working_agent:
+		user_roles = frappe.get_roles(user)
+		is_manager = any(r in user_roles for r in ("System Manager", "Administrator", "Arya - Accounts Manager", "Renewal Manager")) or user == "Administrator"
+		has_tech_role = not is_manager and any(r in user_roles for r in ("L1 - Tech Support", "L2 - Tech Support", "L3 - Tech Support", "Tech Support"))
+		if has_tech_role:
+			sales_person_name = None
+			employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
+			if employee:
+				sales_person_name = frappe.db.get_value("Sales Person", {"employee": employee}, "name")
 
-	# ── Total open (matching all filters + status in open_statuses)
-	kpi_open_keys = []
-	total_open_values = dict(values)
-	for idx, st in enumerate(open_statuses):
-		key = f"kpi_open_{idx}"
-		kpi_open_keys.append(f"%({key})s")
-		total_open_values[key] = st
-	
-	total_open_conditions = conditions + [f"status IN ({', '.join(kpi_open_keys)})"]
-	total_open = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(total_open_conditions)}",
-		total_open_values
-	)[0][0]
+			if sales_person_name:
+				my_clause = "(working_agent = %(kpi_user)s OR sales_person = %(kpi_sales_person)s OR sales_person = %(kpi_user)s)"
+				my_vals["kpi_user"] = user
+				my_vals["kpi_sales_person"] = sales_person_name
+			else:
+				my_clause = "working_agent = %(kpi_user)s"
+				my_vals["kpi_user"] = user
 
-	# Helper to build "My..." conditions:
-	# If working_agent was not filtered, we restrict the query to the current logged-in user.
-	# Otherwise, we use the existing conditions (which already filters by the selected working_agent).
-	def get_my_conditions_and_values():
-		my_conds = list(conditions)
-		my_vals = dict(values)
-		if not working_agent:
-			user_roles = frappe.get_roles(user)
-			is_manager = any(r in user_roles for r in ("System Manager", "Administrator", "Arya - Accounts Manager", "Renewal Manager")) or user == "Administrator"
-			has_tech_role = not is_manager and any(r in user_roles for r in ("L1 - Tech Support", "L2 - Tech Support", "L3 - Tech Support", "Tech Support"))
-			if has_tech_role:
-				sales_person_name = None
-				employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
-				if employee:
-					sales_person_name = frappe.db.get_value("Sales Person", {"employee": employee}, "name")
-
-				if sales_person_name:
-					my_conds.append("(working_agent = %(kpi_user)s OR sales_person = %(kpi_sales_person)s OR sales_person = %(kpi_user)s)")
-					my_vals["kpi_user"] = user
-					my_vals["kpi_sales_person"] = sales_person_name
-				else:
-					my_conds.append("working_agent = %(kpi_user)s")
-					my_vals["kpi_user"] = user
-		return my_conds, my_vals
-
-	my_conds, my_vals = get_my_conditions_and_values()
-
-	# ── My total (working agent base, any status)
-	my_total = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_conds)}",
-		my_vals
-	)[0][0]
-
-	# ── My open (working agent open/active statuses)
-	my_open_vals = dict(my_vals)
-	kpi_open_keys = []
-	for idx, st in enumerate(open_statuses):
-		key = f"kpi_open_{idx}"
-		kpi_open_keys.append(f"%({key})s")
-		my_open_vals[key] = st
-	my_open_conditions = my_conds + [f"status IN ({', '.join(kpi_open_keys)})"]
-	my_open = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_open_conditions)}",
-		my_open_vals
-	)[0][0]
-
-	# ── My open only (working agent status = 'Open')
-	my_open_only_conditions = my_conds + ["status = 'Open'"]
-	my_open_only = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_open_only_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── My OEM Escalated only (working agent status = 'OEM Escalated')
-	my_oem_only_conditions = my_conds + ["status = 'OEM Escalated'"]
-	my_oem_only = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_oem_only_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── My closed (working agent resolved/closed statuses)
-	my_closed_conditions = my_conds + ["status IN ('Resolved', 'Closed')"]
-	my_closed = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_closed_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── My open high priority (working agent, open statuses, Critical or High priority)
-	my_open_high_vals = dict(my_open_vals)
-	my_open_high_conditions = my_open_conditions + ["priority IN ('Critical', 'High')"]
-	my_open_high = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_open_high_conditions)}",
-		my_open_high_vals
-	)[0][0]
-
-	# ── My closed in last 7 days
-	my_closed_7days_conditions = my_conds + [
-		"status IN ('Resolved', 'Closed')",
-		"modified >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
-	]
-	my_closed_7days = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(my_closed_7days_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── SLA breaches (working agent base)
-	sla_breaches_vals = dict(my_open_vals)
-	sla_breaches_conditions = my_open_conditions + [
-		"(agreement_status = 'Failed' OR (sla_resolution_by IS NOT NULL AND sla_resolution_by < NOW()))"
-	]
-	sla_breaches = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(sla_breaches_conditions)}",
-		sla_breaches_vals
-	)[0][0]
-
-	# ── Vendor escalations (working agent base)
-	vendor_escalations_conditions = my_conds + ["status = 'OEM Escalated'"]
-	vendor_escalations = frappe.db.sql(
-		f"SELECT COUNT(*) FROM `tabIssue` WHERE {' AND '.join(vendor_escalations_conditions)}",
-		my_vals
-	)[0][0]
-
-	# ── Unique escalated vendor customer names (abbreviated)
-	escalated_rows_conditions = my_conds + [
-		"status = 'OEM Escalated'",
-		"customer IS NOT NULL AND customer != ''"
-	]
-	escalated_rows = frappe.db.sql(
+	# Execute a SINGLE consolidated query for all 12 issue metrics
+	kpi_res = frappe.db.sql(
 		f"""
-		SELECT DISTINCT customer FROM `tabIssue`
-		WHERE {' AND '.join(escalated_rows_conditions)}
-		LIMIT 3
-		""",
-		my_vals
-	)
-	escalated_names = ", ".join([r[0].split(" ")[0] for r in escalated_rows]) if escalated_rows else ""
-
-	# ── Avg resolution time (working agent base)
-	avg_result_conditions = my_conds + [
-		"status IN ('Resolved', 'Closed')",
-		"user_resolution_time IS NOT NULL AND user_resolution_time > 0"
-	]
-	avg_result = frappe.db.sql(
-		f"""
-		SELECT AVG(user_resolution_time)
+		SELECT
+			COUNT(*) AS total_tickets,
+			SUM(CASE WHEN status IN ('Open', 'Assigned', 'Created', 'assigned', 'created', 'open') THEN 1 ELSE 0 END) AS total_open,
+			SUM(CASE WHEN {my_clause} THEN 1 ELSE 0 END) AS my_total,
+			SUM(CASE WHEN {my_clause} AND status IN ('Open', 'Assigned', 'Created', 'assigned', 'created', 'open') THEN 1 ELSE 0 END) AS my_open,
+			SUM(CASE WHEN {my_clause} AND status = 'Open' THEN 1 ELSE 0 END) AS my_open_only,
+			SUM(CASE WHEN {my_clause} AND status = 'OEM Escalated' THEN 1 ELSE 0 END) AS my_oem_only,
+			SUM(CASE WHEN {my_clause} AND status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END) AS my_closed,
+			SUM(CASE WHEN {my_clause} AND status IN ('Open', 'Assigned', 'Created', 'assigned', 'created', 'open') AND priority IN ('Critical', 'High') THEN 1 ELSE 0 END) AS my_open_high,
+			SUM(CASE WHEN {my_clause} AND status IN ('Resolved', 'Closed') AND modified >= DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS my_closed_7days,
+			SUM(CASE WHEN {my_clause} AND status IN ('Open', 'Assigned', 'Created', 'assigned', 'created', 'open') AND (agreement_status = 'Failed' OR (sla_resolution_by IS NOT NULL AND sla_resolution_by < NOW())) THEN 1 ELSE 0 END) AS sla_breaches,
+			SUM(CASE WHEN {my_clause} AND status = 'OEM Escalated' THEN 1 ELSE 0 END) AS vendor_escalations,
+			AVG(CASE WHEN {my_clause} AND status IN ('Resolved', 'Closed') AND user_resolution_time IS NOT NULL AND user_resolution_time > 0 THEN user_resolution_time ELSE NULL END) AS avg_result
 		FROM `tabIssue`
-		WHERE {' AND '.join(avg_result_conditions)}
+		WHERE {where_clause_base}
 		""",
-		my_vals
-	)[0][0]
+		my_vals,
+		as_dict=True
+	)
+
+	row = kpi_res[0] if kpi_res else {}
+	total_tickets = row.get("total_tickets") or 0
+	total_open = row.get("total_open") or 0
+	my_total = row.get("my_total") or 0
+	my_open = row.get("my_open") or 0
+	my_open_only = row.get("my_open_only") or 0
+	my_oem_only = row.get("my_oem_only") or 0
+	my_closed = row.get("my_closed") or 0
+	my_open_high = row.get("my_open_high") or 0
+	my_closed_7days = row.get("my_closed_7days") or 0
+	sla_breaches = row.get("sla_breaches") or 0
+	vendor_escalations = row.get("vendor_escalations") or 0
+	avg_result = row.get("avg_result")
 	avg_hours = round(float(avg_result) / 3600, 1) if avg_result else 0
 
-	# ── Pending calls metrics
+	# ── Unique escalated vendor customer names (only if vendor_escalations > 0)
+	escalated_names = ""
+	if vendor_escalations > 0:
+		escalated_rows = frappe.db.sql(
+			f"""
+			SELECT DISTINCT customer FROM `tabIssue`
+			WHERE {where_clause_base} AND {my_clause} AND status = 'OEM Escalated' AND customer IS NOT NULL AND customer != ''
+			LIMIT 3
+			""",
+			my_vals
+		)
+		escalated_names = ", ".join([r[0].split(" ")[0] for r in escalated_rows]) if escalated_rows else ""
+
+	# ── Pending calls metrics (consolidated single query)
 	call_owner_condition = "owner = %(kpi_user)s"
 	call_values = {"kpi_user": user}
 	if working_agent:
@@ -244,30 +161,23 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 		call_type_join = " JOIN `tabIssue` ON `tabIssue`.`name` = `tabCall List`.`reference_to` AND `tabCall List`.`reference` = 'Issue' "
 		call_type_where = " AND (`tabIssue`.`ticket_type` = 'External' OR `tabIssue`.`ticket_type` IS NULL OR `tabIssue`.`ticket_type` = '') "
 
-	pending_calls_vals = dict(call_values)
-	pending_calls = frappe.db.sql(
+	calls_res = frappe.db.sql(
 		f"""
-		SELECT COUNT(*) FROM `tabCall List`
+		SELECT
+			COUNT(*) AS pending_calls,
+			SUM(CASE WHEN DATE(`tabCall List`.`start_date`) = CURDATE() THEN 1 ELSE 0 END) AS calls_today
+		FROM `tabCall List`
 		{call_type_join}
 		WHERE `tabCall List`.`status` = 'Scheduled'
 		  AND `tabCall List`.{call_owner_condition}
 		  {call_type_where}
 		""",
-		pending_calls_vals
-	)[0][0]
-
-	calls_today_vals = dict(call_values)
-	calls_today = frappe.db.sql(
-		f"""
-		SELECT COUNT(*) FROM `tabCall List`
-		{call_type_join}
-		WHERE `tabCall List`.`status` = 'Scheduled'
-		  AND `tabCall List`.{call_owner_condition}
-		  AND DATE(`tabCall List`.`start_date`) = CURDATE()
-		  {call_type_where}
-		""",
-		calls_today_vals
-	)[0][0]
+		call_values,
+		as_dict=True
+	)
+	calls_row = calls_res[0] if calls_res else {}
+	pending_calls = calls_row.get("pending_calls") or 0
+	calls_today = calls_row.get("calls_today") or 0
 
 	return {
 		"total_tickets": int(total_tickets or 0),
@@ -288,8 +198,15 @@ def get_kpi_counts(status=None, priority=None, working_agent=None, search=None, 
 	}
 
 
+_technician_visit_doctype_ensured = False
+_vendor_escalation_doctype_ensured = False
+_previous_agent_field_ensured = False
+
 
 def ensure_technician_visit_doctype():
+	global _technician_visit_doctype_ensured
+	if _technician_visit_doctype_ensured:
+		return
 	if not frappe.db.exists("DocType", "Technician Visit") or not frappe.db.has_column("Technician Visit", "status"):
 		try:
 			frappe.reload_doc("custom_module", "doctype", "technician_visit", force=True)
@@ -297,9 +214,13 @@ def ensure_technician_visit_doctype():
 			frappe.db.commit()
 		except Exception:
 			pass
+	_technician_visit_doctype_ensured = True
 
 
 def ensure_vendor_escalation_contact_doctype():
+	global _vendor_escalation_doctype_ensured
+	if _vendor_escalation_doctype_ensured:
+		return
 	if not frappe.db.exists("DocType", "Vendor Escalation Contact"):
 		try:
 			frappe.reload_doc("renewal_module", "doctype", "vendor_escalation_contact", force=True)
@@ -307,12 +228,14 @@ def ensure_vendor_escalation_contact_doctype():
 			frappe.db.commit()
 		except Exception:
 			pass
-	try:
-		frappe.reload_doc("renewal_module", "doctype", "vendor_escalation", force=True)
-		frappe.db.updatedb("Vendor Escalation")
-		frappe.db.commit()
-	except Exception:
-		pass
+	if not frappe.db.exists("DocType", "Vendor Escalation"):
+		try:
+			frappe.reload_doc("renewal_module", "doctype", "vendor_escalation", force=True)
+			frappe.db.updatedb("Vendor Escalation")
+			frappe.db.commit()
+		except Exception:
+			pass
+	_vendor_escalation_doctype_ensured = True
 
 
 @frappe.whitelist()
@@ -327,9 +250,12 @@ def get_ticket_detail(issue_name):
 	ensure_technician_visit_doctype()
 	ensure_vendor_escalation_contact_doctype()
 
-	# pyrefly: ignore [missing-import]
-	from renewal_module.issue_hooks import ensure_custom_previous_agent_field
-	ensure_custom_previous_agent_field()
+	global _previous_agent_field_ensured
+	if not _previous_agent_field_ensured:
+		# pyrefly: ignore [missing-import]
+		from renewal_module.issue_hooks import ensure_custom_previous_agent_field
+		ensure_custom_previous_agent_field()
+		_previous_agent_field_ensured = True
 
 	issue = frappe.get_doc("Issue", issue_name)
 
@@ -395,10 +321,14 @@ def get_ticket_detail(issue_name):
 	if issue.customer:
 		customer_territory = frappe.db.get_value("Customer", issue.customer, "territory")
 
+	_user_details_cache = {}
+
 	# Resolve user details for working_agent, raised_by, sales_person
 	def get_user_details(user_id):
 		if not user_id:
 			return {"full_name": "", "user_image": "", "role_profile": "", "designation": ""}
+		if user_id in _user_details_cache:
+			return _user_details_cache[user_id]
 		user_data = frappe.db.get_value(
 			"User", user_id,
 			["full_name", "user_image", "role_profile_name"],
@@ -407,13 +337,16 @@ def get_ticket_detail(issue_name):
 		if user_data:
 			# Also try to get designation from linked Employee record
 			designation = frappe.db.get_value("Employee", {"user_id": user_id}, "designation") or ""
-			return {
+			res = {
 				"full_name":    user_data.get("full_name") or user_id,
 				"user_image":   user_data.get("user_image") or "",
 				"role_profile": user_data.get("role_profile_name") or "",
 				"designation":  designation,
 			}
-		return {"full_name": user_id, "user_image": "", "role_profile": "", "designation": ""}
+		else:
+			res = {"full_name": user_id, "user_image": "", "role_profile": "", "designation": ""}
+		_user_details_cache[user_id] = res
+		return res
 
 	def get_user_role(user_id):
 		if not user_id:
@@ -583,25 +516,41 @@ def get_ticket_detail(issue_name):
 		order_by="creation desc"
 	)
 
-	for esc in vendor_escalations:
-		notes = frappe.get_all(
+	if vendor_escalations:
+		esc_names = [e.name for e in vendor_escalations]
+		all_notes = frappe.get_all(
 			"CRM Note",
-			filters={"parent": esc.name, "parenttype": "Vendor Escalation"},
-			fields=["note", "added_by", "added_on", "name", "idx"],
+			filters={"parent": ["in", esc_names], "parenttype": "Vendor Escalation"},
+			fields=["note", "added_by", "added_on", "name", "idx", "parent"],
 			order_by="added_on desc"
 		)
-		esc["notes"] = notes
-		esc["internal_oem_notes"] = notes[0].note if notes else ""
+		notes_by_esc = {}
+		for n in all_notes:
+			notes_by_esc.setdefault(n.parent, []).append(n)
 
+		all_contacts = []
 		try:
-			contacts = frappe.get_all(
+			all_contacts = frappe.get_all(
 				"Vendor Escalation Contact",
-				filters={"parent": esc.name, "parenttype": "Vendor Escalation"},
-				fields=["contact_person_name", "email_id", "contact_number", "is_poc", "name", "idx"],
+				filters={"parent": ["in", esc_names], "parenttype": "Vendor Escalation"},
+				fields=["contact_person_name", "email_id", "contact_number", "is_poc", "name", "idx", "parent"],
 				order_by="idx asc"
 			)
-			esc["contacts"] = contacts
 		except Exception:
+			all_contacts = []
+		contacts_by_esc = {}
+		for c in all_contacts:
+			contacts_by_esc.setdefault(c.parent, []).append(c)
+
+		for esc in vendor_escalations:
+			esc_notes = notes_by_esc.get(esc.name, [])
+			esc["notes"] = esc_notes
+			esc["internal_oem_notes"] = esc_notes[0].note if esc_notes else ""
+			esc["contacts"] = contacts_by_esc.get(esc.name, [])
+	else:
+		for esc in vendor_escalations:
+			esc["notes"] = []
+			esc["internal_oem_notes"] = ""
 			esc["contacts"] = []
 
 	technician_visits = []
@@ -808,7 +757,45 @@ def get_ticket_detail(issue_name):
 			l3_escalated_name = get_user_fullname(todo.allocated_to)
 			l3_escalated_time = str(todo.creation)
 
+	# Resolve accurate resolution date and first response date
+	sla_res_dt = issue.get("sla_resolution_date") or issue.get("custom_resolved_date")
+	if not sla_res_dt and issue.status in ("Resolved", "Closed"):
+		ver = frappe.db.sql("""
+			SELECT creation FROM `tabVersion`
+			WHERE ref_doctype = 'Issue' AND docname = %s
+			AND data LIKE '%%"status"%%"Resolved"%%'
+			ORDER BY creation ASC LIMIT 1
+		""", (issue_name,), as_dict=True)
+		if ver:
+			sla_res_dt = ver[0].creation
+		else:
+			sla_res_dt = issue.modified
+
+	first_responded_on = None
+	if issue.get("first_response_time"):
+		try:
+			first_responded_on = get_datetime(issue.creation) + timedelta(seconds=float(issue.first_response_time))
+		except Exception:
+			pass
+	if not first_responded_on:
+		first_comms = frappe.get_all(
+			"Communication",
+			filters={
+				"reference_doctype": "Issue",
+				"reference_name": issue_name,
+				"sent_or_received": "Sent"
+			},
+			fields=["creation"],
+			order_by="creation asc",
+			limit=1
+		)
+		if first_comms:
+			first_responded_on = first_comms[0].creation
+
 	return {
+		"sla_resolution_date": str(sla_res_dt) if sla_res_dt else None,
+		"custom_resolved_date": str(issue.get("custom_resolved_date")) if issue.get("custom_resolved_date") else None,
+		"first_responded_on": str(first_responded_on) if first_responded_on else None,
 		"l1_claim_user": l1_claim_user,
 		"l1_claim_name": l1_claim_name,
 		"l1_claim_time": l1_claim_time,
@@ -840,6 +827,7 @@ def get_ticket_detail(issue_name):
 		"priority": issue.priority,
 		"customer": issue.customer,
 		"raised_by": issue.raised_by,
+		"raised_via_channel": issue.raised_via_channel,
 		"owner": issue.owner,
 		"sales_person": issue.sales_person,
 		"working_agent": working_agent,
@@ -1336,6 +1324,17 @@ def get_list_data(start=0, page_length=20, status=None, priority=None, working_a
 		as_dict=True
 	)
 
+	# Bulk fetch user details for working agents to avoid N+1 queries
+	agents = {r.get("working_agent") for r in issues if r.get("working_agent")}
+	users_map = {}
+	if agents:
+		user_rows = frappe.get_all(
+			"User",
+			filters={"name": ["in", list(agents)]},
+			fields=["name", "first_name", "last_name", "user_image"]
+		)
+		users_map = {u.name: u for u in user_rows}
+
 	for r in issues:
 		raw = r.get("_comments") or "[]"
 		try:
@@ -1351,14 +1350,17 @@ def get_list_data(start=0, page_length=20, status=None, priority=None, working_a
 		agent = r.get("working_agent")
 		r["assigned_to_image"] = None
 		r["assigned_to_initials"] = None
-		if agent:
-			user_data = frappe.db.get_value("User", agent, ["first_name", "last_name", "user_image"], as_dict=True)
-			if user_data:
-				if user_data.user_image:
-					r["assigned_to_image"] = user_data.user_image
-				else:
-					initials = (user_data.first_name[0] if user_data.first_name else "") + (user_data.last_name[0] if user_data.last_name else "")
-					r["assigned_to_initials"] = initials or agent[0].upper()
+		if agent and agent in users_map:
+			user_data = users_map[agent]
+			if user_data.get("user_image"):
+				r["assigned_to_image"] = user_data.get("user_image")
+			else:
+				first_name = user_data.get("first_name") or ""
+				last_name = user_data.get("last_name") or ""
+				initials = (first_name[0] if first_name else "") + (last_name[0] if last_name else "")
+				r["assigned_to_initials"] = initials or agent[0].upper()
+		elif agent:
+			r["assigned_to_initials"] = agent[0].upper()
 
 	return {
 		"data": issues,
@@ -1373,6 +1375,14 @@ def get_issue_activity(issue_name):
         return []
     
     activity = []
+    _fullname_cache = {}
+
+    def _get_name(uid):
+        if not uid:
+            return ""
+        if uid not in _fullname_cache:
+            _fullname_cache[uid] = frappe.utils.get_fullname(uid) or uid
+        return _fullname_cache[uid]
 
     comments = frappe.get_all(
         "Comment",
@@ -1404,7 +1414,7 @@ def get_issue_activity(issue_name):
     }
 
     for c in comments:
-        user_fullname = frappe.utils.get_fullname(c.owner)
+        user_fullname = _get_name(c.owner)
         comment_label, comment_color = comment_type_map.get(c.comment_type, ("Activity", "info"))
         desc = frappe.utils.strip_html_tags(c.content or "")
 
@@ -1422,13 +1432,21 @@ def get_issue_activity(issue_name):
     communications = frappe.get_all(
         "Communication",
         filters={"reference_doctype": "Issue", "reference_name": issue_name},
-        fields=["subject", "content", "sender_full_name", "creation", "communication_type", "sender", "recipients", "cc"],
+        fields=["subject", "content", "sender_full_name", "creation", "communication_type", "sender", "recipients", "cc", "sent_or_received"],
         order_by="creation desc"
     )
     for c in communications:
+        comm_title = "Communication Added"
+        if c.sent_or_received == "Received":
+            comm_title = f"Email received from {c.sender_full_name or c.sender or 'Customer'}"
+        elif c.recipients:
+            comm_title = f"Notification sent to {c.recipients}"
+        elif c.sender_full_name:
+            comm_title = f"Email sent by {c.sender_full_name}"
+
         activity.append({
             "type": "Communication",
-            "title": f"Notification sent to {c.recipients}" or "Communication Added",
+            "title": comm_title,
             "description": c.content or "",
             "timestamp": str(c.creation),
             "display": frappe.utils.format_datetime(c.creation, "medium"),
@@ -1437,14 +1455,18 @@ def get_issue_activity(issue_name):
             "is_html": True,
             "subject": c.subject or "",
             "recipients": c.recipients or "",
-            "cc": c.cc or ""
+            "cc": c.cc or "",
+            "sender": c.sender or "",
+            "sender_full_name": c.sender_full_name or "",
+            "sent_or_received": c.sent_or_received or ""
         })
 
     versions = frappe.get_all(
         "Version",
         filters={"ref_doctype": "Issue", "docname": issue_name},
         fields=["data", "creation", "owner"],
-        order_by="creation desc"
+        order_by="creation desc",
+        limit=50
     )
     for v in versions:
         data = frappe.parse_json(v.data)
@@ -1452,7 +1474,7 @@ def get_issue_activity(issue_name):
             for change in data["changed"]:
                 if change[0] == "status":
                     old_status, new_status = change[1], change[2]
-                    user_fullname = frappe.utils.get_fullname(v.owner)
+                    user_fullname = _get_name(v.owner)
                     activity.append({
                         "type": "Status Change",
                         "title": f'Status Changed to "{new_status}"',
@@ -1468,7 +1490,7 @@ def get_issue_activity(issue_name):
         "Issue", issue_name, ["creation", "raised_by"], as_dict=True
     )
     if issue:
-        user_fullname = frappe.utils.get_fullname(issue.raised_by)
+        user_fullname = _get_name(issue.raised_by)
         activity.append({
             "type": "Created",
             "title": "Ticket Created",
@@ -1488,7 +1510,7 @@ def get_issue_activity(issue_name):
         order_by="creation desc"
     )
     for log in time_logs:
-        user_fullname = frappe.utils.get_fullname(log.user)
+        user_fullname = _get_name(log.user)
         duration_desc = ""
         if log.time_duration:
             total_seconds = int(log.time_duration)
@@ -2241,6 +2263,8 @@ def create_issue_ticket(doc_data):
 
 	doc = frappe.new_doc("Issue")
 	doc.update(doc_data)
+	if not doc.status:
+		doc.status = "Created"
 	doc.ticket_type = ticket_type
 
 	if contacts:

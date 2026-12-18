@@ -1,0 +1,70 @@
+<!-- Supplier Quotation Dashboard: same layout model as COF Summary (cof_summary.html) -->
+<div id="sq-dashboard-root" class="sqd-root">
+	<main class="sqd-main">
+		<div class="sqd-head">
+			<div>
+				<div class="sqd-crumb">Buying <span>›</span> Supplier Quotation</div>
+				<h2 class="sqd-title">Supplier Quotation Dashboard</h2>
+				<div class="sqd-sub" data-ref="subtitle">Loading…</div>
+			</div>
+			<div class="sqd-actions">
+				<button type="button" class="sqd-btn" data-act="report">↗ Open report</button>
+				<button type="button" class="sqd-btn sqd-refresh" data-act="refresh"><span class="sqd-rf">↻</span>
+					Refresh</button>
+			</div>
+		</div>
+
+		<div class="sqd-fbar" data-ref="fbar"></div>
+
+		<div class="sqd-kpis" data-ref="kpis"></div>
+
+		<div class="sqd-row">
+			<section class="sqd-card" data-ref="actions">
+				<div class="sqd-card-h"><b>Action needed</b><span data-ref="actions-sub">as of today</span></div>
+				<div class="sqd-card-body">
+					<div class="sqd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="sqd-card" data-ref="mix">
+				<div class="sqd-card-h"><b>Brand mix</b><span>line amount before tax · share of period</span></div>
+				<div class="sqd-card-body">
+					<div class="sqd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<div class="sqd-row sqd-row-2">
+			<section class="sqd-card" data-ref="chart">
+				<div class="sqd-card-h"><b data-ref="chart-title">Quoted value</b><span data-ref="chart-sub">by
+						quotation date</span>
+					<div class="sqd-segs" data-ref="chart-segs"></div>
+				</div>
+				<div class="sqd-card-body">
+					<div class="sqd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="sqd-card" data-ref="status">
+				<div class="sqd-card-h"><b>Quotations by status</b><span>from submission and Valid Till</span></div>
+				<div class="sqd-card-body">
+					<div class="sqd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<section class="sqd-card sqd-flush" data-ref="table">
+			<div class="sqd-card-h"><b>Comparison by</b>
+				<div class="sqd-seg" data-ref="groups"></div><span class="sqd-hint" data-ref="table-hint"></span>
+			</div>
+			<div class="sqd-card-body">
+				<div class="sqd-empty">Loading…</div>
+			</div>
+		</section>
+
+		<section class="sqd-card" data-ref="links">
+			<div class="sqd-card-h"><b>Document links</b><span data-ref="links-sub">all time</span></div>
+			<div class="sqd-card-body">
+				<div class="sqd-empty">Loading…</div>
+			</div>
+		</section>
+	</main>
+</div>

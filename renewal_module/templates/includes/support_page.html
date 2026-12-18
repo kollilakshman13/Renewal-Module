@@ -70,6 +70,135 @@
         const pageLength = 10;
         let totalUnread = 0;
 
+        const DEFAULT_CUSTOM_PAGE_MAP = {
+            "Customer": "customer-list",
+            "Contact": "contact-list",
+            "Address": "address-list",
+            "Opportunity": "opp-list",
+            "Quotation": "quote-list",
+            "Customer Order Form": "cof-list",
+            "Supplier Quotation": "supplier-quote-list",
+            "Issue": "ticket-list",
+            "HD Ticket": "ticket-list",
+            "Task": "tasks",
+            "Appointment": "appointments",
+            "Call Log": "call-lists",
+            "Call Log Management": "call-lists",
+            "Job Applicant": "candidates",
+            "Job Opening": "job-posting",
+            "Job Request": "job-request",
+            "Interview": "interview-schedulers",
+            "Job Recruitment": "job-recruitment",
+            "Event": "customcalendar",
+            "Custom Calendar": "customcalendar",
+            "Item": "items",
+            "Issue Report": "issue-report"
+        };
+
+        function showNotificationModal(notification) {
+            const safeSubject = typeof DOMPurify !== "undefined"
+                ? DOMPurify.sanitize(String(notification.subject || __("Notification")))
+                : frappe.utils.escape_html(String(notification.subject || __("Notification")));
+
+            let rawContent = notification.email_content || notification.subject || "";
+            const safeContent = typeof DOMPurify !== "undefined"
+                ? DOMPurify.sanitize(rawContent)
+                : frappe.utils.escape_html(rawContent);
+
+            const timeStr = notification.creation
+                ? frappe.datetime.prettyDate(notification.creation)
+                : "";
+            const senderStr = notification.from_user
+                ? frappe.utils.escape_html(notification.from_user)
+                : "";
+
+            const modalHtml = `
+                <div class="notification-dialog-body" style="padding: 6px 2px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid #e5e7eb; font-size: 12px; color: #6b7280;">
+                        <div>${senderStr ? `<strong>From:</strong> ${senderStr}` : ""}</div>
+                        <div><i class="fa fa-clock-o me-1"></i>${timeStr}</div>
+                    </div>
+                    <div style="font-size: 13.5px; line-height: 1.6; color: #1f2937; word-break: break-word;">
+                        ${safeContent || "<p class='text-muted'>No additional content.</p>"}
+                    </div>
+                </div>
+            `;
+
+            const d = new frappe.ui.Dialog({
+                title: safeSubject,
+                fields: [
+                    {
+                        fieldname: "content_html",
+                        fieldtype: "HTML",
+                        options: modalHtml
+                    }
+                ],
+                primary_action_label: __("Close"),
+                primary_action: () => d.hide()
+            });
+            d.show();
+        }
+
+        function openNotification(notification, element) {
+            markAsRead(notification, element);
+            const dropdownEl = document.getElementById("notifDropdown") || document.querySelector(".notif-dropdown");
+            if (dropdownEl) {
+                dropdownEl.classList.remove("open", "show");
+                dropdownEl.setAttribute("aria-hidden", "true");
+            }
+
+            const customPageMap = Object.assign({}, DEFAULT_CUSTOM_PAGE_MAP, window.NOTIFICATION_CUSTOM_PAGE_MAP || {});
+            const docType = notification.document_type;
+            const docName = notification.document_name;
+            const link = notification.link;
+
+            if (link && typeof link === "string") {
+                const trimmedLink = link.trim();
+                if (/^https?:\/\//i.test(trimmedLink)) {
+                    window.open(trimmedLink, "_blank");
+                    return;
+                } else {
+                    const internalRoute = trimmedLink.replace(/^\/?(app\/)?/, "").replace(/^#/, "");
+                    frappe.set_route(internalRoute);
+                    return;
+                }
+            }
+
+            if (docType && typeof frappe !== "undefined" && frappe.model && typeof frappe.model.can_read === "function") {
+                if (!frappe.model.can_read(docType)) {
+                    if (typeof frappe.show_alert === "function") {
+                        frappe.show_alert({
+                            message: __("You do not have permission to view {0} records.", [docType]),
+                            indicator: "orange"
+                        }, 5);
+                    }
+                    showNotificationModal(notification);
+                    return;
+                }
+            }
+
+            if (docType && customPageMap[docType]) {
+                const page = customPageMap[docType];
+                if (docName) {
+                    frappe.set_route(page, docName);
+                } else {
+                    frappe.set_route(page);
+                }
+                return;
+            }
+
+            if (docType) {
+                if (docName) {
+                    frappe.set_route("Form", docType, docName);
+                } else {
+                    frappe.set_route("List", docType);
+                }
+                return;
+            }
+
+            showNotificationModal(notification);
+        }
+
         /*Load Notifications*/
         function loadNotifications(reset = false) {
             if (reset) {
@@ -101,9 +230,21 @@
                         const safeHtml = (typeof DOMPurify !== "undefined")
                             ? DOMPurify.sanitize(String(n.subject || ""))
                             : frappe.utils.escape_html(String(n.subject || ""));
+
+                        let docInfoHtml = "";
+                        if (n.document_type) {
+                            const safeDocType = frappe.utils.escape_html(n.document_type);
+                            const safeDocName = n.document_name ? ` · ${frappe.utils.escape_html(n.document_name)}` : "";
+                            docInfoHtml = `<div class="notif-doc-ref text-muted" style="font-size: 11px; margin-top: 2px;">
+                                <i class="fa fa-file-text-o me-1"></i>${safeDocType}${safeDocName}
+                            </div>`;
+                        }
+
                         notificationDiv.className = "dropdown-item notification-item py-2 text-wrap d-flex align-items-center gap-2";
+                        notificationDiv.setAttribute("role", "button");
+                        notificationDiv.setAttribute("tabindex", "0");
                         notificationDiv.innerHTML = `
-						<span class="rounded-circle ${dotClass}" style="width:10px; height:10px; flex-shrink:0;"></span>
+						<span class="rounded-circle ${dotClass}" style="width:10px; height:10px; flex-shrink:0; cursor:pointer;" title="${n.read ? "Read" : "Mark as read"}"></span>
 						<span class="flex-shrink-0 position-relative">
 							<span class="avatar-md rounded-circle bg-light d-flex align-items-center justify-content-center">
 								<i class="ti ti-bell fs-4 text-primary"></i>
@@ -111,11 +252,31 @@
 						</span>
 						<span class="flex-grow-1 text-muted">
 							<span class="fw-medium text-body">${safeHtml}</span><br>
+                            ${docInfoHtml}
 							<span class="fs-xs">${frappe.datetime.prettyDate(n.creation)}</span>
 						</span>
 					`;
 
-                        notificationDiv.addEventListener("click", () => markAsRead(n, notificationDiv));
+                        const dotEl = notificationDiv.querySelector("span.rounded-circle");
+                        if (dotEl) {
+                            dotEl.addEventListener("click", (e) => {
+                                e.stopPropagation();
+                                markAsRead(n, notificationDiv);
+                            });
+                        }
+
+                        notificationDiv.addEventListener("click", (e) => {
+                            e.stopPropagation();
+                            openNotification(n, notificationDiv);
+                        });
+
+                        notificationDiv.addEventListener("keydown", (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                openNotification(n, notificationDiv);
+                            }
+                        });
+
                         container.appendChild(notificationDiv);
                     });
 
@@ -139,21 +300,21 @@
         function markAsRead(notification, element) {
             if (notification.read) return;
 
+            notification.read = 1;
+            if (element) {
+                const dot = element.querySelector("span.rounded-circle");
+                if (dot) {
+                    dot.classList.remove("bg-primary");
+                    dot.classList.add("border", "border-primary");
+                    dot.setAttribute("title", __("Read"));
+                }
+            }
+            if (totalUnread > 0) totalUnread--;
+            updateBadge(totalUnread);
+
             frappe.call({
                 method: "renewal_module.api.mark_notification_as_read",
-                args: { notification_name: notification.name },
-                callback: (r) => {
-                    if (!r.exc) {
-                        const dot = element.querySelector("span.rounded-circle");
-                        if (dot) {
-                            dot.classList.remove("bg-primary");
-                            dot.classList.add("border", "border-primary");
-                        }
-                        notification.read = 1;
-                        if (totalUnread > 0) totalUnread--;
-                        updateBadge(totalUnread);
-                    }
-                }
+                args: { notification_name: notification.name }
             });
         }
 

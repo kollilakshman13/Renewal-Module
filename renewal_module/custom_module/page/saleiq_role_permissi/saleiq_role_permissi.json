@@ -1,0 +1,32 @@
+{
+ "content": null,
+ "creation": "2026-11-05 16:05:21.756819",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-16 12:17:21.502737",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "saleiq-role-permissi",
+ "owner": "Administrator",
+ "page_name": "saleiq-role-permissi",
+ "roles": [
+  {
+   "role": "Administrator"
+  },
+  {
+   "role": "HR Head"
+  },
+  {
+   "role": "HR Manager"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Role Permissions"
+}

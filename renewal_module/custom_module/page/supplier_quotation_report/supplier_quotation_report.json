@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2026-12-14 12:19:54.376292",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-14 12:19:54.376292",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "supplier-quotation-report",
+ "owner": "Administrator",
+ "page_name": "supplier-quotation-report",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Supplier Quotation Report"
+}

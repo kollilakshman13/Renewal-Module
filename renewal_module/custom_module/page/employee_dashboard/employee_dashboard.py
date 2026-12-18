@@ -27,7 +27,7 @@ def get_monthly_opp_data(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_monthly_data(filters_data)
     months = []
     amounts = [] 
@@ -60,7 +60,7 @@ def get_brand_wise_data(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     brand = []
     amounts = [] 
@@ -90,7 +90,7 @@ def get_brand_wise_data_tw(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     brand = []
     amounts = [] 
@@ -120,7 +120,7 @@ def get_brand_wise_data_tm(sales_person=None):
     else:
         filters_data["sales_person"] = [sales_person]
     
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_brand_data(filters_data)
     brand = []
     amounts = [] 
@@ -149,7 +149,7 @@ def get_item_group_wise_data(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_item_group_data(filters_data)
     list_opp = []
     amount =[]
@@ -176,7 +176,7 @@ def get_funnel_data(sales_person= None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_sales_stage_data(filters_data)
     funnel = []
     amounts = [] 
@@ -206,7 +206,7 @@ def get_total_amount(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -235,7 +235,7 @@ def get_won_amount(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -260,7 +260,7 @@ def get_lost_amount(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -287,7 +287,7 @@ def get_opp_count(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -316,7 +316,7 @@ def get_won_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -341,7 +341,7 @@ def get_lost_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -368,7 +368,7 @@ def get_opp_count_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -418,7 +418,7 @@ def get_closure_opp_count_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -446,7 +446,7 @@ def get_closure_opp_amount_tw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -472,7 +472,7 @@ def get_closure_opp_count_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -500,7 +500,7 @@ def get_closure_opp_amount_tm(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -527,7 +527,7 @@ def get_rnwls_count_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     count =0
@@ -556,7 +556,7 @@ def get_rnwls_amount_lw(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_data(filters_data)
     list_opp = []
     sum =0.0
@@ -586,7 +586,7 @@ def get_target_data(sales_person=None):
         pass
     else:
         filters_data["sales_person"] = [sales_person]
-    columns = get_columns()	
+    columns = get_columns() 
     data = get_monthly_data(filters_data)
     months = []
     amounts = [] 

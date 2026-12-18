@@ -175,6 +175,13 @@ var customerlistpage = class customerlistpage {
 		this._fetch_in_process = false;
 		this._filtersLoaded = false;
 		this.selected_customers = new Set();
+		this.fiveYearBillingData = [];
+		this.fiveYearTaxMode = "net";
+		this._lastFiveYearStatsHeight = 0;
+		this._lastFiveYearChartWidth = 0;
+		this._fiveYearResizeObserver = null;
+		this.monthlyBillingData = [];
+		this.monthlyBillingMode = "net";
 
 		// ─── Activity section state ────────────────────────────────────
 		this.custDetailActivities = [];
@@ -642,9 +649,13 @@ var customerlistpage = class customerlistpage {
 					gstin: customer_data.gstin,
 					standing: customer_data.custom_customer_status ? (customer_data.custom_customer_status.toLowerCase().includes("overdue") ? "due" : customer_data.custom_customer_status.toLowerCase().includes("warn") ? "warn" : "good") : "good",
 					outstanding: customer_data.outstanding || 0,
+					overdue: customer_data.overdue || 0,
+					upcoming_due: customer_data.upcoming_due || 0,
 					credit_limit: (customer_data.credit_limits && customer_data.credit_limits[0]) ? customer_data.credit_limits[0].credit_limit : 0,
 					open_opps: customer_data.open_opps || 0,
 					billed_ytd: customer_data.billed_ytd || 0,
+					billed_net: customer_data.billed_net != null ? customer_data.billed_net : 0,
+					billed_tax: customer_data.billed_tax != null ? customer_data.billed_tax : 0,
 					contacts: (customer_data.contacts || []).map(c => ({
 						id: c.name,
 						n: c.full_name || c.name || "Contact",
@@ -692,7 +703,10 @@ var customerlistpage = class customerlistpage {
 					portal_users: customer_data.portal_users || [],
 					renewals_db: customer_data.renewals_db || [],
 					active_renewals: customer_data.renewals || [],
-					new_renewals: customer_data.new_renewals || []
+					new_renewals: customer_data.new_renewals || [],
+					connection_counts: customer_data.connection_counts || {},
+					brands: customer_data.brands || [],
+					item_groups: customer_data.item_groups || []
 				}, true);
 				loadFullDetail();
 			},
@@ -738,9 +752,9 @@ var customerlistpage = class customerlistpage {
 
 		// Route map — where each badge click navigates to
 		const ROUTE_MAP = {
-			"Opportunity": "opp-list",
-			"Quotation": "quote-list",
-			"Customer Order Form": "cof-list",
+			"Opportunity": "opp-list-v3",
+			"Quotation": "quote-list-v3",
+			"Customer Order Form": "cof-list-v3",
 			"Sales Order": "sales-order",
 			"Sales Invoice": "sales-invoice",
 			"Renewal List": "renewal-list",
@@ -782,34 +796,43 @@ var customerlistpage = class customerlistpage {
 				</div>
 			</div>`).join("");
 
-		// Fetch live count for each visible badge asynchronously
-		visibleGroups.forEach(g => {
-			g.items.forEach(item => {
-				frappe.call({
-					method: "renewal_module.custom_module.page.customer_list.customer_list.get_connection_count",
-					args: {
-						doctype: item.label,
-						customer_id: customerId,
-						customer_field: item.field
-					},
-					callback: (r) => {
-						const count = (r && r.message != null) ? r.message : 0;
-						const badge = container.querySelector(`.cust-conn-count[data-doctype="${item.label}"]`);
-						if (badge) {
-							badge.textContent = count;
-							badge.style.animation = "none";  // stop pulse once loaded
-						}
-					},
-					error: () => {
-						const badge = container.querySelector(`.cust-conn-count[data-doctype="${item.label}"]`);
-						if (badge) {
-							badge.textContent = "—";
-							badge.style.animation = "none";
-						}
+		// Use pre-computed connection_counts if available (0ms delay, 0 network calls)
+		if (this.active && this.active.connection_counts && Object.keys(this.active.connection_counts).length > 0) {
+			visibleGroups.forEach(g => {
+				g.items.forEach(item => {
+					const badge = container.querySelector(`.cust-conn-count[data-doctype="${item.label}"]`);
+					if (badge) {
+						badge.textContent = this.active.connection_counts[item.label] ?? 0;
+						badge.style.animation = "none";
 					}
 				});
 			});
-		});
+		} else {
+			// Single batch fetch fallback instead of 9 parallel HTTP calls
+			frappe.call({
+				method: "renewal_module.custom_module.page.customer_list.customer_list.get_all_connection_counts",
+				args: { customer_id: customerId },
+				callback: (r) => {
+					const counts = (r && r.message) || {};
+					if (this.active) this.active.connection_counts = counts;
+					visibleGroups.forEach(g => {
+						g.items.forEach(item => {
+							const badge = container.querySelector(`.cust-conn-count[data-doctype="${item.label}"]`);
+							if (badge) {
+								badge.textContent = counts[item.label] ?? 0;
+								badge.style.animation = "none";
+							}
+						});
+					});
+				},
+				error: () => {
+					container.querySelectorAll(".cust-conn-count").forEach(b => {
+						b.textContent = "—";
+						b.style.animation = "none";
+					});
+				}
+			});
+		}
 
 		// ---------------------------------------------------------------
 		// Navigation config — same as customers.js toggleInlineConnectionDetails
@@ -817,9 +840,9 @@ var customerlistpage = class customerlistpage {
 		// Standard Frappe list views use /app/list/<slug>?field=["=","val"]
 		// ---------------------------------------------------------------
 		const NAV_CONFIG = {
-			"Opportunity": { doctype: "Opportunity", fieldname: "party_name", customRoute: "opp-list" },
-			"Quotation": { doctype: "Quotation", fieldname: "party_name", customRoute: "quote-list" },
-			"Customer Order Form": { doctype: "Customer Order Form", fieldname: "customer", customRoute: "cof-list" },
+			"Opportunity": { doctype: "Opportunity", fieldname: "party_name", customRoute: "opp-list-v3" },
+			"Quotation": { doctype: "Quotation", fieldname: "party_name", customRoute: "quote-list-v3" },
+			"Customer Order Form": { doctype: "Customer Order Form", fieldname: "customer", customRoute: "cof-list-v3" },
 			"Sales Order": { doctype: "Sales Order", fieldname: "customer", customRoute: "sales-order" },
 			"Sales Invoice": { doctype: "Sales Invoice", fieldname: "customer", customRoute: "sales-invoice" },
 			"Renewal List": { doctype: "Renewal List", fieldname: "customer_name", customRoute: "renewal-list" },
@@ -1095,34 +1118,367 @@ var customerlistpage = class customerlistpage {
 		</div>`;
 	}
 
-	monthlyBarChart(data) {
+	monthlyBarChart(data, mode = (this.monthlyBillingMode || "net")) {
 		if (!data || !data.length) return `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>No billing data</span></div>`;
-		const max = Math.max(...data.map(d => d.amount), 1);
+
+		const isNet = mode === "net";
+		const isStacked = mode === "stacked";
+
+		const max = Math.max(...data.map(d => {
+			if (isNet) {
+				return Number(d.net_amount != null ? d.net_amount : d.amount) || 0;
+			}
+			return Number(d.amount) || 0;
+		}), 1);
+
 		const barHeight = 140;
 		const bars = data.map(d => {
-			const h = Math.max(4, Math.round((d.amount / max) * barHeight));
-			return `<div class="cust-monthly-bar-col" title="${escapeHTML(d.month)}: ${escapeHTML(INR(d.amount))}">
-				<div class="cust-monthly-bar-val">${escapeHTML(compactINR(d.amount))}</div>
-				<div class="cust-monthly-bar" style="height:${h}px;"></div>
+			const totalVal = Number(d.amount) || 0;
+			const netVal = Number(d.net_amount != null ? d.net_amount : d.amount) || 0;
+			const taxVal = Number(d.tax_amount != null ? d.tax_amount : 0) || 0;
+
+			const tooltip = `${escapeHTML(d.month)}&#10;` +
+				`• Net Amount: ${escapeHTML(INR(netVal))}&#10;` +
+				`• Tax Amount: ${escapeHTML(INR(taxVal))}&#10;` +
+				`• Total Amount: ${escapeHTML(INR(totalVal))}`;
+
+			let displayVal = totalVal;
+			let barHTML = "";
+
+			if (isNet) {
+				displayVal = netVal;
+				const h = Math.max(4, Math.round((netVal / max) * barHeight));
+				barHTML = `<div class="cust-monthly-bar net" style="height:${h}px;" title="${tooltip}"></div>`;
+			} else if (isStacked) {
+				displayVal = totalVal;
+				const hTotal = Math.max(4, Math.round((totalVal / max) * barHeight));
+				const hNet = totalVal > 0 ? Math.round((netVal / totalVal) * hTotal) : hTotal;
+				const hTax = Math.max(0, hTotal - hNet);
+				barHTML = `<div class="cust-monthly-bar-stacked" style="height:${hTotal}px;" title="${tooltip}">
+					${hTax > 0 ? `<div class="cust-monthly-bar-seg tax" style="height:${hTax}px;" title="Tax: ${escapeHTML(INR(taxVal))}"></div>` : ""}
+					<div class="cust-monthly-bar-seg net" style="height:${hNet}px;" title="Net: ${escapeHTML(INR(netVal))}"></div>
+				</div>`;
+			} else {
+				displayVal = totalVal;
+				const h = Math.max(4, Math.round((totalVal / max) * barHeight));
+				barHTML = `<div class="cust-monthly-bar total" style="height:${h}px;" title="${tooltip}"></div>`;
+			}
+
+			return `<div class="cust-monthly-bar-col" title="${tooltip}">
+				<div class="cust-monthly-bar-val ${isNet ? 'net' : ''}">${escapeHTML(compactINR(displayVal))}</div>
+				${barHTML}
 				<div class="cust-monthly-bar-lbl">${escapeHTML(d.month)}</div>
 			</div>`;
 		}).join("");
 		return `<div class="cust-monthly-chart">${bars}</div>`;
 	}
 
-	fiveYearBarChart(data) {
-		if (!data || !data.length) return `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>No billing data</span></div>`;
-		const max = Math.max(...data.map(d => d.amount), 1);
-		const barHeight = 150;
-		const bars = data.map(d => {
-			const h = Math.max(4, Math.round((d.amount / max) * barHeight));
-			return `<div class="cust-five-year-bar-col" title="FY ${escapeHTML(d.fy)}: ${escapeHTML(INR(d.amount))}">
-				<div class="cust-five-year-bar-val">${escapeHTML(compactINR(d.amount))}</div>
-				<div class="cust-five-year-bar" style="height:${h}px;"></div>
-				<div class="cust-five-year-bar-lbl">FY ${escapeHTML(d.fy)}</div>
-			</div>`;
+	fiveYearLineChart(data, mode = "gross", targetHeight = null, targetWidth = null) {
+		if (!data || !data.length) {
+			return `<div class="cust-insights-empty"><i class="ti ti-chart-bar"></i><span>No billing data</span></div>`;
+		}
+
+		const isGross = (mode === "gross");
+		const legendHeight = 28;
+		const totalHeight = (targetHeight && targetHeight >= 140) ? Math.round(targetHeight) : 226;
+		const svgHeight = Math.max(160, totalHeight - legendHeight);
+		const width = (targetWidth && targetWidth >= 200) ? Math.round(targetWidth) : 720;
+		const leftPad = 68;
+		const rightPad = 44;
+		const topPad = 32;
+		const bottomPad = 28;
+
+		const plotWidth = Math.max(100, width - leftPad - rightPad);
+		const plotHeight = Math.max(50, svgHeight - topPad - bottomPad);
+		const baselineY = topPad + plotHeight;
+
+		const maxVal = Math.max(...data.map(d => {
+			const g = Number(d.amount) || 0;
+			const net = Number(d.net_amount != null ? d.net_amount : d.amount) || 0;
+			const total = isGross ? g : net;
+			const o = Number(d.outstanding) || 0;
+			const p = (d.paid_amount != null ? Number(d.paid_amount) : Math.max(0, g - o)) || 0;
+			return Math.max(total, p + o, o, 1);
+		}), 1);
+
+		const n = data.length;
+		const xStep = n > 1 ? plotWidth / (n - 1) : plotWidth;
+		const barWidth = Math.min(44, Math.max(24, Math.round(plotWidth / (n * 2.8))));
+
+		// Helper to render SVG rounded rectangle path with custom top and bottom corner radii
+		const roundedBarPath = (bx, by, bw, bh, rTop, rBottom) => {
+			if (bh <= 0) return "";
+			const rT = Math.min(rTop, bw / 2, bh / 2);
+			const rB = Math.min(rBottom, bw / 2, bh / 2);
+			return `M ${(bx + rT).toFixed(1)},${by.toFixed(1)} ` +
+				`L ${(bx + bw - rT).toFixed(1)},${by.toFixed(1)} ` +
+				`Q ${(bx + bw).toFixed(1)},${by.toFixed(1)} ${(bx + bw).toFixed(1)},${(by + rT).toFixed(1)} ` +
+				`L ${(bx + bw).toFixed(1)},${(by + bh - rB).toFixed(1)} ` +
+				`Q ${(bx + bw).toFixed(1)},${(by + bh).toFixed(1)} ${(bx + bw - rB).toFixed(1)},${(by + bh).toFixed(1)} ` +
+				`L ${(bx + rB).toFixed(1)},${(by + bh).toFixed(1)} ` +
+				`Q ${bx.toFixed(1)},${(by + bh).toFixed(1)} ${bx.toFixed(1)},${(by + bh - rB).toFixed(1)} ` +
+				`L ${bx.toFixed(1)},${(by + rT).toFixed(1)} ` +
+				`Q ${bx.toFixed(1)},${by.toFixed(1)} ${(bx + rT).toFixed(1)},${by.toFixed(1)} Z`;
+		};
+
+		// Points for the Total Amount line
+		const pointsTotal = data.map((d, i) => {
+			const x = leftPad + i * xStep;
+			const netVal = Number(d.net_amount != null ? d.net_amount : d.amount) || 0;
+			const grossVal = Number(d.amount) || 0;
+			const taxVal = Number(d.tax_amount) || 0;
+			const outVal = Number(d.outstanding) || 0;
+			const paidVal = (d.paid_amount != null ? Number(d.paid_amount) : Math.max(0, grossVal - outVal)) || 0;
+			const totalVal = isGross ? grossVal : netVal;
+
+			const y = baselineY - (totalVal / maxVal) * plotHeight;
+			return { x, y, totalVal, grossVal, netVal, taxVal, outVal, paidVal, fy: d.fy };
+		});
+
+		// Fritsch-Carlson monotonic spline algorithm for Total Amount line
+		const getSmoothPath = (pts) => {
+			if (!pts.length) return "";
+			if (pts.length === 1) return `M ${pts[0].x - 20},${pts[0].y} L ${pts[0].x + 20},${pts[0].y}`;
+			const nPts = pts.length;
+			const deltas = [];
+			for (let i = 0; i < nPts - 1; i++) {
+				const dx = pts[i + 1].x - pts[i].x;
+				deltas.push(dx !== 0 ? (pts[i + 1].y - pts[i].y) / dx : 0);
+			}
+
+			const m = new Array(nPts).fill(0);
+			m[0] = deltas[0];
+			m[nPts - 1] = deltas[nPts - 2];
+			for (let i = 1; i < nPts - 1; i++) {
+				if (deltas[i - 1] * deltas[i] <= 0) {
+					m[i] = 0;
+				} else {
+					m[i] = (deltas[i - 1] + deltas[i]) / 2;
+				}
+			}
+
+			for (let i = 0; i < nPts - 1; i++) {
+				if (deltas[i] === 0) {
+					m[i] = 0;
+					m[i + 1] = 0;
+				} else {
+					const alpha = m[i] / deltas[i];
+					const beta = m[i + 1] / deltas[i];
+					if (alpha < 0) m[i] = 0;
+					if (beta < 0) m[i + 1] = 0;
+					const sumSq = (alpha * alpha) + (beta * beta);
+					if (sumSq > 9) {
+						const tau = 3 / Math.sqrt(sumSq);
+						m[i] = tau * alpha * deltas[i];
+						m[i + 1] = tau * beta * deltas[i];
+					}
+				}
+			}
+
+			let d = `M ${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+			for (let i = 0; i < nPts - 1; i++) {
+				const p1 = pts[i];
+				const p2 = pts[i + 1];
+				const dx = (p2.x - p1.x) / 3;
+				let cp1x = p1.x + dx;
+				let cp1y = p1.y + m[i] * dx;
+				let cp2x = p2.x - dx;
+				let cp2y = p2.y - m[i + 1] * dx;
+
+				if (p1.totalVal === 0 && p2.totalVal === 0) {
+					cp1y = baselineY;
+					cp2y = baselineY;
+				} else {
+					cp1y = Math.min(baselineY, Math.max(topPad - 10, cp1y));
+					cp2y = Math.min(baselineY, Math.max(topPad - 10, cp2y));
+				}
+
+				d += ` C ${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+			}
+			return d;
+		};
+
+		const linePathTotal = getSmoothPath(pointsTotal);
+		const areaPathTotal = `${linePathTotal} L ${pointsTotal[n - 1].x.toFixed(1)},${baselineY} L ${pointsTotal[0].x.toFixed(1)},${baselineY} Z`;
+
+		// Grid lines (100%, 50%, 0)
+		const midVal = maxVal / 2;
+		const midY = topPad + plotHeight / 2;
+
+		// Render interactive FY columns with stacked bars, badges, and node dots
+		const columnsHTML = data.map((d, i) => {
+			const pt = pointsTotal[i];
+			const x = pt.x;
+			const barX = x - barWidth / 2;
+
+			const paidH = Math.round((pt.paidVal / maxVal) * plotHeight);
+			const outH = Math.round((pt.outVal / maxVal) * plotHeight);
+
+			const compactTotal = compactINR(pt.totalVal);
+
+			const tooltip = `FY ${escapeHTML(d.fy)}&#10;` +
+				`• Billing Amount: ${escapeHTML(INR(pt.grossVal))}&#10;` +
+				`• Net Billed (Without Tax): ${escapeHTML(INR(pt.netVal))}&#10;` +
+				`• Tax Amount (GST): ${escapeHTML(INR(pt.taxVal))}&#10;` +
+				`• Paid: ${escapeHTML(INR(pt.paidVal))}&#10;` +
+				`• Outstanding: ${escapeHTML(INR(pt.outVal))}`;
+
+			// Build stacked bar paths
+			let barHTML = "";
+			if (paidH > 0 && outH > 0) {
+				// Stack: bottom is paid, top is outstanding
+				const paidY = baselineY - paidH;
+				const outY = paidY - outH;
+				const paidPath = roundedBarPath(barX, paidY, barWidth, paidH, 0, 4);
+				const outPath = roundedBarPath(barX, outY, barWidth, outH, 5, 0);
+
+				barHTML = `
+					<path class="cust-svg-bar-seg billed" d="${paidPath}" fill="url(#fyBarBilledGrad)" filter="url(#fyBarShadow)">
+						<title>FY ${escapeHTML(d.fy)}: Paid ${escapeHTML(INR(pt.paidVal))}</title>
+					</path>
+					<path class="cust-svg-bar-seg outstanding" d="${outPath}" fill="url(#fyBarOutGrad)" filter="url(#fyBarShadow)">
+						<title>FY ${escapeHTML(d.fy)}: Outstanding ${escapeHTML(INR(pt.outVal))}</title>
+					</path>
+				`;
+			} else if (paidH > 0) {
+				const paidY = baselineY - paidH;
+				const paidPath = roundedBarPath(barX, paidY, barWidth, paidH, 5, 4);
+				barHTML = `
+					<path class="cust-svg-bar-seg billed" d="${paidPath}" fill="url(#fyBarBilledGrad)" filter="url(#fyBarShadow)">
+						<title>FY ${escapeHTML(d.fy)}: Paid ${escapeHTML(INR(pt.paidVal))}</title>
+					</path>
+				`;
+			} else if (outH > 0) {
+				const outY = baselineY - outH;
+				const outPath = roundedBarPath(barX, outY, barWidth, outH, 5, 4);
+				barHTML = `
+					<path class="cust-svg-bar-seg outstanding" d="${outPath}" fill="url(#fyBarOutGrad)" filter="url(#fyBarShadow)">
+						<title>FY ${escapeHTML(d.fy)}: Outstanding ${escapeHTML(INR(pt.outVal))}</title>
+					</path>
+				`;
+			} else {
+				// Zero placeholder subtle pill
+				const zeroH = 3;
+				const zeroY = baselineY - zeroH;
+				const zeroPath = roundedBarPath(barX, zeroY, barWidth, zeroH, 2, 2);
+				barHTML = `<path class="cust-svg-bar-seg zero" d="${zeroPath}" fill="#e2e8f0" />`;
+			}
+
+			// Total Amount badge floating above the line/bar point
+			const badgeW = Math.max(52, compactTotal.length * 7.2 + 14);
+			const badgeY = Math.max(3, pt.y - 23);
+
+			return `
+				<g class="cust-svg-col" tabindex="0">
+					<title>${tooltip}</title>
+					<!-- Vertical hover guide line -->
+					<line class="cust-svg-col-guide" x1="${x.toFixed(1)}" y1="${topPad - 6}" x2="${x.toFixed(1)}" y2="${baselineY}" />
+
+					<!-- Stacked Bar Column -->
+					<g class="cust-svg-stacked-bar">
+						${barHTML}
+					</g>
+
+					<!-- Total Amount Node on Line -->
+					<g class="cust-svg-total-node">
+						<!-- Floating Total Value Badge -->
+						<g class="cust-svg-total-badge-grp">
+							<rect class="cust-svg-badge-bg total" x="${(x - badgeW / 2).toFixed(1)}" y="${badgeY.toFixed(1)}" width="${badgeW}" height="19" rx="5" />
+							<text class="cust-svg-badge-txt total" x="${x.toFixed(1)}" y="${(badgeY + 13).toFixed(1)}" text-anchor="middle">${escapeHTML(compactTotal)}</text>
+						</g>
+						<circle class="cust-svg-line-glow" cx="${x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" />
+						<circle class="cust-svg-line-dot" cx="${x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.5" />
+					</g>
+
+					<!-- X-axis Label -->
+					<text class="cust-svg-x-lbl" x="${x.toFixed(1)}" y="${baselineY + 18}" text-anchor="middle">FY ${escapeHTML(d.fy)}</text>
+				</g>
+			`;
 		}).join("");
-		return `<div class="cust-five-year-chart">${bars}</div>`;
+
+		return `
+		<div class="cust-five-year-line-chart cust-five-year-combo-chart" style="width: 100%; height: ${totalHeight}px; min-height: ${totalHeight}px; display: flex; flex-direction: column;">
+			<div class="cust-five-year-chart-legend" style="height: ${legendHeight}px; flex-shrink: 0;">
+				<div class="cust-legend-item">
+					<span class="cust-legend-indicator">
+						<span class="cust-legend-line total"></span>
+						<span class="cust-legend-dot total"></span>
+					</span>
+					<span class="cust-legend-text">Billing Amount</span>
+				</div>
+				<div class="cust-legend-item">
+					<span class="cust-legend-bar billed"></span>
+					<span class="cust-legend-text">Paid</span>
+				</div>
+				<div class="cust-legend-item">
+					<span class="cust-legend-bar outstanding"></span>
+					<span class="cust-legend-text">Outstanding</span>
+				</div>
+			</div>
+
+			<svg class="cust-five-year-svg cust-five-year-combo-svg" viewBox="0 0 ${width} ${svgHeight}" width="100%" height="${svgHeight}" style="width: 100%; height: ${svgHeight}px; min-height: ${svgHeight}px; flex: 1 1 auto; display: block; overflow: visible;" preserveAspectRatio="none">
+				<defs>
+					<!-- Stack Bar - Billed (Paid) Gradient -->
+					<linearGradient id="fyBarBilledGrad" x1="0" y1="0" x2="0" y2="1">
+						<stop offset="0%" stop-color="#6a329f"/>
+						<stop offset="100%" stop-color="#6a329f"/>
+					</linearGradient>
+
+					<!-- Stack Bar - Outstanding Gradient -->
+					<linearGradient id="fyBarOutGrad" x1="0" y1="0" x2="0" y2="1">
+						<stop offset="0%" stop-color="#c90076" />
+						<stop offset="100%" stop-color="#c90076" />
+					</linearGradient>
+
+					<!-- Total Line Gradient -->
+					<linearGradient id="fyTotalLineGrad" x1="0" y1="0" x2="1" y2="0">
+						<stop offset="0%" stop-color="#8e7cc3" />
+						<stop offset="50%" stop-color="#8e7cc3" />
+						<stop offset="100%" stop-color="#8e7cc3" />
+					</linearGradient>
+
+					<!-- Total Area Gradient -->
+					<linearGradient id="fyTotalAreaGrad" x1="0" y1="0" x2="0" y2="1">
+						<stop offset="0%" stop-color="#6366f1" stop-opacity="0.10" />
+						<stop offset="65%" stop-color="#6366f1" stop-opacity="0.02" />
+						<stop offset="100%" stop-color="#6366f1" stop-opacity="0.00" />
+					</linearGradient>
+
+					<!-- Bar drop shadow -->
+					<filter id="fyBarShadow" x="-10%" y="-10%" width="120%" height="120%">
+						<feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08" />
+					</filter>
+
+					<!-- Total Line Glow Filter -->
+					<filter id="fyTotalGlow" x="-10%" y="-20%" width="120%" height="140%">
+						<feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#6366f1" flood-opacity="0.25" />
+					</filter>
+				</defs>
+
+				<!-- Reference Grid Lines -->
+				<line x1="${leftPad}" y1="${topPad}" x2="${width - rightPad}" y2="${topPad}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3" />
+				<text x="${leftPad - 10}" y="${topPad + 3}" text-anchor="end" class="cust-svg-guide-txt">${escapeHTML(compactINR(maxVal))}</text>
+
+				<line x1="${leftPad}" y1="${midY.toFixed(1)}" x2="${width - rightPad}" y2="${midY.toFixed(1)}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3" />
+				<text x="${leftPad - 10}" y="${(midY + 3).toFixed(1)}" text-anchor="end" class="cust-svg-guide-txt">${escapeHTML(compactINR(midVal))}</text>
+
+				<line x1="${leftPad}" y1="${baselineY}" x2="${width - rightPad}" y2="${baselineY}" stroke="#cbd5e1" stroke-width="1.5" />
+				<text x="${leftPad - 10}" y="${baselineY + 3}" text-anchor="end" class="cust-svg-guide-txt">0</text>
+
+				<!-- Total Line Area Fill (Subtle) -->
+				<path d="${areaPathTotal}" fill="url(#fyTotalAreaGrad)" />
+
+				<!-- Spline Line for Total Amount -->
+				<path d="${linePathTotal}" fill="none" stroke="url(#fyTotalLineGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#fyTotalGlow)" />
+
+				<!-- Columns with Stacked Bars and Total Amount Badges -->
+				${columnsHTML}
+			</svg>
+		</div>`;
+	}
+
+	fiveYearBarChart(data, mode = "gross", targetHeight = null, targetWidth = null) {
+		return this.fiveYearLineChart(data, mode, targetHeight, targetWidth);
 	}
 
 
@@ -1214,8 +1570,67 @@ var customerlistpage = class customerlistpage {
 			this._loadInsightsData(start, end);
 		});
 
-		// Default: load present fiscal year data on open
-		this._loadInsightsData(fyOpts[0].start, fyOpts[0].end);
+		// Default: render metric grid immediately from active customer data (0ms, 0 extra server calls)
+		this.renderInsightsMetricGrid(this.active, false);
+	}
+
+	renderInsightsMetricGrid(customer_data, isAllSelected = false) {
+		const metricGrid = document.getElementById("cd-insights-metric-grid");
+		if (!metricGrid) return;
+
+		const open_opps = customer_data.open_opps || 0;
+		const appointments_count = customer_data.appointments_count || 0;
+		const tickets_count = customer_data.issues_count ?? customer_data.tickets_count ?? 0;
+		const demos_count = customer_data.demos_count || 0;
+		const call_list_count = customer_data.call_list_count || 0;
+
+		metricGrid.innerHTML = `
+			<div class="cust-stat-card theme-opps" style="cursor:pointer">
+				<div class="cust-stat-icon"><i class="ti ti-bulb"></i></div>
+				<div class="cust-stat-info">
+					<div class="lbl">Open Opportunities</div>
+					<div class="val">${this.ed(open_opps, "open_opps")}</div>
+					<div class="sub">Active negotiations</div>
+				</div>
+			</div>
+			<div class="cust-stat-card theme-cycle" style="cursor:pointer">
+				<div class="cust-stat-icon"><i class="ti ti-refresh"></i></div>
+				<div class="cust-stat-info">
+					<div class="lbl">Calling Cycle</div>
+					<div class="val">${call_list_count}</div>
+					<div class="sub">Total calls</div>
+				</div>
+			</div>
+			<div class="cust-stat-card theme-appointments" style="cursor:pointer">
+				<div class="cust-stat-icon"><i class="ti ti-calendar-event"></i></div>
+				<div class="cust-stat-info">
+					<div class="lbl">Appointments</div>
+					<div class="val">${appointments_count}</div>
+					<div class="sub">Linked meetings</div>
+				</div>
+			</div>
+			<div class="cust-stat-card theme-demos">
+				<div class="cust-stat-icon"><i class="ti ti-presentation"></i></div>
+				<div class="cust-stat-info">
+					<div class="lbl">Demos</div>
+					<div class="val">${demos_count}</div>
+					<div class="sub">Completed presentations</div>
+				</div>
+			</div>
+			<div class="cust-stat-card theme-tickets" style="cursor:pointer">
+				<div class="cust-stat-icon"><i class="ti ti-ticket"></i></div>
+				<div class="cust-stat-info">
+					<div class="lbl">${isAllSelected ? "Tickets Per Year" : "Tickets"}</div>
+					<div class="val">${tickets_count}</div>
+					<div class="sub">Support issues</div>
+				</div>
+			</div>
+		`;
+
+		metricGrid.querySelector(".theme-opps")?.addEventListener("click", () => this.navigateToOverviewList("Opportunity"));
+		metricGrid.querySelector(".theme-cycle")?.addEventListener("click", () => this.navigateToOverviewList("Call List"));
+		metricGrid.querySelector(".theme-appointments")?.addEventListener("click", () => this.navigateToOverviewList("Appointment"));
+		metricGrid.querySelector(".theme-tickets")?.addEventListener("click", () => this.navigateToOverviewList("Issue"));
 	}
 
 	_loadInsightsData(startDate, endDate) {
@@ -1241,59 +1656,7 @@ var customerlistpage = class customerlistpage {
 					return;
 				}
 
-				const open_opps = customer_data.open_opps || 0;
-				const appointments_count = customer_data.appointments_count || 0;
-				const tickets_count = customer_data.issues_count || 0;
-				const demos_count = customer_data.demos_count || 0;
-				const call_list_count = customer_data.call_list_count || 0;
-
-				metricGrid.innerHTML = `
-					<div class="cust-stat-card theme-opps" style="cursor:pointer">
-						<div class="cust-stat-icon"><i class="ti ti-bulb"></i></div>
-						<div class="cust-stat-info">
-							<div class="lbl">Open Opportunities</div>
-							<div class="val">${this.ed(open_opps, "open_opps")}</div>
-							<div class="sub">Active negotiations</div>
-						</div>
-					</div>
-					<div class="cust-stat-card theme-cycle" style="cursor:pointer">
-						<div class="cust-stat-icon"><i class="ti ti-refresh"></i></div>
-						<div class="cust-stat-info">
-							<div class="lbl">Calling Cycle</div>
-							<div class="val">${call_list_count}</div>
-							<div class="sub">Total calls</div>
-						</div>
-					</div>
-					<div class="cust-stat-card theme-appointments" style="cursor:pointer">
-						<div class="cust-stat-icon"><i class="ti ti-calendar-event"></i></div>
-						<div class="cust-stat-info">
-							<div class="lbl">Appointments</div>
-							<div class="val">${appointments_count}</div>
-							<div class="sub">Linked meetings</div>
-						</div>
-					</div>
-					<div class="cust-stat-card theme-demos">
-						<div class="cust-stat-icon"><i class="ti ti-presentation"></i></div>
-						<div class="cust-stat-info">
-							<div class="lbl">Demos</div>
-							<div class="val">${demos_count}</div>
-							<div class="sub">Completed presentations</div>
-						</div>
-					</div>
-					<div class="cust-stat-card theme-tickets" style="cursor:pointer">
-						<div class="cust-stat-icon"><i class="ti ti-ticket"></i></div>
-						<div class="cust-stat-info">
-							<div class="lbl">${isAllSelected ? "Tickets Per Year" : "Tickets"}</div>
-							<div class="val">${tickets_count}</div>
-							<div class="sub">Support issues</div>
-						</div>
-					</div>
-				`;
-
-				metricGrid.querySelector(".theme-opps")?.addEventListener("click", () => this.navigateToOverviewList("Opportunity"));
-				metricGrid.querySelector(".theme-cycle")?.addEventListener("click", () => this.navigateToOverviewList("Call List"));
-				metricGrid.querySelector(".theme-appointments")?.addEventListener("click", () => this.navigateToOverviewList("Appointment"));
-				metricGrid.querySelector(".theme-tickets")?.addEventListener("click", () => this.navigateToOverviewList("Issue"));
+				this.renderInsightsMetricGrid(customer_data, isAllSelected);
 			},
 			error: () => {
 				metricGrid.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-alert-circle"></i><span>Failed to load data</span></div>`;
@@ -1318,7 +1681,7 @@ var customerlistpage = class customerlistpage {
 	navigateToOverviewList(doctypeName) {
 		const customerId = this.active.name;
 		const cfgMap = {
-			"Opportunity": { doctype: "Opportunity", fieldname: "party_name", route: "opp-list", isCustom: true, dateField: "creation" },
+			"Opportunity": { doctype: "Opportunity", fieldname: "party_name", route: "opp-list-v3", isCustom: true, dateField: "creation" },
 			"Call List": { doctype: "Call List", fieldname: "reference_to", route: "call-lists", isCustom: true, dateField: "creation" },
 			"Appointment": { doctype: "Appointment", fieldname: "party", route: "appointments", isCustom: true, dateField: "scheduled_time" },
 			"Issue": { doctype: "Issue", fieldname: "customer", route: "ticket-list", isCustom: true, dateField: "creation" }
@@ -1360,36 +1723,112 @@ var customerlistpage = class customerlistpage {
 	}
 
 	renderOverviewGrid() {
-		this.active.standing = this.active.outstanding > 0 ? 'due' : 'good';
+		const totalOut = Number(this.active.outstanding) || 0;
+		const overdueAmt = Number(this.active.overdue) || 0;
+		const upcomingAmt = this.active.upcoming_due != null ? Number(this.active.upcoming_due) : Math.max(0, totalOut - overdueAmt);
+		const duePct = totalOut > 0 ? Math.min(100, Math.round((overdueAmt / totalOut) * 100)) : 0;
+		const upPct = totalOut > 0 ? Math.max(0, 100 - duePct) : 100;
+
+		if (overdueAmt > 0) {
+			this.active.standing = 'due';
+		} else if (totalOut > 0) {
+			this.active.standing = 'warn';
+		} else {
+			this.active.standing = 'good';
+		}
+
+		let outBadgeClass = "clean";
+		let outBadgeIcon = "ti ti-check";
+		let outBadgeText = "Clear";
+		if (overdueAmt > 0) {
+			outBadgeClass = "overdue";
+			outBadgeIcon = "ti ti-alert-triangle";
+			outBadgeText = "Overdue";
+		} else if (totalOut > 0) {
+			outBadgeClass = "upcoming";
+			outBadgeIcon = "ti ti-clock";
+			outBadgeText = "In Terms";
+		}
+
 		const pill = document.getElementById("cd-pill");
 		if (pill) {
 			pill.className = `cust-pill ${this.active.standing}`;
 			pill.innerHTML = `<i class="ti ti-circle-filled" style="font-size:9px"></i>${escapeHTML(STANDING[this.active.standing])}`;
 		}
 
-		const used = this.active.credit_limit ? Math.min(100, Math.round(this.active.outstanding / this.active.credit_limit * 100)) : 0;
-		const avail = Math.max(0, this.active.credit_limit - this.active.outstanding);
+		const used = this.active.credit_limit ? Math.min(100, Math.round(totalOut / this.active.credit_limit * 100)) : 0;
+		const avail = Math.max(0, this.active.credit_limit - totalOut);
 
 		const selectEl = document.getElementById("cd-overview-fy-select");
 		const isAllSelected = !selectEl || selectEl.value === "all";
 
 		const gridEl = document.getElementById("cd-overview-grid");
 		if (gridEl) {
+			const totalBilled = Number(this.active.billed_ytd) || 0;
+			const netBilled = this.active.billed_net != null ? Number(this.active.billed_net) : totalBilled;
+			const taxBilled = this.active.billed_tax != null ? Number(this.active.billed_tax) : Math.max(0, totalBilled - netBilled);
+			const netPct = totalBilled > 0 ? Math.min(100, Math.round((netBilled / totalBilled) * 100)) : 100;
+			const taxPct = totalBilled > 0 ? Math.max(0, 100 - netPct) : 0;
+
 			gridEl.innerHTML = `
-				<div class="cust-stat-card theme-billed">
-					<div class="cust-stat-icon"><i class="ti ti-trending-up"></i></div>
+				<div class="cust-stat-card theme-billed" title="Total Billed: ${INR(totalBilled)} | Net Billed: ${INR(netBilled)} | Tax: ${INR(taxBilled)}">
+					<div class="cust-stat-icon"><i class="ti ti-receipt-2"></i></div>
 					<div class="cust-stat-info">
-						<div class="lbl">${isAllSelected ? "Billed" : "Billed (YTD)"}</div>
+						<div class="cust-stat-head-flex">
+							<span class="lbl">${isAllSelected ? "Billed" : "Billed (YTD)"}</span>
+							<span class="cust-card-pill-badge gross">Incl. Tax</span>
+						</div>
 						<div class="val">${this.ed(INR(this.active.billed_ytd), "billed_ytd")}</div>
-						<div class="sub">${isAllSelected ? "Total billed" : "Annual total"}</div>
+						
+						<!-- Net vs Tax Proportion Bar -->
+						<div class="cust-billed-ratio-bar" title="Net: ${INR(netBilled)} (${netPct}%) | Tax: ${INR(taxBilled)} (${taxPct}%)">
+							<div class="cust-billed-bar-fill net" style="width: ${netPct}%"></div>
+							<div class="cust-billed-bar-fill tax" style="width: ${taxPct}%"></div>
+						</div>
+
+						<!-- Net & Tax Breakdown Amounts -->
+						<div class="cust-billed-breakdown">
+							<div class="cust-billed-chip net" title="Base revenue before GST/taxes: ${INR(netBilled)}">
+								<span class="dot net"></span>
+								<span class="lbl">Net</span>
+								<span class="amt">${compactINR(netBilled)}</span>
+							</div>
+							<div class="cust-billed-chip tax" title="Statutory GST/Taxes: ${INR(taxBilled)}">
+								<span class="dot tax"></span>
+								<span class="lbl">Tax</span>
+								<span class="amt">${compactINR(taxBilled)}</span>
+							</div>
+						</div>
 					</div>
 				</div>
-				<div class="cust-stat-card theme-outstanding">
+				<div class="cust-stat-card theme-outstanding" title="Total Outstanding: ${INR(totalOut)} | Due: ${INR(overdueAmt)} | Upcoming: ${INR(upcomingAmt)}">
 					<div class="cust-stat-icon"><i class="ti ti-wallet"></i></div>
 					<div class="cust-stat-info">
-						<div class="lbl">Outstanding</div>
+						<div class="cust-stat-head-flex">
+							<span class="lbl">Outstanding</span>
+							<span class="cust-card-pill-badge ${outBadgeClass}"><i class="${outBadgeIcon}"></i> ${outBadgeText}</span>
+						</div>
 						<div class="val ${this.active.standing}">${this.ed(INR(this.active.outstanding), "outstanding")}</div>
-						<div class="sub">${used}% of credit used</div>
+
+						<!-- Overdue vs Upcoming Due Proportion Bar -->
+						<div class="cust-billed-ratio-bar" title="Due: ${INR(overdueAmt)} (${duePct}%) | Upcoming: ${INR(upcomingAmt)} (${upPct}%)">
+							<div class="cust-billed-bar-fill overdue" style="width: ${duePct}%"></div>
+							<div class="cust-billed-bar-fill upcoming" style="width: ${upPct}%"></div>
+						</div>
+
+						<!-- Overdue & Upcoming Breakdown Amounts -->
+						<div class="cust-billed-breakdown">
+							<div class="cust-billed-chip overdue" title="Overdue balance past due date: ${INR(overdueAmt)}">
+								<span class="dot overdue"></span>
+								<span class="lbl">Due</span>
+								<span class="amt">${compactINR(overdueAmt)}</span>
+							</div>
+							<div class="cust-billed-chip upcoming" title="Upcoming balance within payment terms: ${INR(upcomingAmt)}">
+								<span class="dot upcoming"></span>
+								<span class="lbl">Upcoming</span>
+								<span class="amt">${compactINR(upcomingAmt)}</span>
+							</div>
+						</div>
 					</div>
 				</div>
 				<div class="cust-stat-card theme-credit">
@@ -1473,8 +1912,39 @@ var customerlistpage = class customerlistpage {
 			};
 		}
 
-		// Default: load present fiscal year data on open
-		this._loadOverviewData(fyOpts[0].start, fyOpts[0].end);
+		// Render donut charts immediately from active customer data (0ms, 0 extra server calls)
+		this.renderDonutCharts(this.active.brands || [], this.active.item_groups || [], false);
+		// Trigger secondary charts
+		this._loadMonthlyChart(fyOpts[0].start, fyOpts[0].end, false);
+		this._loadPaymentMetrics(fyOpts[0].start, fyOpts[0].end);
+		this._loadFiveYearBilling();
+	}
+
+	renderDonutCharts(brandsData, groupsData, isAllSelected = false) {
+		const bElLive = document.getElementById("cd-brand-chart");
+		const gElLive = document.getElementById("cd-group-chart");
+		const bTot = document.getElementById("cd-brand-total");
+		const gTot = document.getElementById("cd-group-total");
+
+		if (bElLive && gElLive) {
+			const brands = (brandsData || []).map(r => ({ label: r.label, value: Number(r.value) || 0 }));
+			const groups = (groupsData || []).map(r => ({ label: r.label, value: Number(r.value) || 0 }));
+			const brandTotal = brands.reduce((s, d) => s + d.value, 0);
+			const groupTotal = groups.reduce((s, d) => s + d.value, 0);
+			const emptyMsg = isAllSelected ? "No data found" : "No data for this period";
+
+			const DONUT_BRAND_COLORS = ["#2f4de0", "#6366f1", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
+			const DONUT_GROUP_COLORS = ["#17a673", "#0891b2", "#4f46e5", "#d97706", "#db2777", "#f43f5e", "#84cc16", "#a855f7"];
+
+			bElLive.innerHTML = brandTotal > 0
+				? this.donutChart(brands, DONUT_BRAND_COLORS)
+				: `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>${emptyMsg}</span></div>`;
+			gElLive.innerHTML = groupTotal > 0
+				? this.donutChart(groups, DONUT_GROUP_COLORS)
+				: `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>${emptyMsg}</span></div>`;
+			if (bTot) bTot.innerHTML = `Total amount: <strong>${escapeHTML(INR(brandTotal))}</strong>`;
+			if (gTot) gTot.innerHTML = `Total amount: <strong>${escapeHTML(INR(groupTotal))}</strong>`;
+		}
 	}
 
 	_loadOverviewData(startDate, endDate) {
@@ -1500,47 +1970,27 @@ var customerlistpage = class customerlistpage {
 			},
 			callback: (res) => {
 				const customer_data = res && res.message ? res.message : null;
-				console.log("By Brand:", customer_data);
 				if (!customer_data) {
 					this.renderOverviewGrid();
 					return;
 				}
 
 				this.active.outstanding = customer_data.outstanding || 0;
+				this.active.overdue = customer_data.overdue || 0;
+				this.active.upcoming_due = customer_data.upcoming_due || 0;
 				this.active.open_opps = customer_data.open_opps || 0;
 				this.active.billed_ytd = customer_data.billed_ytd || 0;
+				this.active.billed_net = customer_data.billed_net != null ? customer_data.billed_net : 0;
+				this.active.billed_tax = customer_data.billed_tax != null ? customer_data.billed_tax : 0;
 				this.active.appointments_count = customer_data.appointments_count || 0;
 				this.active.tickets_count = customer_data.issues_count || 0;
 				this.active.demos_count = customer_data.demos_count || 0;
 				this.active.call_list_count = customer_data.call_list_count || 0;
+				this.active.brands = customer_data.brands || [];
+				this.active.item_groups = customer_data.item_groups || [];
 
 				this.renderOverviewGrid();
-
-				// Render Donut Charts
-				const bElLive = document.getElementById("cd-brand-chart");
-				const gElLive = document.getElementById("cd-group-chart");
-				const bTot = document.getElementById("cd-brand-total");
-				const gTot = document.getElementById("cd-group-total");
-
-				if (bElLive && gElLive) {
-					const brands = (customer_data.brands || []).map(r => ({ label: r.label, value: Number(r.value) || 0 }));
-					const groups = (customer_data.item_groups || []).map(r => ({ label: r.label, value: Number(r.value) || 0 }));
-					const brandTotal = brands.reduce((s, d) => s + d.value, 0);
-					const groupTotal = groups.reduce((s, d) => s + d.value, 0);
-					const emptyMsg = isAllSelected ? "No data found" : "No data for this period";
-
-					const DONUT_BRAND_COLORS = ["#2f4de0", "#6366f1", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
-					const DONUT_GROUP_COLORS = ["#17a673", "#0891b2", "#4f46e5", "#d97706", "#db2777", "#f43f5e", "#84cc16", "#a855f7"];
-
-					bElLive.innerHTML = brandTotal > 0
-						? this.donutChart(brands, DONUT_BRAND_COLORS)
-						: `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>${emptyMsg}</span></div>`;
-					gElLive.innerHTML = groupTotal > 0
-						? this.donutChart(groups, DONUT_GROUP_COLORS)
-						: `<div class="cust-insights-empty"><i class="ti ti-chart-bar-off"></i><span>${emptyMsg}</span></div>`;
-					if (bTot) bTot.innerHTML = `Total amount: <strong>${escapeHTML(INR(brandTotal))}</strong>`;
-					if (gTot) gTot.innerHTML = `Total amount: <strong>${escapeHTML(INR(groupTotal))}</strong>`;
-				}
+				this.renderDonutCharts(customer_data.brands, customer_data.item_groups, isAllSelected);
 
 				// Render Monthly Billing Chart
 				this._loadMonthlyChart(startDate, endDate, isAllSelected);
@@ -1580,13 +2030,188 @@ var customerlistpage = class customerlistpage {
 				const mElNow = document.getElementById("cd-monthly-chart");
 				if (!mElNow) return;
 				const rows = (res && res.message) ? res.message : [];
-				mElNow.innerHTML = this.monthlyBarChart(rows);
+				this.monthlyBillingData = rows;
+				this.renderMonthlyBillingChart();
 			},
 			error: () => {
 				const mElNow = document.getElementById("cd-monthly-chart");
 				if (mElNow) mElNow.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-alert-circle"></i><span>Failed to load monthly data</span></div>`;
 			}
 		});
+	}
+
+	renderMonthlyBillingChart() {
+		const mElNow = document.getElementById("cd-monthly-chart");
+		if (!mElNow) return;
+		const rows = this.monthlyBillingData || [];
+		const mode = this.monthlyBillingMode || "net";
+		mElNow.innerHTML = this.monthlyBarChart(rows, mode);
+		this.setupMonthlyBillingToggle();
+	}
+
+	setupMonthlyBillingToggle() {
+		const toggleWrap = document.getElementById("cd-monthly-toggle-group");
+		if (!toggleWrap) return;
+		const mode = this.monthlyBillingMode || "net";
+		toggleWrap.querySelectorAll(".cust-monthly-toggle-btn").forEach(btn => {
+			btn.classList.toggle("active", btn.getAttribute("data-mode") === mode);
+			btn.onclick = (e) => {
+				e.preventDefault();
+				const newMode = btn.getAttribute("data-mode");
+				if (newMode && newMode !== this.monthlyBillingMode) {
+					this.monthlyBillingMode = newMode;
+					this.renderMonthlyBillingChart();
+				}
+			};
+		});
+	}
+
+	_renderFiveYearView() {
+		const fElNow = document.getElementById("cd-five-year-billing-chart");
+		const statsElNow = document.getElementById("cd-five-year-stats");
+		const rows = this.fiveYearBillingData || [];
+
+		if (statsElNow) {
+			if (!rows || !rows.length) {
+				statsElNow.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-alert-circle"></i><span>No summary stats</span></div>`;
+				if (fElNow) {
+					fElNow.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-chart-line"></i><span>No billing data</span></div>`;
+				}
+				return;
+			}
+
+			const totalNet = rows.reduce((sum, r) => sum + (Number(r.net_amount != null ? r.net_amount : r.amount) || 0), 0);
+			const totalTax = rows.reduce((sum, r) => sum + (Number(r.tax_amount) || 0), 0);
+			const totalGross = rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+			const totalOutstanding = rows.reduce((sum, r) => sum + (Number(r.outstanding) || 0), 0);
+
+			const netPct = totalGross > 0 ? Math.min(100, Math.round((totalNet / totalGross) * 100)) : 100;
+			const taxPct = totalGross > 0 ? Math.max(0, 100 - netPct) : 0;
+			const avgNet = Math.round(totalNet / (rows.length || 1));
+
+			let peakGrossFY = "—";
+			let peakGrossAmt = 0;
+
+			rows.forEach(r => {
+				const gross = Number(r.amount) || 0;
+				if (gross > peakGrossAmt) {
+					peakGrossAmt = gross;
+					peakGrossFY = r.fy;
+				}
+			});
+
+			statsElNow.innerHTML = `
+				<div class="cust-five-year-stat-item cust-stat-unified-billed">
+					<div class="cust-five-year-stat-head">
+						<span class="cust-five-year-stat-label"><i class="ti ti-receipt-2"></i> Total Billed</span>
+					</div>
+					<div class="cust-stat-inner-grid">
+						<div class="cust-inner-stat-card net" title="Base revenue before GST/taxes across 5 years">
+							<span class="cust-inner-lbl"><i class="ti ti-file-invoice"></i> Net Billed</span>
+							<span class="cust-inner-val">${escapeHTML(INR(totalNet))}</span>
+						</div>
+						<div class="cust-inner-stat-card tax" title="total amount collected across 5 years">
+							<span class="cust-inner-lbl"><i class="ti ti-receipt-tax"></i> Total Billed</span>
+							<span class="cust-inner-val">${escapeHTML(INR(totalGross))}</span>
+						</div>
+					</div>
+				</div>
+
+				<div class="cust-five-year-stat-item cust-stat-outstanding" title="Unpaid balance across 5 years">
+					<div class="cust-five-year-stat-head">
+						<span class="cust-five-year-stat-label"><i class="ti ti-wallet"></i> Total Outstanding</span>
+						<span class="cust-fy-stat-badge outstanding">Unpaid</span>
+					</div>
+					<span class="cust-five-year-stat-value outstanding">${escapeHTML(INR(totalOutstanding))}</span>
+					<span class="cust-five-year-stat-subtext">Uncollected balance across 5 years</span>
+				</div>
+
+				<div class="cust-five-year-mini-metrics">
+					<div class="cust-mini-metric avg" title="Average annual net billed revenue (excl. tax) across 5 years">
+						<div class="cust-mini-metric-head">
+							<span class="lbl"><i class="ti ti-chart-arrows"></i> Avg Annual</span>
+							<span class="cust-mini-badge avg">Net</span>
+						</div>
+						<span class="val">${escapeHTML(INR(avgNet))}</span>
+						<span class="sub">Net run-rate (excl. tax)</span>
+					</div>
+					<div class="cust-mini-metric peak" title="Highest billing fiscal year: FY ${escapeHTML(peakGrossFY)}">
+						<div class="cust-mini-metric-head">
+							<span class="lbl"><i class="ti ti-crown"></i> Peak FY</span>
+							<span class="cust-mini-badge peak">${escapeHTML(peakGrossFY !== '—' ? 'FY ' + peakGrossFY : '—')}</span>
+						</div>
+						<span class="val">${escapeHTML(INR(peakGrossAmt))}</span>
+						<span class="sub">Highest billing year</span>
+					</div>
+				</div>
+			`;
+		}
+
+		if (fElNow) {
+			const measuredH = statsElNow ? (statsElNow.offsetHeight || statsElNow.getBoundingClientRect().height) : 0;
+			const statsH = measuredH >= 120 ? Math.round(measuredH) : 226;
+			const chartW = Math.round(fElNow.clientWidth || fElNow.offsetWidth) || 720;
+			this._lastFiveYearStatsHeight = statsH;
+			this._lastFiveYearChartWidth = chartW;
+			fElNow.innerHTML = this.fiveYearLineChart(rows, "gross", statsH, chartW);
+		}
+
+		// Double-check after paint to ensure exact match if layout settles
+		setTimeout(() => {
+			this._syncFiveYearHeight();
+		}, 80);
+
+		this._attachFiveYearResizeObserver();
+	}
+
+	_syncFiveYearHeight() {
+		const statsEl = document.getElementById("cd-five-year-stats");
+		const chartEl = document.getElementById("cd-five-year-billing-chart");
+		if (!statsEl || !chartEl) return;
+
+		const measuredH = statsEl.offsetHeight || statsEl.getBoundingClientRect().height || 0;
+		const statsH = measuredH >= 120 ? Math.round(measuredH) : 226;
+		const chartW = Math.round(chartEl.clientWidth || chartEl.offsetWidth) || 720;
+		const rows = this.fiveYearBillingData || [];
+		if (!rows.length) return;
+
+		const diffH = Math.abs(statsH - (this._lastFiveYearStatsHeight || 0));
+		const diffW = Math.abs(chartW - (this._lastFiveYearChartWidth || 0));
+		if (diffH > 2 || diffW > 30) {
+			this._lastFiveYearStatsHeight = statsH;
+			this._lastFiveYearChartWidth = chartW;
+			chartEl.innerHTML = this.fiveYearLineChart(rows, "gross", statsH, chartW);
+		}
+	}
+
+	_attachFiveYearResizeObserver() {
+		if (this._fiveYearResizeObserver) {
+			try { this._fiveYearResizeObserver.disconnect(); } catch (e) {}
+			this._fiveYearResizeObserver = null;
+		}
+
+		const statsEl = document.getElementById("cd-five-year-stats");
+		if (!statsEl || typeof ResizeObserver === "undefined") return;
+
+		let rafId = null;
+		this._fiveYearResizeObserver = new ResizeObserver(() => {
+			if (rafId) cancelAnimationFrame(rafId);
+			rafId = requestAnimationFrame(() => {
+				this._syncFiveYearHeight();
+			});
+		});
+
+		this._fiveYearResizeObserver.observe(statsEl);
+
+		if (!this._fiveYearWindowResizeBound) {
+			this._fiveYearWindowResizeBound = true;
+			window.addEventListener("resize", () => {
+				if (rafId) cancelAnimationFrame(rafId);
+				rafId = requestAnimationFrame(() => {
+					this._syncFiveYearHeight();
+				});
+			});
+		}
 	}
 
 	_loadFiveYearBilling() {
@@ -1604,49 +2229,9 @@ var customerlistpage = class customerlistpage {
 				customer: this.active.name
 			},
 			callback: (res) => {
-				const fElNow = document.getElementById("cd-five-year-billing-chart");
-				const statsElNow = document.getElementById("cd-five-year-stats");
-				if (!fElNow) return;
 				const rows = (res && res.message) ? res.message : [];
-
-				fElNow.innerHTML = this.fiveYearBarChart(rows);
-
-				if (statsElNow) {
-					if (!rows || !rows.length) {
-						statsElNow.innerHTML = `<div class="cust-insights-empty"><i class="ti ti-alert-circle"></i><span>No summary stats</span></div>`;
-						return;
-					}
-
-					const total = rows.reduce((sum, r) => sum + r.amount, 0);
-					const avg = total / rows.length;
-
-					let peakFY = "—";
-					let peakAmt = 0;
-					rows.forEach(r => {
-						if (r.amount > peakAmt) {
-							peakAmt = r.amount;
-							peakFY = r.fy;
-						}
-					});
-
-					statsElNow.innerHTML = `
-						<div class="cust-five-year-stat-item">
-							<span class="cust-five-year-stat-label">Total Billed (5 Yrs)</span>
-							<span class="cust-five-year-stat-value">${escapeHTML(INR(total))}</span>
-							<span class="cust-five-year-stat-subtext">Cumulative billing across 5 fiscal years</span>
-						</div>
-						<div class="cust-five-year-stat-item">
-							<span class="cust-five-year-stat-label">Average Annual Billing</span>
-							<span class="cust-five-year-stat-value">${escapeHTML(INR(avg))}</span>
-							<span class="cust-five-year-stat-subtext">Average revenue per fiscal year</span>
-						</div>
-						<div class="cust-five-year-stat-item">
-							<span class="cust-five-year-stat-label">Peak Billing Year</span>
-							<span class="cust-five-year-stat-value">FY ${escapeHTML(peakFY)}</span>
-							<span class="cust-five-year-stat-subtext">Highest recorded: ${escapeHTML(INR(peakAmt))}</span>
-						</div>
-					`;
-				}
+				this.fiveYearBillingData = rows;
+				this._renderFiveYearView();
 			},
 			error: () => {
 				const fElNow = document.getElementById("cd-five-year-billing-chart");
@@ -2025,15 +2610,15 @@ var customerlistpage = class customerlistpage {
 
 					let doctypeUrl = doctype.toLowerCase().replace(/ /g, '-');
 					if (doctype === "Opportunity") {
-						doctypeUrl = "opp-list";
+						doctypeUrl = "opp-list-v3";
 					} else if (doctype === "Quotation") {
-						doctypeUrl = "quote-list";
+						doctypeUrl = "quote-list-v3";
 					} else if (doctype === "Call List") {
 						doctypeUrl = "cal-lists";
 					} else if (doctype === "Issue") {
 						doctypeUrl = "ticket-list";
 					} else if (doctype === "Customer Order Form") {
-						doctypeUrl = "cof-list";
+						doctypeUrl = "cof-list-v3";
 					} else if (doctype === "Renewal List") {
 						doctypeUrl = "renewals";
 					}
@@ -2164,37 +2749,27 @@ var customerlistpage = class customerlistpage {
 					method: "frappe.client.get_list",
 					args: {
 						doctype: "Call List",
-						fields: ["name", "owner", "creation"],
+						fields: ["name", "owner", "creation", "subject", "status", "start_date", "start_timing"],
 						filters: [
 							["Call List", "reference", "=", "Customer"],
 							["Call List", "reference_to", "=", customerId],
 						],
-						limit_page_length: 100,
+						limit_page_length: 50,
 						order_by: "creation desc",
 					},
 					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Call List", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => ({
-								id: c.name,
-								title: c.subject || c.name,
-								type: "Call", tab: "calls",
-								owner: c.owner || "",
-								created: me.formatActivityTime(c.creation),
-								status: (c.status === "Scheduled" ? "scheduled" : "completed"),
-								meta: c.start_date
-									? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}`
-									: ""
-							})));
-						});
+						const docs = r.message || [];
+						res(docs.map(c => ({
+							id: c.name,
+							title: c.subject || c.name,
+							type: "Call", tab: "calls",
+							owner: c.owner || "",
+							created: me.formatActivityTime(c.creation),
+							status: (c.status === "Scheduled" ? "scheduled" : "completed"),
+							meta: c.start_date
+								? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}`
+								: ""
+						})));
 					},
 					error: () => res([])
 				})),
@@ -2204,68 +2779,50 @@ var customerlistpage = class customerlistpage {
 					method: "frappe.client.get_list",
 					args: {
 						doctype: "Appointment",
-						fields: ["name", "owner", "creation"],
+						fields: ["name", "owner", "creation", "subject", "status", "scheduled_time"],
 						filters: [
 							["Appointment", "reference", "=", "Customer"],
 							["Appointment", "reference_to", "=", customerId],
 						],
-						limit_page_length: 100,
+						limit_page_length: 50,
 						order_by: "creation desc",
 					},
 					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Appointment", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
-							res(docs.map(c => ({
-								id: c.name,
-								title: c.subject || c.name,
-								type: "Appointment", tab: "appointments",
-								owner: c.owner || "",
-								created: me.formatActivityTime(c.scheduled_time || c.creation),
-								status: c.status === "Closed" ? "completed" : "scheduled",
-								meta: c.scheduled_time
-									? new Date(c.scheduled_time).toLocaleString("en-IN", {
-										day: "2-digit", month: "short",
-										hour: "2-digit", minute: "2-digit"
-									}) : ""
-							})));
-						});
+						const docs = r.message || [];
+						res(docs.map(c => ({
+							id: c.name,
+							title: c.subject || c.name,
+							type: "Appointment", tab: "appointments",
+							owner: c.owner || "",
+							created: me.formatActivityTime(c.scheduled_time || c.creation),
+							status: c.status === "Closed" ? "completed" : "scheduled",
+							meta: c.scheduled_time
+								? new Date(c.scheduled_time).toLocaleString("en-IN", {
+									day: "2-digit", month: "short",
+									hour: "2-digit", minute: "2-digit"
+								}) : ""
+						})));
 					},
 					error: () => res([])
 				})),
 
 				// Task
-				new Promise(res => frappe.call({
-					method: "frappe.client.get_list",
-					args: {
-						doctype: "Task",
-						fields: ["name", "owner", "creation"],
-						filters: [
-							["Task", "reference", "=", "Customer"],
-							["Task", "reference_to", "=", customerId],
-						],
-						limit_page_length: 100,
-						order_by: "creation desc",
-					},
-					callback: r => {
-						const rows = r.message || [];
-						if (!rows.length) { res([]); return; }
-						const today = frappe.datetime.get_today();
-						Promise.all(rows.map(row =>
-							new Promise(resDoc => frappe.call({
-								method: "frappe.client.get",
-								args: { doctype: "Task", name: row.name },
-								callback: rd => resDoc(rd.message || row),
-								error: () => resDoc(row),
-							}))
-						)).then(docs => {
+				new Promise(res => {
+					const today = frappe.datetime.get_today();
+					frappe.call({
+						method: "frappe.client.get_list",
+						args: {
+							doctype: "Task",
+							fields: ["name", "owner", "creation", "subject", "status", "exp_end_date", "priority"],
+							filters: [
+								["Task", "reference", "=", "Customer"],
+								["Task", "reference_to", "=", customerId],
+							],
+							limit_page_length: 50,
+							order_by: "creation desc",
+						},
+						callback: r => {
+							const docs = r.message || [];
 							res(docs.map(c => {
 								const endDay = c.exp_end_date ? String(c.exp_end_date).slice(0, 10) : "";
 								return {
@@ -2278,10 +2835,10 @@ var customerlistpage = class customerlistpage {
 									meta: [c.priority, c.exp_end_date ? me.formatDate(c.exp_end_date) : ""].filter(Boolean).join(" · "),
 								};
 							}));
-						});
-					},
-					error: () => res([])
-				})),
+						},
+						error: () => res([])
+					});
+				}),
 
 				// Comment
 				new Promise(res => frappe.call({
@@ -5255,9 +5812,9 @@ var customerlistpage = class customerlistpage {
 		//   "json_filters"  → ?filters=[[doctype, field, "=", value, false], ...]
 		//   "query_params"  → ?customerField=X&contactField=Y  (plain key=value)
 		const doctypeMap = {
-			"opportunity":         { strategy: "json_filters",  page: "opp-list",      doctype: "Opportunity",         customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
-			"quotation":           { strategy: "json_filters",  page: "quote-list",    doctype: "Quotation",           customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
-			"customer_order_form": { strategy: "json_filters",  page: "cof-list",      doctype: "Customer Order Form", customerField: "customer",     contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"opportunity":         { strategy: "json_filters",  page: "opp-list-v3",      doctype: "Opportunity",         customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"quotation":           { strategy: "json_filters",  page: "quote-list-v3",    doctype: "Quotation",           customerField: "party_name",   contactField: "user_name", contactDoctype: "Renewal Contacts" },
+			"customer_order_form": { strategy: "json_filters",  page: "cof-list-v3",      doctype: "Customer Order Form", customerField: "customer",     contactField: "user_name", contactDoctype: "Renewal Contacts" },
 			"sales_order":         { strategy: "query_params",  page: "sales-order",   doctype: "Sales Order",         customerField: "customer",     contactField: "user_name" },
 			"sales_invoice":       { strategy: "query_params",  page: "sales-invoice", doctype: "Sales Invoice",       customerField: "customer",     contactField: "user_name" },
 			"renewal_list":        { strategy: "query_params",  page: "renewal-list",  doctype: "Renewal List",        customerField: "customer_name",contactField: "user_name" },

@@ -1,0 +1,167 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "format:{document_type}-{role}",
+ "creation": "2026-09-08 12:33:32.528191",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "document_type",
+  "column_break_oeyn",
+  "user",
+  "role",
+  "column_break_vosw",
+  "scope",
+  "sales_person_in_child_table",
+  "section_break_dwvs",
+  "can_read",
+  "can_created",
+  "can_submit",
+  "column_break_oatp",
+  "can_write",
+  "can_delete",
+  "column_break_nmkh",
+  "can_cancel",
+  "can_amend",
+  "section_break_snag",
+  "sales_persond_field",
+  "team_field"
+ ],
+ "fields": [
+  {
+   "fieldname": "document_type",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType"
+  },
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role",
+   "options": "Role"
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User"
+  },
+  {
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "label": "Scope",
+   "options": "Own Only\nOwn + Team\nOwn + Sales Tree\nOwn + Reports Hierarchy\nAll Records"
+  },
+  {
+   "fieldname": "section_break_dwvs",
+   "fieldtype": "Section Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_read",
+   "fieldtype": "Check",
+   "label": "Can Read"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_created",
+   "fieldtype": "Check",
+   "label": "Can Created"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_submit",
+   "fieldtype": "Check",
+   "label": "Can Submit"
+  },
+  {
+   "fieldname": "column_break_oatp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_write",
+   "fieldtype": "Check",
+   "label": "Can Write"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_delete",
+   "fieldtype": "Check",
+   "label": "Can Delete"
+  },
+  {
+   "fieldname": "column_break_nmkh",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_cancel",
+   "fieldtype": "Check",
+   "label": "Can Cancel"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_amend",
+   "fieldtype": "Check",
+   "label": "Can Amend"
+  },
+  {
+   "fieldname": "section_break_snag",
+   "fieldtype": "Section Break"
+  },
+  {
+   "depends_on": "eval:doc.scope == \"Own + Sales Tree\"",
+   "fieldname": "sales_persond_field",
+   "fieldtype": "Data",
+   "label": "Sales Persond Field"
+  },
+  {
+   "depends_on": "eval:doc.scope == \"Own + Team\"",
+   "fieldname": "team_field",
+   "fieldtype": "Data",
+   "label": "Team Field"
+  },
+  {
+   "fieldname": "column_break_oeyn",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_vosw",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "sales_person_in_child_table",
+   "fieldtype": "Check",
+   "label": "Sales Person In Child Table"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-09-08 13:05:48.079475",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "Access Rule",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

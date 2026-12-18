@@ -6,4 +6,4 @@ from frappe.tests.utils import FrappeTestCase
 
 
 class TestCronTestLog(FrappeTestCase):
-	pass
+    pass

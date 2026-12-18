@@ -1,0 +1,71 @@
+<!-- ORC Dashboard: same layout model as COF Summary (cof_summary.html) -->
+<div id="orc-dashboard-root" class="orcd-root">
+	<main class="orcd-main">
+		<div class="orcd-head">
+			<div>
+				<div class="orcd-crumb">Selling <span>›</span> ORC</div>
+				<h2 class="orcd-title">ORC Dashboard</h2>
+				<div class="orcd-sub" data-ref="subtitle">Loading…</div>
+			</div>
+			<div class="orcd-actions">
+				<button type="button" class="orcd-btn" data-act="report">↗ Open report</button>
+				<button type="button" class="orcd-btn orcd-refresh" data-act="refresh"><span class="orcd-rf">↻</span>
+					Refresh</button>
+			</div>
+		</div>
+
+		<div class="orcd-fbar" data-ref="fbar"></div>
+
+		<div class="orcd-kpis" data-ref="kpis"></div>
+
+		<div class="orcd-row">
+			<section class="orcd-card" data-ref="actions">
+				<div class="orcd-card-h"><b>Action needed</b><span data-ref="actions-sub">as of today</span></div>
+				<div class="orcd-card-body">
+					<div class="orcd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="orcd-card" data-ref="blockers">
+				<div class="orcd-card-h"><b>Partner payout blockers</b><span>from Sales Partner records · as of
+						today</span></div>
+				<div class="orcd-card-body">
+					<div class="orcd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<div class="orcd-row orcd-row-2">
+			<section class="orcd-card" data-ref="chart">
+				<div class="orcd-card-h"><b data-ref="chart-title">Commission</b><span data-ref="chart-sub">by ORC
+						creation date</span>
+					<div class="orcd-segs" data-ref="chart-segs"></div>
+				</div>
+				<div class="orcd-card-body">
+					<div class="orcd-empty">Loading…</div>
+				</div>
+			</section>
+			<section class="orcd-card" data-ref="stages">
+				<div class="orcd-card-h"><b>ORCs by status</b><span>records · net payable after TDS</span></div>
+				<div class="orcd-card-body">
+					<div class="orcd-empty">Loading…</div>
+				</div>
+			</section>
+		</div>
+
+		<section class="orcd-card orcd-flush" data-ref="table">
+			<div class="orcd-card-h"><b>Comparison by</b>
+				<div class="orcd-seg" data-ref="groups"></div><span class="orcd-hint" data-ref="table-hint"></span>
+			</div>
+			<div class="orcd-card-body">
+				<div class="orcd-empty">Loading…</div>
+			</div>
+		</section>
+
+		<section class="orcd-card" data-ref="econ">
+			<div class="orcd-card-h"><b>Commission vs deal</b><span>ORC items in period</span></div>
+			<div class="orcd-card-body">
+				<div class="orcd-empty">Loading…</div>
+			</div>
+		</section>
+	</main>
+</div>

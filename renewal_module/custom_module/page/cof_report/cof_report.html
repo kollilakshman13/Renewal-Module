@@ -1,0 +1,56 @@
+<!-- renewal_module/custom_module/page/cof_report/cof_report.html -->
+<div class="cs-wrap">
+    <main class="cs-main">
+        <div class="cs-head">
+            <div>
+                <div class="cs-crumb">Reports <span>›</span> COF <span>›</span> Registers</div>
+                <h2 class="cs-title">COF Item-wise Profit</h2>
+                <div class="cs-sub"><span data-ref="subtitle">Loading…</span> · each item line with sell, buy, ORC,
+                    profit, vendor and sales person</div>
+            </div>
+            <div class="cs-actions">
+                <button type="button" class="cs-btn" data-ref="export">⤓ Export Excel</button>
+            </div>
+        </div>
+
+        <div class="cs-fbar cip-fbar" data-ref="fbar">
+            <div class="cs-f"><label>Period</label><button type="button" class="cs-in" data-ref="period"></button></div>
+            <div class="cs-f" data-ref="custom-range" style="display:none"><label>From</label>
+                <div data-ref="f-from"></div>
+            </div>
+            <div class="cs-f" data-ref="custom-range" style="display:none"><label>To</label>
+                <div data-ref="f-to"></div>
+            </div>
+            <div class="cs-f"><label>Workflow status</label><button type="button" class="cs-in"
+                    data-ref="ms-status"></button></div>
+            <div class="cs-f"><label>Sales person</label><button type="button" class="cs-in"
+                    data-ref="ms-sales_person"></button></div>
+            <div class="cs-f"><label>Brand</label><button type="button" class="cs-in" data-ref="ms-brand"></button>
+            </div>
+            <div class="cs-f"><label>Customer</label><button type="button" class="cs-in"
+                    data-ref="ms-customer"></button></div>
+            <div class="cs-f"><label>Group by</label><button type="button" class="cs-in cip-grp"
+                    data-ref="group"></button></div>
+            <div class="cs-f"><label>Search</label><input type="text" class="cs-in cip-q" data-ref="q"
+                    placeholder="COF, customer or item"></div>
+            <button type="button" class="cs-reset" data-ref="reset" style="display:none">Reset</button>
+        </div>
+
+        <div class="cip-kpis" data-ref="kpis"></div>
+
+        <section class="cs-card cs-flush cip-card">
+            <div class="cs-card-h cip-bar">
+                <b data-ref="count">Loading…</b><span data-ref="group-text"></span>
+                <span class="cip-legend"><i class="sell"></i>Sell <i class="buy"></i>Buy</span>
+                <span class="cip-hint">Click a column to sort</span>
+            </div>
+            <div class="cip-miss" data-ref="miss" style="display:none"></div>
+            <div class="cip-scroll">
+                <div class="cip-table" data-ref="table">
+                    <div class="cs-empty">Loading…</div>
+                </div>
+            </div>
+            <div class="cip-pager" data-ref="pager"></div>
+        </section>
+    </main>
+</div>

@@ -6,4 +6,4 @@ from frappe.model.document import Document
 
 
 class SupportMultiTasks(Document):
-	pass
+    pass

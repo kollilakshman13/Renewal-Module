@@ -24,6 +24,7 @@ def search_items_for_link(doctype, txt, searchfield, start, page_len, filters=No
 
     item_code = cstr(txt).strip()
     brand = cstr(filters.get("brand")).strip()
+    item_group = cstr(filters.get("item_group")).strip()
     tenure = cstr(filters.get("tenure")).strip()
     years_months = cstr(filters.get("years_months")).strip()
     product = cstr(filters.get("product")).strip()
@@ -48,9 +49,19 @@ def search_items_for_link(doctype, txt, searchfield, start, page_len, filters=No
         values["brand"] = f"%{brand}%"
         conditions.append("ifnull(brand, '') like %(brand)s")
 
+    if item_group and meta.has_field("item_group"):
+        values["item_group"] = f"%{item_group}%"
+        conditions.append("ifnull(item_group, '') like %(item_group)s")
+
     if product:
-        values["product"] = product
-        conditions.append("ifnull(item_group, '') = %(product)s")
+        values["product"] = f"%{product}%"
+        conditions.append(
+            "(" 
+            "name like %(product)s "
+            "or ifnull(item_name, '') like %(product)s "
+            "or ifnull(description, '') like %(product)s"
+            ")"
+        )
 
     tenure_fields = [
         fieldname
@@ -115,6 +126,82 @@ def search_items_for_link(doctype, txt, searchfield, start, page_len, filters=No
     )
 
     return rows
+
+
+@frappe.whitelist()
+def search_active_renewal_presets(customer_name="", filters=None, start=0, page_len=20):
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+
+    start = max(cint(start or 0), 0)
+    page_len = max(1, min(cint(page_len or 20), 50))
+
+    customer_name = cstr(customer_name).strip()
+    brand = cstr(filters.get("brand")).strip()
+    product = cstr(filters.get("product")).strip()
+    end_date = cstr(filters.get("end_date")).strip()
+    renewal_id = cstr(filters.get("renewal_id")).strip()
+
+    conditions = [
+        "rl.docstatus < 2",
+        "ifnull(rl.status, '') = 'Active'",
+        "ifnull(ri.item_code, '') != ''",
+    ]
+    values = {
+        "start": start,
+        "page_len": page_len,
+    }
+
+    if customer_name:
+        conditions.append("ifnull(rl.customer_name, '') = %(customer_name)s")
+        values["customer_name"] = customer_name
+
+    if renewal_id:
+        conditions.append("rl.name like %(renewal_id)s")
+        values["renewal_id"] = f"%{renewal_id}%"
+
+    if brand:
+        conditions.append("ifnull(ri.brand, '') like %(brand)s")
+        values["brand"] = f"%{brand}%"
+
+    if product:
+        conditions.append(
+            "(" 
+            "ifnull(rl.product_name, '') like %(product)s "
+            "or ifnull(ri.item_name, '') like %(product)s "
+            "or ifnull(ri.item_code, '') like %(product)s"
+            ")"
+        )
+        values["product"] = f"%{product}%"
+
+    if end_date:
+        conditions.append("date(rl.end_date) = %(end_date)s")
+        values["end_date"] = end_date
+
+    return frappe.db.sql(
+        f"""
+        select
+            rl.name as renewal_id,
+            ifnull(rl.customer_name, '') as customer_name,
+            ifnull(rl.product_name, '') as product_name,
+            rl.end_date as end_date,
+            ifnull(rl.status, '') as status,
+            ifnull(ri.name, '') as item_row,
+            ifnull(ri.item_code, '') as item_code,
+            ifnull(ri.item_name, '') as item_name,
+            ifnull(ri.brand, '') as brand,
+            ifnull(ri.qty, 0) as qty,
+            ifnull(ri.rate, 0) as rate,
+            ifnull(ri.amount, 0) as amount,
+            ifnull(ri.description, '') as description
+        from `tabRenewal List` rl
+        inner join `tabRenewal Item` ri on ri.parent = rl.name
+        where {' and '.join(conditions)}
+        order by rl.end_date asc, rl.modified desc, ri.idx asc
+        limit %(start)s, %(page_len)s
+        """,
+        values,
+        as_dict=True,
+    )
 
 
 @frappe.whitelist()
@@ -392,6 +479,13 @@ def get_opportunity_analytics(opportunity=None):
 
     doc = frappe.get_doc("Opportunity", opportunity)
     items = doc.get("items") or []
+    
+    # Filter items to only include those that should be in forecast
+    # Exclude items where forecast is explicitly set to "Exclude"
+    items = [
+        item for item in items
+        if (item.get("forecast") or item.get("custom_forecast") or "Include").strip().lower() != "exclude"
+    ]
 
     def as_float(value):
         try:
@@ -447,7 +541,22 @@ def get_opportunity_analytics(opportunity=None):
                 limit_page_length=2000,
             )
 
-            scoped_rows = recommended_rows or []
+            recommended_parent_set = {
+                (row.get("parent") or "").strip()
+                for row in recommended_rows
+                if (row.get("parent") or "").strip()
+            }
+
+            selected_parent = ""
+            for sq_name in sq_names:
+                if sq_name in recommended_parent_set:
+                    selected_parent = sq_name
+                    break
+
+            scoped_rows = [
+                row for row in recommended_rows
+                if (row.get("parent") or "").strip() == selected_parent
+            ] if selected_parent else []
 
             for row in scoped_rows:
                 item_code = (row.get("item_code") or "").strip()
@@ -732,6 +841,21 @@ def get_list_data(start=0, page_length=20, status="", probability="", owners=Non
         conditions.append(permission_filter)
 
     # -------- helpers --------
+    parent_meta = frappe.get_meta(parent_doctype)
+    core_parent_fields = {
+        "name",
+        "owner",
+        "creation",
+        "modified",
+        "docstatus",
+        "idx",
+        "_assign",
+        "_comments",
+        "_liked_by",
+        "_seen",
+        "_user_tags",
+    }
+
     def get_child_table_for_field(parent_dt, fieldname):
         """Return child doctype name if `fieldname` is in any child table of parent_dt, else None."""
         meta = frappe.get_meta(parent_dt)
@@ -846,6 +970,9 @@ def get_list_data(start=0, page_length=20, status="", probability="", owners=Non
             field = field.split(".")[-1]
 
         child_table = get_child_table_for_field(parent_doctype, field)
+        parent_has_field = field in core_parent_fields or parent_meta.has_field(field)
+        if not child_table and not parent_has_field:
+            return
         key = f"f_{field}_{len(values)}"
 
         def field_condition(sql_cond, **kwargs):

@@ -112,8 +112,6 @@ class addresslistpage {
 			this.$content = $content;
 			this.setActiveSidebar();
 			this.bindEvents();
-			this.loadTaxCategories();
-			this.applyRoleBasedPermissions();
 			this.applyUrlFilters();
 			this.loadAddresses(false);
 		};
@@ -279,7 +277,7 @@ class addresslistpage {
 				self.currentStart = 0;
 				self.updateUrlWithFilters(self.saved_filters);
 				self.loadAddresses(false);
-			}, 300);
+			}, 400);
 		});
 
 		// Page length selector
