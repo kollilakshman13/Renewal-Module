@@ -1,3 +1,58 @@
+// ---------------------------------------------------------------------------
+// Shared rich-text description editor (Frappe Text Editor / Quill + tables).
+// rmMountDescEditor($parent, html, { readOnly, onChange(html, text) })
+//   -> { control, get(), set(html), text(), focus() }
+// ---------------------------------------------------------------------------
+if (!window.rmMountDescEditor) {
+	window.rmDescToEditorHtml = function (str) {
+		if (!str) return "";
+		const s = String(str);
+		if (/<[a-z][\s\S]*>/i.test(s)) return s; // already HTML
+		return s.split(/\n/).map((l) => `<p>${frappe.utils.escape_html(l) || "<br>"}</p>`).join("");
+	};
+	window.rmMountDescEditor = function ($parent, value, opts) {
+		opts = opts || {};
+		$parent = $($parent).empty().addClass("rm-rte-host");
+		const control = frappe.ui.form.make_control({
+			parent: $parent[0],
+			df: {
+				fieldtype: "Text Editor",
+				fieldname: "rm_item_description",
+				placeholder: opts.placeholder || __("Item description…"),
+				get_toolbar_options: () => [
+					[{ header: [1, 2, 3, false] }],
+					["bold", "italic", "underline", "strike"],
+					[{ color: [] }, { background: [] }],
+					[{ list: "ordered" }, { list: "bullet" }],
+					[{ align: [] }],
+					[{ indent: "-1" }, { indent: "+1" }],
+					["blockquote", "link"],
+					[{ table: ["insert-table", "insert-row-above", "insert-row-below", "insert-column-right", "insert-column-left", "delete-row", "delete-column", "delete-table"] }],
+					["clean"],
+				],
+			},
+			only_input: true,
+			render_input: true,
+		});
+		const quill = () => control.quill;
+		const text = () => (quill() ? quill().getText().replace(/\n$/, "") : $("<div>").html(control.get_value() || "").text());
+		const get = () => {
+			const html = (quill() ? control.get_input_value() : control.get_value()) || "";
+			if (!text().trim() && !/<(table|img)\b/i.test(html)) return ""; // empty editor -> blank
+			return html;
+		};
+		const set = (html) => control.set_value(window.rmDescToEditorHtml(html));
+		set(value);
+		if (opts.readOnly) {
+			if (quill()) quill().enable(false);
+			$parent.addClass("rm-rte-readonly");
+		}
+		if (quill() && opts.onChange) quill().on("text-change", () => opts.onChange(get(), text()));
+		const focus = () => setTimeout(() => quill() && !opts.readOnly && quill().focus(), 50);
+		return { control, get, set, text, focus };
+	};
+}
+
 frappe.pages['quote-list-v3'].on_page_load = function (wrapper) {
 	frappe.quote_list_v3_page = new quotelistv3page(wrapper);
 };
@@ -6994,24 +7049,62 @@ class quotelistv3page {
 		setChk("chk-margin", hasGoodMargin);
 		setChk("chk-payment", isPaymentApproved, !isPaymentApproved);
 
-		// Source Documents
-		if (s.source_docs) {
-			const opp = s.source_docs.opportunity || {};
-			$("#new-wiz-src-opp-name").text(opp.name || s.opportunity);
-			$("#new-wiz-src-opp-status").text(opp.status || "Negotiation");
+		// Source Documents – built from real data only
+		this.renderWizardSourceDocs();
+	}
 
-			const sqs = s.source_docs.supplier_quotes || [];
-			if (sqs.length) {
-				$("#new-wiz-src-sq-name").text(sqs[0].name);
-				$("#new-wiz-src-sq-status").text(sqs[0].status || "Received");
-			}
+	renderWizardSourceDocs() {
+		const s = this.wizardState || {};
+		const $box = $("#new-wiz-source-docs");
+		if (!$box.length) return;
+		const esc = (v) => frappe.utils.escape_html(String(v == null ? "" : v));
+		const src = s.source_docs || {};
+		const muted = 'style="color:#94a3b8;font-weight:500"';
+		const row = (badge, cls, nameHtml, statusHtml, title) => `
+			<div class="new-wiz-src-row" ${title ? `title="${esc(title)}"` : ""}>
+				<div class="left">
+					<span class="new-wiz-badge ${cls}">${badge}</span>
+					${nameHtml}
+				</div>
+				${statusHtml}
+			</div>`;
+		const html = [];
 
-			const qtn = s.source_docs.quotation;
-			if (qtn) {
-				$("#new-wiz-src-qtn-name").text(qtn.name);
-				$("#new-wiz-src-qtn-status").text(qtn.status || "Will close");
-			}
+		// Opportunity
+		const opp = src.opportunity || (s.opportunity ? { name: s.opportunity, status: "" } : null);
+		if (opp && opp.name) {
+			html.push(row("OPP", "opp",
+				`<span class="name">${esc(opp.name)}</span>`,
+				`<span class="status opp-status">${esc(opp.status || "")}</span>`));
+		} else {
+			html.push(row("OPP", "opp", `<span class="name" ${muted}>—</span>`, `<span class="status" ${muted}>${__("No opportunity linked")}</span>`));
 		}
+
+		// Supplier quotations (all of them, not just the first)
+		const sqs = Array.isArray(src.supplier_quotes) ? src.supplier_quotes : [];
+		if (sqs.length) {
+			sqs.forEach((sq) => {
+				html.push(row("SQ", "sq",
+					`<span class="name">${esc(sq.name)}</span>`,
+					`<span class="status sq-status">${esc(sq.status || "")}</span>`,
+					sq.supplier_name ? `${sq.name} · ${sq.supplier_name}` : sq.name));
+			});
+		} else {
+			html.push(row("SQ", "sq", `<span class="name" ${muted}>${__("None")}</span>`, `<span class="status" ${muted}>${__("No supplier quotation")}</span>`));
+		}
+
+		// Previous quotation (only when a real one exists)
+		const qtn = src.quotation;
+		if (qtn && qtn.name) {
+			html.push(row("QTN", "qtn",
+				`<span class="name">${esc(qtn.name)}</span>`,
+				`<span class="status qtn-status">${esc(qtn.status || "")}</span>`,
+				qtn.current_status ? `${qtn.qtn_name || qtn.name} is ${qtn.current_status} – this new version replaces it` : ""));
+		} else {
+			html.push(row("QTN", "qtn", `<span class="name" ${muted}>${__("New quotation")}</span>`, `<span class="status" ${muted}>${__("First version")}</span>`));
+		}
+
+		$box.html(html.join(""));
 	}
 
 	renderWizardContacts() {
@@ -7601,7 +7694,7 @@ class quotelistv3page {
 		$("#new-wiz-desc-overlay").remove();
 
 		const itemName = it.item_name || it.item_code || `Item ${idx + 1}`;
-		const currentDesc = me.stripHtml(it.description || "");
+		const currentDesc = it.description || ""; // keep rich text (tables, lists…)
 
 		const $overlay = $(`
 			<div id="new-wiz-desc-overlay" style="position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;">
@@ -7622,22 +7715,14 @@ class quotelistv3page {
 						<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">
 							DESCRIPTION <span style="font-weight:normal;color:#94a3b8;">· Printed on the quotation PDF and customer order</span>
 						</div>
-						<div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff;">
-							<div style="display:flex;align-items:center;gap:4px;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
-								<button type="button" data-cmd="bold" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-weight:700;font-size:12px;cursor:pointer;">B</button>
-								<button type="button" data-cmd="italic" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-style:italic;font-size:12px;cursor:pointer;">I</button>
-								<button type="button" data-cmd="underline" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;text-decoration:underline;font-size:12px;cursor:pointer;">U</button>
-								<span style="height:16px;width:1px;background:#cbd5e1;margin:0 4px;"></span>
-								<button type="button" data-cmd="insertUnorderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">• List</button>
-								<button type="button" data-cmd="insertOrderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">1. List</button>
-								<span id="new-wiz-desc-char-cnt" style="margin-left:auto;font-size:11px;color:#94a3b8;"></span>
-							</div>
-							<div id="new-wiz-desc-area" contenteditable="true" style="min-height:160px;max-height:280px;overflow-y:auto;padding:12px;font-size:13px;line-height:1.6;color:#1e293b;outline:none;"></div>
+						<div class="rm-rte">
+							<div id="new-wiz-desc-area"></div>
 						</div>
-						<div style="margin-top:8px;">
+						<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
 							<button type="button" id="new-wiz-desc-reset-master" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;">
 								↺ Reset to item master description
 							</button>
+							<span id="new-wiz-desc-char-cnt" style="font-size:11px;color:#94a3b8;"></span>
 						</div>
 					</div>
 
@@ -7651,38 +7736,26 @@ class quotelistv3page {
 
 		$("body").append($overlay);
 
-		const $area = $overlay.find("#new-wiz-desc-area");
-		$area.html(currentDesc);
-
-		const updateCount = () => {
-			const len = $area.text().length;
-			$overlay.find("#new-wiz-desc-char-cnt").text(`${len} chars`);
-		};
-		updateCount();
-
-		$area.on("input", updateCount);
-
-		$overlay.find("[data-cmd]").on("mousedown", function (e) {
-			e.preventDefault();
-			const cmd = $(this).data("cmd");
-			document.execCommand(cmd, false, null);
-			updateCount();
+		const updateCount = (txt) => $overlay.find("#new-wiz-desc-char-cnt").text(`${txt.length} chars`);
+		const editor = rmMountDescEditor($overlay.find("#new-wiz-desc-area"), currentDesc, {
+			onChange: (html, txt) => updateCount(txt),
 		});
+		updateCount(editor.text());
+		editor.focus();
 
 		$overlay.on("click", "#new-wiz-desc-reset-master", async function () {
 			if (!it.item_code) return;
 			try {
 				const res = await frappe.db.get_value("Item", it.item_code, "description");
-				const masterDesc = me.stripHtml((res && res.message && res.message.description) || it.item_name || "");
-				$area.html(masterDesc);
-				updateCount();
+				editor.set((res && res.message && res.message.description) || it.item_name || "");
+				updateCount(editor.text());
 			} catch (e) {
 				console.error("Master desc fetch failed:", e);
 			}
 		});
 
 		$overlay.on("click", "#new-wiz-desc-save", function () {
-			const val = $area.html();
+			const val = editor.get();
 			me.wizardState.items[idx].description = val;
 			frappe.show_alert({ message: "Item description updated.", indicator: "green" });
 			$overlay.remove();
@@ -8284,7 +8357,7 @@ class quotelistv3page {
 		const currentOrc = Boolean(it.orc);
 		const currentOrcAmt = it.orc_amount || 0;
 		const currentOrcId = it.orc_id || "";
-		const currentDesc = me.stripHtml(it.description || "");
+		const currentDesc = it.description || ""; // keep rich text (tables, lists…)
 
 		const brands = ["Others", "Cisco", "Fortinet", "Microsoft", "Dell", "HP", "Sophos", "Palo Alto", "Check Point", "SonicWall", "Juniper", "Ruckus", "Aruba"];
 		if (currentBrand && !brands.includes(currentBrand)) {
@@ -8398,7 +8471,7 @@ class quotelistv3page {
 						<!-- Description -->
 						<div>
 							<label style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.03em;display:block;margin-bottom:5px;">Description</label>
-							<textarea id="new-wiz-im-desc" rows="3" placeholder="Item specifications or description printed on quotation PDF…" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;box-sizing:border-box;font-family:inherit;line-height:1.5;">${frappe.utils.escape_html(currentDesc)}</textarea>
+							<div class="rm-rte rm-rte-sm"><div id="new-wiz-im-desc"></div></div>
 						</div>
 
 						<!-- Live Totals Strip -->
@@ -8440,6 +8513,10 @@ class quotelistv3page {
 
 		updateModalPreview();
 
+		const imDescEditor = rmMountDescEditor($overlay.find("#new-wiz-im-desc"), currentDesc, {
+			placeholder: "Item specifications or description printed on quotation PDF…",
+		});
+
 		$overlay.on("input change", "#new-wiz-im-qty, #new-wiz-im-rate, #new-wiz-im-disc, #new-wiz-im-buy-rate, #new-wiz-im-orc-check, #new-wiz-im-orc-amount", updateModalPreview);
 
 		$overlay.on("change", "#new-wiz-im-orc-check", function () {
@@ -8461,7 +8538,7 @@ class quotelistv3page {
 			const hasOrc = $overlay.find("#new-wiz-im-orc-check").is(":checked");
 			const orcAmt = hasOrc ? (flt($overlay.find("#new-wiz-im-orc-amount").val()) || 0) : 0;
 			const orcId = hasOrc ? $overlay.find("#new-wiz-im-orc-id").val().trim() : "";
-			const desc = $overlay.find("#new-wiz-im-desc").val().trim();
+			const desc = imDescEditor.get();
 
 			if (!name) {
 				frappe.msgprint("Please enter an Item Name.");
@@ -10277,22 +10354,10 @@ class quotelistv3page {
 					</div>
 					<div class="bd">
 						<div class="lbl">DESCRIPTION <span>· carried to quotation print, customer order form and invoice</span></div>
-						<div class="ed">
-							<div class="tb">
-								<button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
-								<button type="button" data-cmd="italic" title="Italic"><i style="font-weight:600">I</i></button>
-								<button type="button" data-cmd="underline" title="Underline"><u style="font-weight:600">U</u></button>
-								<span class="sep"></span>
-								<button type="button" data-cmd="insertUnorderedList" title="Bullet list">
-									<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M5 6v.01M5 12v.01M5 18v.01"></path></svg>
-								</button>
-								<button type="button" data-cmd="insertOrderedList" title="Numbered list">
-									<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 6h9M11 12h9M12 18h8M4 16a2 2 0 1 1 4 0c0 .6-.5 1-1 1.5l-3 2.5h4M6 10v-6l-2 2"></path></svg>
-								</button>
-								<span class="cnt"></span>
-							</div>
-							<div class="area" contenteditable="${!isLocked}"></div>
+						<div class="ed rm-rte">
+							<div class="qlv3-desc-editor"></div>
 						</div>
+						<div style="text-align:right;font-size:11px;color:#94a3b8;margin-top:6px;" class="cnt"></div>
 						${!isLocked ? `<button class="reset" data-act="reset" type="button">Reset to item master description</button>` : ""}
 					</div>
 					<div class="ft">
@@ -10303,32 +10368,27 @@ class quotelistv3page {
 			</div>
 		`).appendTo("body");
 
-		const $area = $ov.find(".area").html(r.description || "");
-		const count = () => $ov.find(".cnt").text($area.text().length + " characters");
+		const editor = rmMountDescEditor($ov.find(".qlv3-desc-editor"), r.description || "", {
+			readOnly: isLocked,
+			onChange: (html, txt) => $ov.find(".cnt").text(txt.length + " characters"),
+		});
+		const count = () => $ov.find(".cnt").text(editor.text().length + " characters");
 		count();
-		if (!isLocked) {
-			$area.on("input", count).trigger("focus");
-		}
+		editor.focus();
 
 		const close = () => { $ov.remove(); $(document).off("keydown.qlv3desc"); };
 		$(document).on("keydown.qlv3desc", (e) => { if (e.key === "Escape") close(); });
 		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
-		$ov.find(".tb [data-cmd]").on("mousedown", (e) => {
-			e.preventDefault();
-			document.execCommand($(e.currentTarget).data("cmd"), false, null);
-			count();
-		});
-
 		$ov.on("click", "[data-act]", async (e) => {
 			const act = $(e.currentTarget).data("act");
 			if (act === "close") close();
 			if (act === "reset") {
 				const res = await frappe.db.get_value("Item", r.item_code, "description");
-				$area.html((res.message && res.message.description) || r.item_name || "");
+				editor.set((res.message && res.message.description) || r.item_name || "");
 				count();
 			}
 			if (act === "save") {
-				const newDesc = $area.html();
+				const newDesc = editor.get();
 				const saveBtn = $(e.currentTarget);
 				saveBtn.prop("disabled", true).text("Saving…");
 				try {

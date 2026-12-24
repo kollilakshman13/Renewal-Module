@@ -1,0 +1,93 @@
+<div class="od3">
+	<header class="od3-head">
+		<div>
+			<div class="od3-mut">Reports › Opportunity</div>
+			<h1>Opportunity Dashboard</h1>
+			<div class="od3-mut" data-ref="sub">Loading…</div>
+		</div>
+		<div class="od3-acts">
+			<div class="od3-seg od3-scope" data-ref="scope" role="group" aria-label="Whose opportunities"></div>
+			<button type="button" class="od3-btn" data-ref="export" hidden>Export Excel</button>
+		</div>
+	</header>
+
+	<div class="od3-card od3-filters">
+		<div class="od3-f"><label>Period</label><button type="button" class="od3-in" data-pick="period"></button></div>
+		<div class="od3-f" data-ref="custom" hidden><label for="od3-from">From</label><input type="date" id="od3-from"
+				class="od3-in"></div>
+		<div class="od3-f" data-ref="custom" hidden><label for="od3-to">To</label><input type="date" id="od3-to"
+				class="od3-in"></div>
+		<div class="od3-f"><label>Sales person</label><button type="button" class="od3-in"
+				data-pick="sales_person"></button></div>
+		<div class="od3-f"><label>Brand</label><button type="button" class="od3-in" data-pick="brand"></button></div>
+		<div class="od3-f"><label>Customer</label><button type="button" class="od3-in" data-pick="customer"></button>
+		</div>
+		<div class="od3-f"><label>Type</label><button type="button" class="od3-in" data-pick="opp_type"></button></div>
+		<div class="od3-f"><label>Forecast</label><button type="button" class="od3-in" data-pick="forecast"></button>
+		</div>
+		<button type="button" class="od3-btn od3-reset" data-ref="reset" disabled>Reset filters</button>
+	</div>
+
+	<div class="od3-body" data-ref="body">
+		<div class="od3-kpis" data-ref="kpis"></div>
+		<div class="od3-row od3-row-a">
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2 data-ref="mtitle">Won value by month</h2><span>this FY vs last FY</span>
+					<div class="od3-seg" data-ref="mseg"></div>
+				</div>
+				<div data-ref="months"></div>
+			</section>
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2>Sales funnel by stage</h2><span class="od3-right" data-ref="funsub"></span>
+				</div>
+				<div class="od3-funnel" data-ref="funnel"></div>
+				<div class="od3-outs" data-ref="outs"></div>
+			</section>
+		</div>
+		<div class="od3-row">
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2>Target vs won</h2><span>won value · tick = 100%</span>
+				</div>
+				<div data-ref="targets"></div>
+			</section>
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2>Brand mix</h2><span>opportunity value by brand</span>
+				</div>
+				<div data-ref="brands"></div>
+			</section>
+		</div>
+		<div class="od3-row">
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2>Chase today</h2><span data-ref="chasesub"></span><button type="button"
+						class="od3-link od3-right od3-amber" data-ref="chaseall"></button>
+				</div>
+				<div data-ref="chase"></div>
+			</section>
+			<section class="od3-card">
+				<div class="od3-h">
+					<h2>Closing in the next 45 days</h2><span data-ref="soonsub"></span><button type="button"
+						class="od3-link od3-right od3-green" data-ref="soonall"></button>
+				</div>
+				<div data-ref="soon"></div>
+			</section>
+		</div>
+		<section class="od3-card">
+			<div class="od3-h">
+				<h2>Comparison by</h2><span data-ref="tablesub"></span>
+				<div class="od3-seg" data-ref="gseg"></div>
+			</div>
+			<div data-ref="table"></div>
+		</section>
+		<section class="od3-card">
+			<div class="od3-h">
+				<h2>Top ten customers</h2><span>ranked by won value</span>
+			</div>
+			<div data-ref="customers"></div>
+		</section>
+	</div>
+</div>

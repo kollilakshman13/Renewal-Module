@@ -234,7 +234,7 @@ function initOppInsights(root) {
 		urlFilters.brand = brands.join(',') || null;
 		urlFilters.item_group = d.item_group || null;
 		// Dashboard split: "New" = New only, "Renewal" = Renewal + Additional + Add-on + Upgrade
-		urlFilters.opp_type = d.opp_type === 'Renewal' ? '__renewal__' : (d.opp_type === 'New' ? '__new__' : null);
+		urlFilters.opp_type = d.opp_type === 'Renewal' ? '__renewal__' : (d.opp_type === 'New' ? '__new__' : ((d.opp_types || []).join(',') || null));
 		urlFilters.sales_person = sps.join(',') || null;
 		urlFilters.based_on = d.created_from ? 'creation' : 'expected';
 		urlFilters.forecast = (d.forecast === 'Include' || d.forecast === 'Exclude') ? d.forecast : null;
@@ -256,6 +256,7 @@ function initOppInsights(root) {
 		// Only what the filter controls can't show goes in the chip
 		const fixed = [d.scope_label || d.scope]
 			.concat(d.age_min != null || d.age_max != null ? [`Open, ${d.age_min != null ? d.age_min : 0}${d.age_max != null ? '–' + d.age_max : '+'} days old`] : (d.open_only ? ['Open only'] : []))
+			.concat(d.fixed || [])
 			.filter(Boolean);
 		el.innerHTML = `<span class="oi-dash-chip" title="${frappe.utils.escape_html(d.label || '')}">From Opportunity Dashboard · ${frappe.utils.escape_html(fixed.join(' · '))}
 			<a href="#" class="oi-dash-clear" title="Remove dashboard filter">&times;</a></span>`;

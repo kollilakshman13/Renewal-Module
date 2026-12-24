@@ -1,3 +1,58 @@
+// ---------------------------------------------------------------------------
+// Shared rich-text description editor (Frappe Text Editor / Quill + tables).
+// rmMountDescEditor($parent, html, { readOnly, onChange(html, text) })
+//   -> { control, get(), set(html), text(), focus() }
+// ---------------------------------------------------------------------------
+if (!window.rmMountDescEditor) {
+	window.rmDescToEditorHtml = function (str) {
+		if (!str) return "";
+		const s = String(str);
+		if (/<[a-z][\s\S]*>/i.test(s)) return s; // already HTML
+		return s.split(/\n/).map((l) => `<p>${frappe.utils.escape_html(l) || "<br>"}</p>`).join("");
+	};
+	window.rmMountDescEditor = function ($parent, value, opts) {
+		opts = opts || {};
+		$parent = $($parent).empty().addClass("rm-rte-host");
+		const control = frappe.ui.form.make_control({
+			parent: $parent[0],
+			df: {
+				fieldtype: "Text Editor",
+				fieldname: "rm_item_description",
+				placeholder: opts.placeholder || __("Item description…"),
+				get_toolbar_options: () => [
+					[{ header: [1, 2, 3, false] }],
+					["bold", "italic", "underline", "strike"],
+					[{ color: [] }, { background: [] }],
+					[{ list: "ordered" }, { list: "bullet" }],
+					[{ align: [] }],
+					[{ indent: "-1" }, { indent: "+1" }],
+					["blockquote", "link"],
+					[{ table: ["insert-table", "insert-row-above", "insert-row-below", "insert-column-right", "insert-column-left", "delete-row", "delete-column", "delete-table"] }],
+					["clean"],
+				],
+			},
+			only_input: true,
+			render_input: true,
+		});
+		const quill = () => control.quill;
+		const text = () => (quill() ? quill().getText().replace(/\n$/, "") : $("<div>").html(control.get_value() || "").text());
+		const get = () => {
+			const html = (quill() ? control.get_input_value() : control.get_value()) || "";
+			if (!text().trim() && !/<(table|img)\b/i.test(html)) return ""; // empty editor -> blank
+			return html;
+		};
+		const set = (html) => control.set_value(window.rmDescToEditorHtml(html));
+		set(value);
+		if (opts.readOnly) {
+			if (quill()) quill().enable(false);
+			$parent.addClass("rm-rte-readonly");
+		}
+		if (quill() && opts.onChange) quill().on("text-change", () => opts.onChange(get(), text()));
+		const focus = () => setTimeout(() => quill() && !opts.readOnly && quill().focus(), 50);
+		return { control, get, set, text, focus };
+	};
+}
+
 frappe.pages['cof-list-v3'].on_page_load = function (wrapper) {
 	frappe.cof_list_v3_page = new coflistv3page(wrapper);
 };
@@ -241,6 +296,86 @@ class coflistv3page {
 		const t = new Date();
 		const d = new Date(iso);
 		return Math.max(0, Math.round((t - d) / 86400000));
+	}
+
+	/* ------------------------------------------------------------------
+	   Item description (rich text) – shared by new form & detail view
+	   ------------------------------------------------------------------ */
+	cofPlain(html) {
+		return $("<div>").html(String(html || "")).text().replace(/\s+/g, " ").trim();
+	}
+
+	cofDescBtn(i, html, attr) {
+		const has = !!this.cofPlain(html) || /<(table|img)\b/i.test(String(html || ""));
+		return `<button type="button" class="cofv3-desc-btn ${has ? "has" : ""}" ${attr}="${i}" title="${has ? __("View / edit description") : __("Add description")}" aria-label="${__("Description")}">
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"></path><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z"></path><path d="M9 13h6M9 17h4"></path></svg>
+		</button>`;
+	}
+
+	/**
+	 * opts: { itemName, itemCode, html, editable, sub, onSave(html) -> Promise|void }
+	 */
+	openCofDescModal(opts) {
+		const esc = frappe.utils.escape_html;
+		$("#cofv3-desc-ov").remove();
+		const editable = !!opts.editable;
+		const $ov = $(`
+			<div id="cofv3-desc-ov" class="cofv3-desc-ov">
+				<div class="cofv3-desc-dlg" role="dialog" aria-label="${__("Item description")}">
+					<div class="hd">
+						<span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"></path><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z"></path><path d="M9 13h6M9 17h4"></path></svg></span>
+						<div style="flex-grow:1;min-width:0">
+							<div class="ttl">${__("Item description")}</div>
+							<div class="nm"><b>${esc(opts.itemName || "")}</b>${opts.itemCode && opts.itemCode !== opts.itemName ? ` <span style="color:#8a90ad">(${esc(opts.itemCode)})</span>` : ""}</div>
+						</div>
+						<button type="button" class="x" data-act="close" aria-label="${__("Close")}">×</button>
+					</div>
+					<div class="bd">
+						<div class="lbl">${__("DESCRIPTION")} <span>· ${esc(opts.sub || __("carried to the sales order and invoice"))}</span></div>
+						<div class="rm-rte"><div class="cofv3-desc-editor"></div></div>
+						<div class="meta">
+							${editable && opts.itemCode ? `<button type="button" class="reset" data-act="reset">${__("Reset to item master description")}</button>` : "<span></span>"}
+							<span class="cnt"></span>
+						</div>
+					</div>
+					<div class="ft">
+						<button type="button" class="c" data-act="close">${editable ? __("Cancel") : __("Close")}</button>
+						${editable ? `<button type="button" class="s" data-act="save">${__("Save description")}</button>` : ""}
+					</div>
+				</div>
+			</div>`).appendTo("body");
+
+		const setCount = (txt) => $ov.find(".cnt").text(`${txt.length} ${__("characters")}`);
+		const editor = rmMountDescEditor($ov.find(".cofv3-desc-editor"), opts.html || "", {
+			readOnly: !editable,
+			placeholder: editable ? __("Item description…") : __("No description set"),
+			onChange: (html, txt) => setCount(txt),
+		});
+		setCount(editor.text());
+		editor.focus();
+
+		const close = () => { $ov.remove(); $(document).off("keydown.cofv3desc"); };
+		$(document).on("keydown.cofv3desc", (e) => { if (e.key === "Escape") close(); });
+		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
+		$ov.on("click", "[data-act]", async (e) => {
+			const act = $(e.currentTarget).data("act");
+			if (act === "close") return close();
+			if (act === "reset" && opts.itemCode) {
+				const res = await frappe.db.get_value("Item", opts.itemCode, "description");
+				editor.set((res && res.message && res.message.description) || opts.itemName || "");
+				setCount(editor.text());
+			}
+			if (act === "save") {
+				const $btn = $(e.currentTarget).prop("disabled", true).text(__("Saving…"));
+				try {
+					await (opts.onSave && opts.onSave(editor.get()));
+					close();
+				} catch (err) {
+					console.error("Save description failed:", err);
+					$btn.prop("disabled", false).text(__("Save description"));
+				}
+			}
+		});
 	}
 
 	canWrite(doc) {
@@ -2637,6 +2772,7 @@ class coflistv3page {
 			return {
 				idx: i + 1,
 				name: it.name || it.item_name || it.item_code || 'Item',
+				descHtml: it.description || '',
 				brand: it.brand || '—',
 				type: it.type || 'New',
 				deliv: it.deliv || 'Hardware',
@@ -2796,6 +2932,8 @@ class coflistv3page {
 			const dispLabel = (p.label && p.label !== 'Term') ? p.label : (p.desc || (portion ? portion + '%' : 'Milestone'));
 			return {
 				label: dispLabel,
+				due: p.due || '',
+				pctText: Math.round(portion) + '%',
 				desc: p.desc || dispLabel,
 				amt: r0(p.amt),
 				st: p.st,
@@ -2956,6 +3094,13 @@ class coflistv3page {
 								<div style="font-family: Syne, sans-serif; font-size: 19px; font-weight: 700; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(customerDisplayName)}">
 									${esc(customerDisplayName)}
 								</div>
+								<div class="cofv3-det-subject" style="display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; color: #4b5270; min-width: 0;">
+									<span style="font-size: 10px; font-weight: 700; letter-spacing: 0.4px; color: #8a90ad;">SUBJECT</span>
+									${doc.subject
+										? `<b style="color: #161a33; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(doc.subject)}">${esc(doc.subject)}</b>`
+										: `<span style="color: #b45309; font-style: italic;">${__("Not set")}</span>`}
+									${canWrite && Number(doc.docstatus) !== 2 ? `<button type="button" data-act="cof-edit-subject" title="${doc.subject ? __("Edit subject") : __("Add subject")}" style="border: none; background: transparent; padding: 0 2px; color: #2f4de0; font-size: 11px; font-weight: 700; cursor: pointer;">${doc.subject ? "✎ " + __("Edit") : "+ " + __("Add subject")}</button>` : ''}
+								</div>
 								<div style="display: flex; gap: 10px; margin-top: 3px; font-size: 11px; color: #4b5270; white-space: nowrap; flex-wrap: wrap;">
 									<b style="color: #2f4de0;">${esc(doc.name)}</b>
 									${doc.quotation_id ? `<b style="color: #2f4de0; cursor: pointer;" data-open-qtn="${esc(doc.quotation_id)}" title="Open Quotation">${esc(doc.quotation_id)} ↗</b>` : ''}
@@ -3066,7 +3211,7 @@ class coflistv3page {
 								<span style="font-size: 11px; color: #6b7190;">${items.length} items · ${qtyTotal} qty · margin ${totMarginPct}%</span>
 							</div>
 							<div class="cofv3-det-table-wrap">
-								<div class="cofv3-det-items-grid cofv3-det-items-head" style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 100px 100px 84px 108px; gap: 8px; padding: 7px 16px; background: #f6f8fc; border-top: 1px solid #eef1f6; border-bottom: 1px solid #eef1f6; font-size: 10px; font-weight: 600; color: #6b7190; letter-spacing: 0.3px;">
+								<div class="cofv3-det-items-grid cofv3-det-items-head" style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 100px 100px 84px 108px 34px; gap: 8px; padding: 7px 16px; background: #f6f8fc; border-top: 1px solid #eef1f6; border-bottom: 1px solid #eef1f6; font-size: 10px; font-weight: 600; color: #6b7190; letter-spacing: 0.3px;">
 									<span>#</span>
 									<span>ITEM</span>
 									<span style="text-align: right;">QTY</span>
@@ -3075,11 +3220,12 @@ class coflistv3page {
 									<span style="text-align: right;">BUY AMT</span>
 									<span style="text-align: right;">ORC</span>
 									<span style="text-align: right;">MARGIN</span>
+									<span style="text-align: center;">DESC</span>
 								</div>
 								${items.length === 0 ? `
 									<div style="padding: 24px; text-align: center; color: #8a90ad; font-size: 12px;">No items found in this Customer Order Form.</div>
 								` : items.map(it => `
-									<div class="cofv3-det-items-grid cofv3-det-items-row" style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 100px 100px 84px 108px; gap: 8px; align-items: center; padding: 9px 16px; border-bottom: 1px solid #f1f3f9; font-variant-numeric: tabular-nums;">
+									<div class="cofv3-det-items-grid cofv3-det-items-row" style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 100px 100px 84px 108px 34px; gap: 8px; align-items: center; padding: 9px 16px; border-bottom: 1px solid #f1f3f9; font-variant-numeric: tabular-nums;">
 										<span style="color: #6b7190;">${it.idx}</span>
 										<span style="min-width: 0;">
 											<b style="display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(it.name)}">${esc(it.name)}</b>
@@ -3100,6 +3246,7 @@ class coflistv3page {
 											<b style="${it.mStyle}">${it.marginText}</b>
 											<span style="${it.mpStyle}">${it.mpText}</span>
 										</span>
+										<span style="display: flex; justify-content: center;">${me.cofDescBtn(it.idx - 1, it.descHtml, 'data-cof-det-desc')}</span>
 									</div>
 								`).join('')}
 							</div>
@@ -3121,13 +3268,17 @@ class coflistv3page {
 									<span style="font-size: 11px; color: #2f4de0; font-weight: 600;">Approved terms</span>
 								</div>
 								<div style="display: flex; height: 26px; border-radius: 7px; overflow: hidden; gap: 3px; margin-top: 10px;">
-									${payTerms.map(p => `<div style="${p.bar}">${esc(p.label)}</div>`).join('')}
+									${payTerms.map(p => `<div style="${p.bar}" title="${esc(p.label)} · ${esc(p.pctText)}">${esc(p.pctText)}</div>`).join('')}
 								</div>
 								<div style="display: flex; flex-direction: column; gap: 6px; margin-top: 10px;">
 									${payTerms.length === 0 ? `<div style="padding: 8px 0; color: #8a90ad; font-size: 12px;">No payment terms specified.</div>` : payTerms.map(p => `
 										<div style="display: grid; grid-template-columns: 9px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 11.5px;">
 											<span style="${p.sw}"></span>
-											<span style="color: #4b5270;">${esc(p.desc)}</span>
+											<span style="min-width: 0;">
+												<span style="color: #1e2340; font-weight: 600;">${esc(p.label)}</span>
+												<span style="font-size: 10px; font-weight: 700; color: #475569; background: #e2e8f0; padding: 0 5px; border-radius: 4px; margin-left: 4px;">${esc(p.pctText)}</span>
+												${p.due ? `<span style="display: block; font-size: 10.5px; color: #8a90ad;">${esc(p.due)}</span>` : ''}
+											</span>
 											<b style="font-variant-numeric: tabular-nums;">${p.amt}</b>
 											<span style="${p.stStyle}">${esc(p.st)}</span>
 										</div>
@@ -3436,6 +3587,58 @@ class coflistv3page {
 		$wrap.find('[data-act="back-to-list"]').off("click").on("click", (e) => {
 			e.preventDefault();
 			frappe.set_route("cof-list-v3");
+		});
+
+		// Item description (rich text) – detail view
+		$wrap.find('[data-cof-det-desc]').off("click").on("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			const i = Number($(e.currentTarget).attr("data-cof-det-desc"));
+			const dd = this.detailData || {};
+			const row = (dd.items || [])[i];
+			if (!row) return;
+			const ddoc = dd.doc || {};
+			const editable = this.canWrite(ddoc) && Number(ddoc.docstatus) !== 2 && !!row.row_name;
+			this.openCofDescModal({
+				itemName: row.name || row.item_code,
+				itemCode: row.item_code,
+				html: row.description || "",
+				editable,
+				onSave: async (html) => {
+					const res = await frappe.call({
+						method: "renewal_module.custom_module.page.cof_list_v3.cof_list_v3.update_cof_item_description",
+						args: { name: ddoc.name, item_row_name: row.row_name, description: html },
+					});
+					if (res && res.message && res.message.status === "success") {
+						row.description = res.message.description;
+						frappe.show_alert({ message: __("Item description saved"), indicator: "green" });
+						this.renderDetail(ddoc.name);
+					}
+				},
+			});
+		});
+
+		// Subject – detail view
+		$wrap.find('[data-act="cof-edit-subject"]').off("click").on("click", (e) => {
+			e.preventDefault();
+			const ddoc = (this.detailData && this.detailData.doc) || {};
+			const d = new frappe.ui.Dialog({
+				title: __("COF Subject"),
+				fields: [{ fieldname: "subject", fieldtype: "Data", label: __("Subject"), reqd: 1, default: ddoc.subject || "" }],
+				primary_action_label: __("Save"),
+				primary_action: async (v) => {
+					const res = await frappe.call({
+						method: "renewal_module.custom_module.page.cof_list_v3.cof_list_v3.update_cof_subject",
+						args: { name: ddoc.name, subject: v.subject },
+					});
+					if (res && res.message && res.message.status === "success") {
+						d.hide();
+						frappe.show_alert({ message: __("Subject updated"), indicator: "green" });
+						this.renderDetail(ddoc.name);
+					}
+				},
+			});
+			d.show();
 		});
 
 		// Open Quotation
@@ -4852,14 +5055,16 @@ class coflistv3page {
 		const defaultState = {
 			step: 1,
 			poNo: "",
+			subject: "",
+			subjectTouched: false,
 			poDate: today,
 			delDate: "",
 			priority: "Medium [1 Week]",
 			pay: "adv",
 			quotation_pay_preset: "adv",
 			quotation_pay_label: "100% advance",
-			quotation_milestones: [["Advance", 100, "on approval", "#2f4de0"]],
-			custom_schedule: [["Advance", 100, "on approval", "#2f4de0"]],
+			quotation_milestones: [["Advance", 100, "on order", "#2f4de0"]],
+			custom_schedule: [["Advance", 100, "on order", "#2f4de0"]],
 			payment_terms_template: "",
 			payment_terms: "",
 			note: "",
@@ -4949,6 +5154,7 @@ class coflistv3page {
 		// Immediately map fields from stash so quotation data is directly bound
 		if (stash) {
 			if (stash.quotation_id) me.newFormState.quotation_id = stash.quotation_id;
+			if (stash.subject) me.newFormState.subject = stash.subject;
 			if (stash.customer) me.newFormState.customer = stash.customer;
 			if (stash.customer_name || stash.customer_title || stash.customer) {
 				me.newFormState.customer_title = stash.customer_name || stash.customer_title || stash.customer;
@@ -5060,6 +5266,7 @@ class coflistv3page {
 				if (m.quote_data) {
 					const qd = m.quote_data;
 					if (qd.quotation_id) me.newFormState.quotation_id = qd.quotation_id;
+					if (qd.subject && !me.newFormState.subjectTouched) me.newFormState.subject = qd.subject;
 					if (qd.opportunity) me.newFormState.opportunity_id = qd.opportunity;
 					if (qd.customer) me.newFormState.customer = qd.customer;
 					if (qd.customer_title) me.newFormState.customer_title = qd.customer_title;
@@ -5186,7 +5393,9 @@ class coflistv3page {
 				return {
 					idx: i + 1,
 					name: it.name || it.item_name || it.item_code || "Item",
-					desc: it.desc || it.description || "",
+					desc: me.cofPlain(it.desc || it.description || ""),
+					descHtml: it.desc || it.description || "",
+					rawIdx: i,
 					brand: it.brand || "Fortinet",
 					type: itemType,
 					deliv: itemDeliv,
@@ -5224,13 +5433,13 @@ class coflistv3page {
 				: "Custom";
 			const customMilestones = (S.custom_schedule && S.custom_schedule.length)
 				? S.custom_schedule
-				: [["Advance", 30, "on approval", "#2f4de0"], ["On delivery", 50, "on delivery", "#14b8a6"], ["After install", 20, "30 days after install", "#f59e0b"]];
+				: [["Advance", 30, "on order", "#2f4de0"], ["On delivery", 50, "on delivery", "#14b8a6"], ["After install", 20, "30 days after install", "#f59e0b"]];
 
 			const qDelDays = S.delDays || 15;
 			const qDelDue = `${qDelDays} days after delivery`;
 
 			const PAY = {
-				adv: ["100% advance", [["Advance", 100, "on approval", "#2f4de0"]]],
+				adv: ["100% advance", [["Advance", 100, "on order", "#2f4de0"]]],
 				del: [
 					(S.quotation_pay_preset === "del" && S.quotation_pay_label) ? S.quotation_pay_label : (S.delDays ? `100% on delivery (${S.delDays} days)` : "100% on delivery"),
 					(S.quotation_pay_preset === "del" && S.quotation_milestones && S.quotation_milestones.length)
@@ -5241,7 +5450,7 @@ class coflistv3page {
 					(S.quotation_pay_preset === "split" && S.quotation_pay_label) ? S.quotation_pay_label : (S.delDays ? `50% advance · 50% on delivery (${S.delDays} days)` : "50% advance · 50% on delivery"),
 					(S.quotation_pay_preset === "split" && S.quotation_milestones && S.quotation_milestones.length)
 						? S.quotation_milestones
-						: [["Advance", 50, "on approval", "#2f4de0"], ["On delivery", 50, qDelDue, "#14b8a6"]]
+						: [["Advance", 50, "on order", "#2f4de0"], ["On delivery", 50, qDelDue, "#14b8a6"]]
 				],
 				custom: [
 					(S.quotation_pay_preset === "custom" && S.quotation_pay_label) ? S.quotation_pay_label : customLabel,
@@ -5276,6 +5485,7 @@ class coflistv3page {
 			const hasShipAddr = !!(shipAddr && (shipAddr.title || shipAddr.name || shipAddr.display));
 
 			const CK = [
+				["Subject", !!(S.subject || "").trim(), ""],
 				["Customer PO number", !!(S.poNo || "").trim(), ""],
 				["PO date", !!S.poDate, ""],
 				["PO attachment", !!S.poAttachment, (S.poAttachment ? S.poAttachment.name : "")],
@@ -5337,6 +5547,7 @@ class coflistv3page {
 		if (cur === 1) {
 			// Step 1: Locked Quotation & Customer + Order Details
 			const inPoNoBorder = (S.poNo || "").trim() ? "#dde2f3" : "#fda4af; background: #fff5f6";
+			const inSubjectBorder = (S.subject || "").trim() ? "#dde2f3" : "#fda4af; background: #fff5f6";
 			const inPoDateBorder = S.poDate ? "#dde2f3" : "#fda4af; background: #fff5f6";
 
 			stepContentHtml = `
@@ -5372,6 +5583,10 @@ class coflistv3page {
 						<span style="font-size: 11px; color: #8a90ad"><span style="color: #be123c">*</span> required</span>
 					</div>
 					<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; margin-top: 12px">
+						<label style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 600; color: #6b7190">
+							<span>Subject <span style="color: #be123c">*</span> <span style="font-weight: 500; color: #8a90ad">· ${S.quotation_id ? "from " + esc(S.quotation_id) + ", editable" : "short title for this order"}</span></span>
+							<input class="ei" id="cof-in-subject" value="${esc(S.subject || '')}" maxlength="140" placeholder="e.g. FortiGate 200F renewal with 3-year UTP bundle" style="height: 32px; box-sizing: border-box; border-radius: 8px; padding: 0 9px; font-size: 12px; color: #161a33; background: #ffffff; border: 1px solid ${inSubjectBorder}">
+						</label>
 						<label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 600; color: #6b7190">
 							<span>Customer PO number <span style="color: #be123c">*</span></span>
 							<input class="ei" id="cof-in-pono" value="${esc(S.poNo || '')}" placeholder="e.g. PO-2025-001" style="height: 32px; box-sizing: border-box; border-radius: 8px; padding: 0 9px; font-size: 12px; color: #161a33; background: #ffffff; border: 1px solid ${inPoNoBorder}">
@@ -5568,7 +5783,7 @@ class coflistv3page {
 				`;
 
 				const itemsRowsHtml = items.map(it => `
-					<div style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 104px 104px 84px 108px; gap: 8px; align-items: center; padding: 9px 16px; border-bottom: 1px solid #f1f3f9; font-variant-numeric: tabular-nums">
+					<div style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 104px 104px 84px 108px 34px; gap: 8px; align-items: center; padding: 9px 16px; border-bottom: 1px solid #f1f3f9; font-variant-numeric: tabular-nums">
 						<span style="color: #6b7190">${it.idx}</span>
 						<span style="min-width: 0">
 							<b style="display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">${esc(it.name)}</b>
@@ -5589,6 +5804,7 @@ class coflistv3page {
 							<b style="${it.mStyle}">${it.marginText}</b>
 							<span style="${it.mpStyle}">${it.mpText}</span>
 						</span>
+						<span style="display: flex; justify-content: center">${me.cofDescBtn(it.rawIdx, it.descHtml, 'data-cof-new-desc')}</span>
 					</div>
 				`).join("");
 
@@ -5603,8 +5819,8 @@ class coflistv3page {
 								</select>
 							</label>
 						</div>
-						<div style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 104px 104px 84px 108px; gap: 8px; padding: 7px 16px; background: #f6f8fc; border-top: 1px solid #eef1f6; border-bottom: 1px solid #eef1f6; font-size: 10px; font-weight: 600; color: #6b7190; letter-spacing: 0.3px">
-							<span>#</span><span>ITEM</span><span style="text-align: right">QTY</span><span style="text-align: right">RATE</span><span style="text-align: right">SELL AMT</span><span style="text-align: right">BUY AMT</span><span style="text-align: right">ORC</span><span style="text-align: right">MARGIN</span>
+						<div style="display: grid; grid-template-columns: 16px minmax(0, 1fr) 40px 96px 104px 104px 84px 108px 34px; gap: 8px; padding: 7px 16px; background: #f6f8fc; border-top: 1px solid #eef1f6; border-bottom: 1px solid #eef1f6; font-size: 10px; font-weight: 600; color: #6b7190; letter-spacing: 0.3px">
+							<span>#</span><span>ITEM</span><span style="text-align: right">QTY</span><span style="text-align: right">RATE</span><span style="text-align: right">SELL AMT</span><span style="text-align: right">BUY AMT</span><span style="text-align: right">ORC</span><span style="text-align: right">MARGIN</span><span style="text-align: center">DESC</span>
 						</div>
 						${itemsRowsHtml}
 						<div style="display: flex; justify-content: flex-end; padding: 10px 16px 12px">
@@ -5694,6 +5910,7 @@ class coflistv3page {
 			const vsBad = "display: block; font-size: 12px; margin-top: 1px; color: #be123c";
 
 			const orderRowsHtml = [
+				["Subject", (S.subject || "").trim()],
 				["Customer PO number", (S.poNo || "").trim()],
 				["PO date", fd(S.poDate)],
 				["Expected delivery", fd(S.delDate) || "—"],
@@ -5905,7 +6122,7 @@ class coflistv3page {
 		const nextStepLabel = cur < 6 ? M[cur][1] : "";
 		const nextButtonHtml = cur < 6
 			? `<button data-act="next-step" style="height: 32px; padding: 0 16px; border-radius: 8px; border: none; background: #2f4de0; color: #ffffff; font-size: 12px; font-weight: 700; cursor: pointer">Next: ${nextStepLabel} →</button>`
-			: `<button data-act="save-draft" style="height: 32px; padding: 0 16px; border-radius: 8px; border: none; font-size: 12px; font-weight: 700; background: #2f4de0; color: #ffffff; cursor: pointer;">Save as Draft</button>`;
+			: `<button data-act="save-draft" style="height: 32px; padding: 0 16px; border-radius: 8px; border: none; font-size: 12px; font-weight: 700; background: #2f4de0; color: #ffffff; cursor: pointer;">Save</button>`;
 
 		// Right top actions
 		const saveDraftBtnStyle = `height: 32px; padding: 0 16px; border-radius: 8px; border: none; font-size: 11px; font-weight: 700; background: #2f4de0; color: #ffffff; cursor: pointer;`;
@@ -5988,7 +6205,7 @@ class coflistv3page {
 						<!-- Top Actions -->
 						<div style="height: 32px; display: flex; justify-content: flex-end; gap: 6px">
 							<button data-act="back-to-list" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #e6e9f2; background: #ffffff; font-size: 11px; font-weight: 600; color: #6b7190; cursor: pointer">Cancel</button>
-							<button data-act="save-draft" style="${saveDraftBtnStyle}">Save as Draft</button>
+							<button data-act="save-draft" style="${saveDraftBtnStyle}">Save </button>
 						</div>
 
 						<!-- Before Sending Checklist Card -->
@@ -6115,6 +6332,7 @@ class coflistv3page {
 		$wrap.find('[data-act="next-step"]').on("click", () => {
 			if (S.step === 1) {
 				const missing = [];
+				if (!(S.subject || "").trim()) missing.push(__("Subject"));
 				if (!(S.poNo || "").trim()) missing.push(__("Customer PO number"));
 				if (!S.poDate) missing.push(__("PO date"));
 				if (!S.poAttachment) missing.push(__("Customer PO attachment (Mandatory)"));
@@ -6133,7 +6351,34 @@ class coflistv3page {
 			}
 		});
 
+		// Item description (rich text) – new form
+		$wrap.find("[data-cof-new-desc]").off("click").on("click", function (e) {
+			e.preventDefault();
+			const i = Number($(this).attr("data-cof-new-desc"));
+			const it = (S.rawItems || [])[i];
+			if (!it) return;
+			me.openCofDescModal({
+				itemName: it.name || it.item_name || it.item_code,
+				itemCode: it.item_code,
+				html: it.desc || it.description || "",
+				editable: true,
+				sub: __("saved with the COF items"),
+				onSave: (html) => {
+					S.rawItems[i] = Object.assign({}, it, { desc: html, description: html });
+					me.renderNewFormDOM();
+				},
+			});
+		});
+
 		// Step 1: Inputs
+		$wrap.find("#cof-in-subject").on("input", function () {
+			S.subject = $(this).val();
+			S.subjectTouched = true;
+		}).on("blur", function () {
+			S.subject = $(this).val();
+			me.renderNewFormDOM();
+		});
+
 		$wrap.find("#cof-in-pono").on("input", function () {
 			S.poNo = $(this).val();
 			// live update sidebar checklist & banner without full re-render
@@ -6340,12 +6585,18 @@ class coflistv3page {
 
 				if (desc.includes("advance") || (idx === 0 && sched.length > 1 && !desc.includes("delivery") && !desc.includes("credit"))) {
 					adv += portion;
+				} else if (/^\d+\s*days?\s+after\s+delivery$/.test(desc.trim()) && del === 0) {
+					// older COFs saved the due text: first "N days after delivery" row = On delivery
+					del += portion;
+					if (!delDays) delDays = Number((desc.match(/(\d+)/) || [])[1]) || days;
+				} else if (desc.includes("after delivery") || desc.includes("after install") || (desc.includes("after") && !desc.includes("on delivery"))) {
+					// check "after" before "delivery" – "After delivery" also contains "delivery"
+					if (!days && /(\d+)\s*days?/.test(desc)) afterDays = afterDays || Number(desc.match(/(\d+)\s*days?/)[1]);
+					after += portion;
+					if (!afterDays) afterDays = days;
 				} else if (desc.includes("on delivery") || desc.includes("delivery")) {
 					del += portion;
 					if (!delDays) delDays = days;
-				} else if (desc.includes("after")) {
-					after += portion;
-					if (!afterDays) afterDays = days;
 				} else {
 					if (sched.length === 1 && portion === 100) {
 						if (desc.includes("advance")) adv = 100;
@@ -6369,7 +6620,7 @@ class coflistv3page {
 		if (adv === 100 && del === 0 && after === 0) {
 			preset = "adv";
 			label = "100% advance";
-			milestones = [["Advance", 100, "on approval", "#2f4de0", advDueDate]];
+			milestones = [["Advance", 100, "on order", "#2f4de0", advDueDate]];
 		} else if (del === 100 && adv === 0 && after === 0) {
 			preset = "del";
 			const dStr = delDays ? `${delDays} days after delivery` : (delDueDate ? `due on ${delDueDate}` : "15 days after delivery");
@@ -6380,7 +6631,7 @@ class coflistv3page {
 			const dStr = delDays ? `${delDays} days after delivery` : "15 days after delivery";
 			label = delDays ? `50% advance · 50% on delivery (${delDays} days)` : "50% advance · 50% on delivery";
 			milestones = [
-				["Advance", 50, "on approval", "#2f4de0", advDueDate],
+				["Advance", 50, "on order", "#2f4de0", advDueDate],
 				["On delivery", 50, dStr, "#14b8a6", delDueDate]
 			];
 		} else if (adv > 0 || del > 0 || after > 0) {
@@ -6389,7 +6640,7 @@ class coflistv3page {
 			milestones = [];
 			if (adv > 0) {
 				parts.push(`${adv}% advance`);
-				milestones.push(["Advance", adv, "on approval", "#2f4de0", advDueDate]);
+				milestones.push(["Advance", adv, "on order", "#2f4de0", advDueDate]);
 			}
 			if (del > 0) {
 				const dStr = delDays ? `${delDays} days after delivery` : "on delivery";
@@ -6405,9 +6656,16 @@ class coflistv3page {
 		} else if (sched.length) {
 			milestones = sched.map((s, idx) => {
 				const portion = Number(s.invoice_portion) || 0;
-				const desc = s.description || s.payment_term || `Milestone ${idx + 1}`;
+				const desc = s.payment_term || s.description || `Milestone ${idx + 1}`;
 				const color = idx === 0 ? "#2f4de0" : (idx === 1 ? "#14b8a6" : "#f59e0b");
-				return [desc, portion, desc, color, s.due_date || null];
+				// same due wording as the quotation page
+				const lc = String(desc).toLowerCase();
+				const creditDays = parseInt(s.credit_days, 10) || 0;
+				let dueText;
+				if (idx === 0 || lc.includes("advance")) dueText = "on order";
+				else if (creditDays > 0) dueText = `${creditDays} days after ${lc.includes("install") ? "install" : "delivery"}`;
+				else dueText = "on delivery";
+				return [desc, portion, dueText, color, s.due_date || null];
 			});
 			preset = "custom";
 			label = milestones.map(m => `${m[1]}% ${m[0]}`).join(" · ");
@@ -6415,7 +6673,7 @@ class coflistv3page {
 			if (tpl.toLowerCase().includes("advance")) {
 				preset = "adv";
 				label = "100% advance";
-				milestones = [["Advance", 100, "on approval", "#2f4de0", null]];
+				milestones = [["Advance", 100, "on order", "#2f4de0", null]];
 			} else {
 				preset = "del";
 				label = tpl;
@@ -6432,7 +6690,7 @@ class coflistv3page {
 			delDays,
 			afterDays,
 			milestones: milestones.length ? milestones : [
-				["Advance", 100, "on approval", "#2f4de0", null]
+				["Advance", 100, "on order", "#2f4de0", null]
 			],
 			payment_terms_template: tpl,
 			payment_schedule: sched,
@@ -6988,6 +7246,7 @@ class coflistv3page {
 				const qd = res.message.quote_data;
 				S.quotation_id = qd.quotation_id;
 				S.opportunity_id = qd.opportunity;
+				if (!S.subjectTouched) S.subject = qd.subject || "";
 				S.customer = qd.customer;
 				S.customer_title = qd.customer_title;
 				S.customer_initials = me.ini(qd.customer_title || qd.customer);
@@ -7087,6 +7346,7 @@ class coflistv3page {
 		const missing = [];
 		if (!S.customer) missing.push(__("Customer"));
 		if (!S.quotation_id) missing.push(__("Quotation"));
+		if (!(S.subject || "").trim()) missing.push(__("Subject"));
 		if (!(S.poNo || "").trim()) missing.push(__("Customer PO number"));
 		if (!S.poDate) missing.push(__("PO date"));
 		if (!S.poAttachment) missing.push(__("Customer PO attachment (Mandatory)"));
@@ -7110,19 +7370,19 @@ class coflistv3page {
 		const grandAmt = S.rawItems.reduce((t, x) => t + ((Number(x.qty) || 1) * (Number(x.rate) || 0)), 0) * 1.18;
 		const customMilestones = (S.custom_schedule && S.custom_schedule.length)
 			? S.custom_schedule
-			: [["Advance", 30, "on approval", "#2f4de0"], ["On delivery", 50, "on delivery", "#14b8a6"], ["After install", 20, "30 days after install", "#f59e0b"]];
+			: [["Advance", 30, "on order", "#2f4de0"], ["On delivery", 50, "on delivery", "#14b8a6"], ["After install", 20, "30 days after install", "#f59e0b"]];
 
 		const qDelDays = S.delDays || 15;
 		const qDelDue = `${qDelDays} days after delivery`;
 
 		const PAY = {
-			adv: [["Advance", 100, "on approval", "#2f4de0", null]],
+			adv: [["Advance", 100, "on order", "#2f4de0", null]],
 			del: (S.quotation_pay_preset === "del" && S.quotation_milestones && S.quotation_milestones.length)
 				? S.quotation_milestones
 				: [["On delivery", 100, qDelDue, "#14b8a6", null]],
 			split: (S.quotation_pay_preset === "split" && S.quotation_milestones && S.quotation_milestones.length)
 				? S.quotation_milestones
-				: [["Advance", 50, "on approval", "#2f4de0", null], ["On delivery", 50, qDelDue, "#14b8a6", null]],
+				: [["Advance", 50, "on order", "#2f4de0", null], ["On delivery", 50, qDelDue, "#14b8a6", null]],
 			custom: (S.quotation_pay_preset === "custom" && S.quotation_milestones && S.quotation_milestones.length)
 				? S.quotation_milestones
 				: customMilestones
@@ -7138,6 +7398,7 @@ class coflistv3page {
 		const payload = {
 			action: action,
 			po_no: (S.poNo || "").trim(),
+			subject: (S.subject || "").trim(),
 			po_date: S.poDate,
 			del_date: S.delDate,
 			priority: S.priority,

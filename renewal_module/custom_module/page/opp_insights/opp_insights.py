@@ -276,7 +276,11 @@ def get_full_report(scope="team", brand=None, period=None, segment=None,
 			d["from"], d["to"], d["no_dates"] = str(rng[0]), str(rng[1]), 0
 		else:
 			d["no_dates"] = 1
-		names = get_dashboard_item_names(d)
+		if d.get("src") == "v3":  # Opportunity Dashboard V3 counts by its own rules
+			from renewal_module.custom_module.page.opportunity_dashboard_v3.opportunity_dashboard_v3 import get_item_names
+			names = get_item_names(d)
+		else:
+			names = get_dashboard_item_names(d)
 		filters = {"name": ["in", names or ["__none__"]]}
 		brand = item_group = sales_stage = None  # already applied above
 	else:

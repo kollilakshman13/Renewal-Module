@@ -3962,10 +3962,10 @@ def create_new_opportunity_record(data):
 	if not cust:
 		frappe.throw(frappe._("Customer is required"))
 
-	# Contact list validation: require at least 2 contacts
+	# Contact list validation: require at least 1 contact
 	contacts = data.get("contacts") or []
-	if len(contacts) < 2:
-		frappe.throw(frappe._("You must have to add at least 2 contacts details in the contact list."))
+	if len(contacts) < 1:
+		frappe.throw(frappe._("You must have to add at least 1 contact detail in the contact list."))
 
 	title = data.get("title") or data.get("subject") or f"Opportunity for {cust}"
 
@@ -4176,7 +4176,8 @@ def create_new_opportunity_record(data):
 			"opportunity_type": l.get("type") or "New",
 			"renewal_id": l.get("renId") or "",
 			"sales_stage": it_stage,
-			"forecast": l.get("fc") or "Include",
+			# no default: a blank forecast stays blank (it is NOT treated as Include)
+			"forecast": "Include" if it_stage == "Closed Won" else (l.get("fc") or ""),
 			"expected_date": l.get("exp") or frappe.utils.add_days(frappe.utils.today(), 15),
 			"orc": has_orc,
 			"commission_type": orc_type,

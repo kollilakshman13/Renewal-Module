@@ -1490,6 +1490,8 @@ def get_cof_detail(name):
 
 		items.append({
 			"idx": i + 1,
+			"row_name": it.get("name") or "",
+			"description": it.get("description") or "",
 			"item_code": it.get("item_code") or "",
 			"name": it.get("item_name") or it.get("item_code") or "",
 			"brand": it.get("brand") or "—",
@@ -1534,7 +1536,7 @@ def get_cof_detail(name):
 					del_d = cint(day_row.get("on_delivery") or 7) if day_row else 7
 					aft_d = cint(day_row.get("after_delivery") or 30) if day_row else 30
 					if adv_p:
-						payment_schedule.append({"payment_term": "Advance", "description": "Advance on approval", "invoice_portion": adv_p, "payment_amount": grand * adv_p / 100})
+						payment_schedule.append({"payment_term": "Advance", "description": "Advance on order", "invoice_portion": adv_p, "payment_amount": grand * adv_p / 100})
 					if del_p:
 						payment_schedule.append({"payment_term": "On delivery", "description": f"On delivery ({del_d} days)", "invoice_portion": del_p, "payment_amount": grand * del_p / 100})
 					if aft_p:
@@ -1542,16 +1544,49 @@ def get_cof_detail(name):
 		except Exception:
 			pass
 
+	def _milestone_name(text, idx, non_adv_seen):
+		"""Older COFs saved the due text ("on order", "15 days after delivery")
+		as the description. Rebuild the milestone name the quotation shows."""
+		t = str(text or "").strip()
+		lc = t.lower()
+		d = re.search(r"(\d+)\s*days?", lc)
+		days = f" ({d.group(1)} days)" if d else ""
+		if "advance" in lc or lc in ("on order", "on approval", "on po") or (idx == 0 and ("order" in lc or "approval" in lc)):
+			return "Advance"
+		if lc.startswith("on delivery") or (lc.endswith("after delivery") and not non_adv_seen):
+			return f"On delivery{days}"
+		if "after install" in lc:
+			return f"After install{days}"
+		if "after delivery" in lc:
+			return f"After delivery{days}"
+		return t
+
+	def _due_text(name, idx, credit_days):
+		lc = str(name or "").lower()
+		d = re.search(r"(\d+)\s*days?", lc)
+		days = cint(d.group(1)) if d else cint(credit_days)
+		if idx == 0 or "advance" in lc:
+			return "on order"
+		if days > 0:
+			return f"{days} days after {'install' if 'install' in lc else 'delivery'}"
+		return "on delivery"
+
 	if payment_schedule:
-		for ps in payment_schedule:
+		non_adv_seen = False
+		for p_idx, ps in enumerate(payment_schedule):
 			amt = flt(ps.get("payment_amount") or 0)
 			paid = flt(ps.get("paid_amount") or 0)
 			st = "Paid" if paid >= amt and amt > 0 else ("Pending" if amt > 0 else "Not due")
 			p_lbl = ps.get("payment_term") or ps.get("description") or "Term"
 			if p_lbl == "Term":
 				p_lbl = ps.get("description") or (f"{flt(ps.get('invoice_portion'))}%" if ps.get("invoice_portion") else "Milestone")
+			if not ps.get("payment_term"):
+				p_lbl = _milestone_name(p_lbl, p_idx, non_adv_seen)
+			if p_lbl != "Advance":
+				non_adv_seen = True
 			pay_terms.append({
 				"label": p_lbl,
+				"due": _due_text(p_lbl, p_idx, ps.get("credit_days")),
 				"desc": ps.get("description") or ps.get("payment_term") or "",
 				"amt": amt,
 				"paid": paid,
@@ -1561,7 +1596,7 @@ def get_cof_detail(name):
 	else:
 		grand = flt(doc.get("grand_total") or tot_sell * 1.18)
 		pay_terms = [
-			{"label": "100% advance", "desc": "Advance on PO", "amt": grand, "paid": 0, "st": "Pending", "portion": 100}
+			{"label": "Advance", "due": "on order", "desc": "Advance on PO", "amt": grand, "paid": 0, "st": "Pending", "portion": 100}
 		]
 
 	# 5. Contacts
@@ -2674,7 +2709,7 @@ def get_new_cof_meta(quotation=None):
 				items.append({
 					"item_code": item_code,
 					"name": it.get("item_name") or item_code or "Item",
-					"desc": frappe.utils.strip_html(it.get("description") or "") or it.get("item_name") or "",
+					"desc": it.get("description") or it.get("item_name") or "",
 					"brand": it.get("brand") or "Fortinet",
 					"type": it.get("opportunity_type") or "New",
 					"deliv": deliv,
@@ -2916,6 +2951,7 @@ def get_new_cof_meta(quotation=None):
 
 			quote_data = {
 				"quotation_id": qdoc.name,
+				"subject": qdoc.get("subject") or qdoc.get("title") or "",
 				"customer": cust_name,
 				"customer_title": cust_title,
 				"opportunity": qdoc.get("opportunity") or "",
@@ -3034,6 +3070,7 @@ def create_new_cof(data):
 		"payment_terms_template": data.get("payment_terms_template") or None,
 		"terms": data.get("terms") or "",
 		"description": data.get("note") or "",
+		"subject": (data.get("subject") or "").strip(),
 		"workflow_state": "Draft",
 		"status": "Draft",
 		"docstatus": 0
@@ -3201,7 +3238,17 @@ def create_new_cof(data):
 		if not amt and pct and doc_dict.get("grand_total"):
 			amt = round(flt(doc_dict.get("grand_total")) * pct / 100.0, 2)
 
-		desc = ps.get("due") or ps.get("description") or ps.get("label") or "Payment"
+		# Description = milestone name (like the quotation: "Advance",
+		# "On delivery (15 days)"), not the due text ("on order").
+		lbl = str(ps.get("label") or ps.get("payment_term") or "").strip()
+		due_txt = str(ps.get("due") or "").strip()
+		if lbl and lbl != "Term":
+			desc = lbl
+			d_match = re.search(r"(\d+)\s*days?", due_txt, re.I)
+			if d_match and not re.search(r"\d+\s*days?", lbl, re.I) and "advance" not in lbl.lower():
+				desc = f"{lbl} ({d_match.group(1)} days)"
+		else:
+			desc = ps.get("description") or due_txt or "Payment"
 		if not desc or desc == "Term":
 			desc = f"Payment ({pct}%)"
 
@@ -4250,6 +4297,39 @@ unshare_opportunity = unshare_cof
 unshare_quotation = unshare_cof
 
 
+def _get_cof_for_edit(name):
+	if not name:
+		frappe.throw(_("COF ID is required"))
+	doc = frappe.get_doc("Customer Order Form", name)
+	if not has_cof_permission(doc, "write", user=frappe.session.user):
+		frappe.throw(_("Not permitted to edit Customer Order Form {0}").format(name), frappe.PermissionError)
+	if doc.docstatus == 2:
+		frappe.throw(_("Cannot modify a cancelled Customer Order Form"))
+	return doc
 
 
+@frappe.whitelist()
+def update_cof_item_description(name, item_row_name, description=None):
+	"""Update the (rich text) description of one COF item row.
+	Works before and after submit (description is not a financial field)."""
+	doc = _get_cof_for_edit(name)
+	row = next((r for r in (doc.get("items") or []) if r.name == item_row_name), None)
+	if not row:
+		frappe.throw(_("Item row {0} not found in {1}").format(item_row_name, name))
+	description = frappe.utils.sanitize_html(description or "")
+	frappe.db.set_value("Customer Order Form Item", row.name, "description", description, update_modified=False)
+	doc.add_comment("Edit", _("Updated description of item {0}").format(row.item_name or row.item_code or row.idx))
+	frappe.db.set_value("Customer Order Form", name, "modified", frappe.utils.now(), update_modified=False)
+	return {"status": "success", "description": description}
 
+
+@frappe.whitelist()
+def update_cof_subject(name, subject=None):
+	"""Set / change the COF subject (custom field `subject`)."""
+	doc = _get_cof_for_edit(name)
+	subject = (subject or "").strip()
+	old = doc.get("subject") or ""
+	frappe.db.set_value("Customer Order Form", name, "subject", subject)
+	if old != subject:
+		doc.add_comment("Edit", _("Subject changed: {0} → {1}").format(old or "—", subject or "—"))
+	return {"status": "success", "subject": subject}

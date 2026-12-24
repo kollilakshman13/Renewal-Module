@@ -1,3 +1,58 @@
+// ---------------------------------------------------------------------------
+// Shared rich-text description editor (Frappe Text Editor / Quill + tables).
+// rmMountDescEditor($parent, html, { readOnly, onChange(html, text) })
+//   -> { control, get(), set(html), text(), focus() }
+// ---------------------------------------------------------------------------
+if (!window.rmMountDescEditor) {
+	window.rmDescToEditorHtml = function (str) {
+		if (!str) return "";
+		const s = String(str);
+		if (/<[a-z][\s\S]*>/i.test(s)) return s; // already HTML
+		return s.split(/\n/).map((l) => `<p>${frappe.utils.escape_html(l) || "<br>"}</p>`).join("");
+	};
+	window.rmMountDescEditor = function ($parent, value, opts) {
+		opts = opts || {};
+		$parent = $($parent).empty().addClass("rm-rte-host");
+		const control = frappe.ui.form.make_control({
+			parent: $parent[0],
+			df: {
+				fieldtype: "Text Editor",
+				fieldname: "rm_item_description",
+				placeholder: opts.placeholder || __("Item description…"),
+				get_toolbar_options: () => [
+					[{ header: [1, 2, 3, false] }],
+					["bold", "italic", "underline", "strike"],
+					[{ color: [] }, { background: [] }],
+					[{ list: "ordered" }, { list: "bullet" }],
+					[{ align: [] }],
+					[{ indent: "-1" }, { indent: "+1" }],
+					["blockquote", "link"],
+					[{ table: ["insert-table", "insert-row-above", "insert-row-below", "insert-column-right", "insert-column-left", "delete-row", "delete-column", "delete-table"] }],
+					["clean"],
+				],
+			},
+			only_input: true,
+			render_input: true,
+		});
+		const quill = () => control.quill;
+		const text = () => (quill() ? quill().getText().replace(/\n$/, "") : $("<div>").html(control.get_value() || "").text());
+		const get = () => {
+			const html = (quill() ? control.get_input_value() : control.get_value()) || "";
+			if (!text().trim() && !/<(table|img)\b/i.test(html)) return ""; // empty editor -> blank
+			return html;
+		};
+		const set = (html) => control.set_value(window.rmDescToEditorHtml(html));
+		set(value);
+		if (opts.readOnly) {
+			if (quill()) quill().enable(false);
+			$parent.addClass("rm-rte-readonly");
+		}
+		if (quill() && opts.onChange) quill().on("text-change", () => opts.onChange(get(), text()));
+		const focus = () => setTimeout(() => quill() && !opts.readOnly && quill().focus(), 50);
+		return { control, get, set, text, focus };
+	};
+}
+
 /**
  * Supplier Quotation Page Controller
  * Route: supplier-quote-list-
@@ -280,7 +335,7 @@ class supplierquotelistpage {
 		const routeParam = this.getQuoteRouteName() || "list";
 		if (!this.$content || !this.$content.length) return;
 
-				this.$content.find("#sqlv-compare-view").hide();
+		this.$content.find("#sqlv-compare-view").hide();
 		if (routeParam === "compare") {
 			this.$content.find("#sqlv-list-view, #sqlv-detail-view, #sqlv-new-view").hide();
 			this.$content.find("#sqlv-compare-view").show();
@@ -437,7 +492,7 @@ class supplierquotelistpage {
 
 
 
-				// View switch: All quotations | Compare prices
+		// View switch: All quotations | Compare prices
 		this.$content.on("click", "[data-sqlv-tab]", function (e) {
 			e.preventDefault();
 			const tab = $(this).attr("data-sqlv-tab");
@@ -450,7 +505,7 @@ class supplierquotelistpage {
 
 
 
-				// Compare view: Opportunity ID filter
+		// Compare view: Opportunity ID filter
 		this.$content.on("change", "#sqlv-cmp-opp", function () {
 			const v = $(this).val() || "";
 			self.state.cmpOpp = v;
@@ -462,7 +517,7 @@ class supplierquotelistpage {
 		});
 
 
-				// Compare view: open a supplier quotation in detail view
+		// Compare view: open a supplier quotation in detail view
 		this.$content.on("click", "[data-cmp-sq]", function (e) {
 			e.preventDefault();
 			const sq = $(this).attr("data-cmp-sq");
@@ -472,7 +527,7 @@ class supplierquotelistpage {
 
 
 
-				// Compare view: Select as final / undo / revalidate
+		// Compare view: Select as final / undo / revalidate
 		this.$content.on("click", "[data-cmp-act]", function (e) {
 			e.preventDefault();
 			const $b = $(this);
@@ -529,7 +584,7 @@ class supplierquotelistpage {
 								const sk = res.skipped || [];
 								let html = up.length
 									? `<b>${up.length} buying rate${up.length > 1 ? "s" : ""} updated in ${esc(opp)}</b><br><br>` +
-									  up.map((u) => `${esc(u.item_code)}: ${self.formatINR(u.rate)} · ${esc(u.supplier)} (${esc(u.sq)})`).join("<br>")
+									up.map((u) => `${esc(u.item_code)}: ${self.formatINR(u.rate)} · ${esc(u.supplier)} (${esc(u.sq)})`).join("<br>")
 									: `No items were updated.`;
 								if (sk.length) {
 									html += `<br><br><span style="color:#b45309;">Not found in the opportunity: ${sk.map(esc).join(", ")}</span>`;
@@ -1804,10 +1859,10 @@ class supplierquotelistpage {
 
 
 
-		/* =========================================================================
-	   COMPARE PRICES VIEW
-	   ========================================================================= */
-		loadCompareView() {
+	/* =========================================================================
+   COMPARE PRICES VIEW
+   ========================================================================= */
+	loadCompareView() {
 		const self = this;
 		const opp = this.state.cmpOpp || "";
 		this.$content.find("#sqlv-cmp-body").html(
@@ -1925,7 +1980,7 @@ class supplierquotelistpage {
 	}
 
 
-		renderCmpCards(products = []) {
+	renderCmpCards(products = []) {
 		const esc = frappe.utils.escape_html;
 		const $box = this.$content.find("#sqlv-cmp-cards");
 
@@ -1962,7 +2017,7 @@ class supplierquotelistpage {
 				const lead = q.lead_time_days ? `${q.lead_time_days} day${q.lead_time_days > 1 ? "s" : ""}` : "—";
 				const valid = !q.valid_till ? "—"
 					: q.expired ? `<span class="sqlv-pc-exp">Expired ${this.formatDayMonth(q.valid_till)}</span>`
-					: this.formatDayMonth(q.valid_till);
+						: this.formatDayMonth(q.valid_till);
 				const tag = isFin ? `<span class="sqlv-pc-tag fin">✓ FINAL</span>` : (isLow ? `<span class="sqlv-pc-tag low">LOWEST</span>` : "");
 
 				let act;
@@ -2025,7 +2080,7 @@ class supplierquotelistpage {
 		$box.html(html);
 	}
 
-		renderCmpFinal(products = []) {
+	renderCmpFinal(products = []) {
 		const esc = frappe.utils.escape_html;
 		const $box = this.$content.find("#sqlv-cmp-final");
 		if (!products.length) { $box.empty(); return; }
@@ -4675,17 +4730,10 @@ class supplierquotelistpage {
 						<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">
 							DESCRIPTION & SPECIFICATIONS
 						</div>
-						<div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff;">
-							<div style="display:flex;align-items:center;gap:4px;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
-								<button type="button" data-cmd="bold" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-weight:700;font-size:12px;cursor:pointer;">B</button>
-								<button type="button" data-cmd="italic" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-style:italic;font-size:12px;cursor:pointer;">I</button>
-								<button type="button" data-cmd="underline" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;text-decoration:underline;font-size:12px;cursor:pointer;">U</button>
-								<span style="height:16px;width:1px;background:#cbd5e1;margin:0 4px;"></span>
-								<button type="button" data-cmd="insertUnorderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">• List</button>
-								<button type="button" data-cmd="insertOrderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">1. List</button>
-							</div>
-							<div id="sqlv-desc-editor" contenteditable="true" style="min-height:180px;max-height:300px;overflow-y:auto;padding:12px;font-size:13px;line-height:1.6;color:#1e293b;outline:none;">${rawDesc}</div>
+						<div class="rm-rte">
+							<div id="sqlv-desc-editor"></div>
 						</div>
+						<div class="sqlv-desc-cnt" style="text-align:right;font-size:11px;color:#94a3b8;margin-top:6px;"></div>
 					</div>
 
 					<!-- Footer -->
@@ -4705,14 +4753,14 @@ class supplierquotelistpage {
 		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
 		$ov.find("#sqlvDescModalClose, #sqlvDescModalCancel").on("click", close);
 
-		$ov.find("[data-cmd]").on("click", function (e) {
-			e.preventDefault();
-			const cmd = $(this).data("cmd");
-			document.execCommand(cmd, false, null);
+		const descEditor = rmMountDescEditor($ov.find("#sqlv-desc-editor"), rawDesc, {
+			onChange: (html, txt) => $ov.find(".sqlv-desc-cnt").text(txt.length + " characters"),
 		});
+		$ov.find(".sqlv-desc-cnt").text(descEditor.text().length + " characters");
+		descEditor.focus();
 
 		$ov.find("#sqlvDescModalSave").on("click", function () {
-			const newHtml = $ov.find("#sqlv-desc-editor").html();
+			const newHtml = descEditor.get();
 			const btn = $(this);
 			btn.prop("disabled", true).text("Saving…");
 
@@ -4769,17 +4817,10 @@ class supplierquotelistpage {
 						<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">
 							DESCRIPTION & SPECIFICATIONS
 						</div>
-						<div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff;">
-							<div style="display:flex;align-items:center;gap:4px;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
-								<button type="button" data-cmd="bold" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-weight:700;font-size:12px;cursor:pointer;">B</button>
-								<button type="button" data-cmd="italic" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-style:italic;font-size:12px;cursor:pointer;">I</button>
-								<button type="button" data-cmd="underline" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;text-decoration:underline;font-size:12px;cursor:pointer;">U</button>
-								<span style="height:16px;width:1px;background:#cbd5e1;margin:0 4px;"></span>
-								<button type="button" data-cmd="insertUnorderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">• List</button>
-								<button type="button" data-cmd="insertOrderedList" style="padding:3px 8px;border:1px solid #cbd5e1;background:#fff;border-radius:4px;font-size:12px;cursor:pointer;">1. List</button>
-							</div>
-							<div id="sqlv-desc-editor" contenteditable="true" style="min-height:180px;max-height:300px;overflow-y:auto;padding:12px;font-size:13px;line-height:1.6;color:#1e293b;outline:none;">${rawDesc}</div>
+						<div class="rm-rte">
+							<div id="sqlv-desc-editor"></div>
 						</div>
+						<div class="sqlv-desc-cnt" style="text-align:right;font-size:11px;color:#94a3b8;margin-top:6px;"></div>
 					</div>
 
 					<!-- Footer -->
@@ -4799,14 +4840,14 @@ class supplierquotelistpage {
 		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
 		$ov.find("#sqlvDescModalClose, #sqlvDescModalCancel").on("click", close);
 
-		$ov.find("[data-cmd]").on("click", function (e) {
-			e.preventDefault();
-			const cmd = $(this).data("cmd");
-			document.execCommand(cmd, false, null);
+		const descEditor = rmMountDescEditor($ov.find("#sqlv-desc-editor"), rawDesc, {
+			onChange: (html, txt) => $ov.find(".sqlv-desc-cnt").text(txt.length + " characters"),
 		});
+		$ov.find(".sqlv-desc-cnt").text(descEditor.text().length + " characters");
+		descEditor.focus();
 
 		$ov.find("#sqlvDescModalSave").on("click", function () {
-			const newHtml = $ov.find("#sqlv-desc-editor").html();
+			const newHtml = descEditor.get();
 			me.state.newFormData.items[idx].description = newHtml;
 
 			const descText = me.stripHtml(newHtml || "").trim();
@@ -4872,7 +4913,7 @@ class supplierquotelistpage {
 						</div>
 						<div>
 							<label style="display:block;font-size:11.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:5px;">Description</label>
-							<textarea id="sqlv-edit-m-desc" rows="4" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;line-height:1.5;outline:none;resize:vertical;">${esc(me.stripHtml(desc))}</textarea>
+							<div class="rm-rte rm-rte-sm"><div id="sqlv-edit-m-desc"></div></div>
 						</div>
 					</div>
 
@@ -4900,10 +4941,12 @@ class supplierquotelistpage {
 		};
 		$ov.find("#sqlv-edit-m-qty, #sqlv-edit-m-rate").on("input", updateAmt);
 
+		const editDescEditor = rmMountDescEditor($ov.find("#sqlv-edit-m-desc"), desc);
+
 		$ov.find("#sqlvEditItemModalSave").on("click", function () {
 			const newQty = flt($ov.find("#sqlv-edit-m-qty").val()) || 1;
 			const newRate = flt($ov.find("#sqlv-edit-m-rate").val()) || 0;
-			const newDesc = $ov.find("#sqlv-edit-m-desc").val() || "";
+			const newDesc = editDescEditor.get();
 
 			const btn = $(this);
 			btn.prop("disabled", true).text("Updating…");

@@ -1958,7 +1958,19 @@ class approvalrequestv3page {
 			}
 			if (!r.can_approve) return;
 			if (action === "edit") {
-				self._dv.editing = !self._dv.editing;
+				self._dv.editing = true;
+				self._dv.termsBeforeEdit = Object.assign({}, self._dv.terms);
+				return self.renderRichDetail(r);
+			}
+			if (action === "edit-save") {
+				self._dv.editing = false;
+				self._dv.termsBeforeEdit = null;
+				return self.renderRichDetail(r);
+			}
+			if (action === "edit-cancel") {
+				if (self._dv.termsBeforeEdit) self._dv.terms = self._dv.termsBeforeEdit;
+				self._dv.editing = false;
+				self._dv.termsBeforeEdit = null;
 				return self.renderRichDetail(r);
 			}
 			if (action === "reset") {
@@ -2002,7 +2014,7 @@ class approvalrequestv3page {
 		let question;
 		const id = `<b>${this.esc(r.id)}</b>`;
 		if (status === "Approved") {
-			question = isPT ? `Approve the payment terms ${id} for <b>${this.esc(r.customer)}</b>?` : `Approve and submit ${id} for <b>${this.esc(r.customer)}</b>?`;
+			question = isPT ? `Approve the payment terms ${id} for <b>${this.esc(r.customer)}</b>?` : `Approve ${id} for <b>${this.esc(r.customer)}</b>?`;
 			if (isPT) {
 				const problem = this.termsProblem(this._dv.terms);
 				if (problem) {
@@ -2105,7 +2117,7 @@ class approvalrequestv3page {
 		return r.can_approve ? `
 			<button type="button" class="apprv3-dv-btn is-reject" data-dv="reject">✕ Reject</button>
 			<button type="button" class="apprv3-dv-btn is-resubmit" data-dv="resubmit">↩ Resubmit</button>
-			<button type="button" class="apprv3-dv-btn is-approve" data-dv="approve">✓ Approve &amp; submit</button>` : "";
+			<button type="button" class="apprv3-dv-btn is-approve" data-dv="approve">✓ Approve</button>` : "";
 	}
 
 	dvItemType(type) {
@@ -2126,10 +2138,16 @@ class approvalrequestv3page {
 
 	termsFacts(t) {
 		const active = this.termsMilestones(t).filter((m) => m.pct > 0);
+		const later = active.filter((m) => m.key !== "adv");
+		const credit = later.reduce((sum, m) => sum + m.pct, 0);
 		return {
 			total: t.adv + t.del + t.aft,
 			lastDay: active.length ? Math.max(...active.map((m) => m.day)) : 0,
-			avgDays: active.reduce((sum, m) => sum + (m.pct * m.day) / 100, 0)
+			// weighted over the whole quote, the advance counted as day 0: used for the cost of credit
+			avgDays: active.reduce((sum, m) => sum + (m.pct * m.day) / 100, 0),
+			// share of the quote paid after the order, and how long that balance waits on average
+			credit,
+			creditDays: credit ? later.reduce((sum, m) => sum + m.pct * m.day, 0) / credit : 0
 		};
 	}
 
@@ -2139,6 +2157,136 @@ class approvalrequestv3page {
 		const days = this.termsMilestones(t).filter((m) => m.pct > 0).map((m) => m.day);
 		if (new Set(days).size !== days.length) return "Two payments fall on the same day, change the days";
 		return "";
+	}
+
+	termsLine(t) {
+		if (!t) return "—";
+		const parts = [];
+		if (t.adv > 0) parts.push(`Advance <b>${t.adv}%</b>`);
+		if (t.del > 0) parts.push(`On delivery <b>${t.del}%</b> · ${t.del_days}d`);
+		if (t.aft > 0) parts.push(`After delivery <b>${t.aft}%</b> · ${t.aft_days}d`);
+		return parts.join(`<i>|</i>`) || "—";
+	}
+
+	termsChanges(from, to) {
+		if (!from || !to) return [];
+		const fields = [["adv", "Advance", "%"], ["del", "On delivery", "%"], ["del_days", "On delivery days", "d"], ["aft", "After delivery", "%"], ["aft_days", "After delivery days", "d"]];
+		return fields.filter(([k]) => Number(from[k]) !== Number(to[k])).map(([k, label, unit]) => `<span class="apprv3-dv-chg">${label} <s>${Number(from[k])}${unit}</s> → <b>${Number(to[k])}${unit}</b></span>`);
+	}
+
+	ptHistoryHtml(d) {
+		const list = d.terms_history || [];
+		if (list.length < 2) return "";
+		const entries = list.map((h, i) => {
+			const prev = i ? list[i - 1] : null;
+			const prevFinal = prev && (prev.approved || prev.requested);
+			const sinceLast = this.termsChanges(prevFinal, h.requested);
+			const byApprover = h.approved ? this.termsChanges(h.requested, h.approved) : [];
+			return `<div class="apprv3-dv-hist ${h.current ? "is-current" : ""}">
+				<div class="head">
+					<span class="who"><b>Request ${i + 1}</b><small>${this.esc(h.id)}</small>${h.current ? this.dvPill("This request", "blue") : ""}</span>
+					${this.dvPill(h.status, this.statusTone(h.status))}
+				</div>
+				${prev ? `<div class="chg ${sinceLast.length ? "" : "muted"}"><span>${sinceLast.length ? `Changed from request ${i}${prev.approved ? " approved terms" : ""}` : `Same terms as request ${i}`}</span>${sinceLast.join("")}</div>` : ""}
+				<div class="terms is-req"><span>Requested</span><div>${this.termsLine(h.requested)}<small>${this.esc(h.requested_by)} · ${this.esc(h.requested_on)}</small></div></div>
+				${h.approved ? `<div class="terms is-appr"><span>Approved</span><div>${this.termsLine(h.approved)}${byApprover.length ? ` ${this.dvPill("Approver changed", "amber")}` : ""}
+					<small>${this.esc(h.decided_by)} · ${this.esc(h.decided_on)}</small>${byApprover.length ? `<div class="chg is-inline">${byApprover.join("")}</div>` : ""}</div></div>`
+				: h.decided_on ? `<div class="terms"><span>${this.esc(h.status)}</span><div><small>${this.esc(h.decided_by)} · ${this.esc(h.decided_on)}</small></div></div>` : ""}
+				${h.reason ? `<div class="note"><span>Sales reason</span>${this.esc(h.reason)}</div>` : ""}
+				${h.remark ? `<div class="note"><span>Approver remark</span>${this.esc(h.remark)}</div>` : ""}
+			</div>`;
+		}).reverse().join("");
+		const approvals = list.filter((h) => h.approved).length;
+		return `<section class="apprv3-dv-card">
+			<div class="apprv3-dv-cardhead"><h3>Payment terms history</h3>${this.dvPill(`${list.length} requests · ${approvals} approved`, "grey")}</div>
+			${entries}
+		</section>`;
+	}
+
+	cofInsightHtml(ins) {
+		if (!ins) return "";
+		const money = (v) => this.inr(v);
+		const lakhs = (v) => this.formatInrLakhs(v);
+		const v = ins.verdict;
+		const limit = ins.credit_limit;
+		const usedPct = limit ? Math.min(100, (ins.exposure / limit) * 100) : 0;
+		const lp = ins.last_payment;
+		const row = (label, value, cls = "") => `<div class="row ${cls}"><span>${label}</span><b>${value}</b></div>`;
+		return `<section class="apprv3-dv-card apprv3-dv-ins">
+			<h3>Customer insight</h3>
+			<div class="apprv3-dv-ins-verdict is-${v.tone}"><b>${this.esc(v.text)}</b>
+				<ul>${v.reasons.map((x) => `<li>${this.esc(x)}</li>`).join("")}</ul></div>
+
+			<div class="apprv3-dv-ins-block">
+				<div class="apprv3-dv-ins-title">Money at risk</div>
+				${row(`Overdue now${ins.overdue > 0 ? ` <small>oldest ${ins.oldest_days} days</small>` : ""}`, money(ins.overdue), ins.overdue > 0 ? "bad" : "good")}
+				${row("Other unpaid invoices", money(Math.max(0, ins.unpaid - ins.overdue)))}
+				${row(`Other open COFs${ins.open_cofs ? ` <small>${ins.open_cofs}</small>` : ""}`, money(ins.open_amount))}
+				${row("This COF", `+ ${money(ins.this_amount)}`)}
+				${row("Owed if approved", money(ins.exposure), "total")}
+				${limit ? `<div class="meter"><i class="${ins.exposure > limit ? "over" : usedPct > 80 ? "near" : ""}" style="width:${usedPct}%"></i></div>
+					<small class="${ins.exposure > limit ? "bad" : "muted"}">${Math.round((ins.exposure / limit) * 100)}% of the ${money(limit)} credit limit</small>`
+				: `<small class="muted">No credit limit set on this customer</small>`}
+			</div>
+
+			<div class="apprv3-dv-ins-block">
+				<div class="apprv3-dv-ins-title">How they pay</div>
+				<div class="apprv3-dv-ins-mini">
+					<div class="${ins.on_time_pct === null ? "" : ins.on_time_pct >= 80 ? "good" : "bad"}"><b>${ins.on_time_pct === null ? "—" : `${ins.on_time_pct}%`}</b><small>Paid on time</small></div>
+					<div class="${ins.avg_delay ? "warn" : ""}"><b>${ins.avg_delay === null ? "—" : `${ins.avg_delay} d`}</b><small>Avg delay</small></div>
+					<div class="${lp && lp.days_ago > 90 ? "warn" : ""}"><b>${lp ? `${lp.days_ago} d ago` : "—"}</b><small>Last payment</small></div>
+				</div>
+				${lp ? `<small class="muted">Last received ${money(lp.amount)} on ${this.esc(lp.on)}</small>` : `<small class="muted">No payment received yet</small>`}
+			</div>
+
+			<div class="apprv3-dv-ins-block">
+				<div class="apprv3-dv-ins-title">This order</div>
+				${row("This COF", money(ins.this_amount))}
+				${row("Their usual order", ins.usual_order ? money(ins.usual_order) : "—")}
+				${ins.size_x ? `<small class="${ins.size_x >= 2 ? "bad" : "muted"}">${ins.size_x >= 1 ? `${ins.size_x}× their usual order` : "Smaller than their usual order"}</small>` : ""}
+			</div>
+
+			<div class="apprv3-dv-ins-block">
+				<div class="apprv3-dv-ins-title">Track record</div>
+				${row("Billed, last 12 months", lakhs(ins.billed_12m))}
+				${row(`Billed in total${ins.since ? ` <small>since ${ins.since}</small>` : ""}`, lakhs(ins.billed_total))}
+				${row("Earlier COFs", ins.cof_count ? `${ins.cof_done} done · ${ins.cof_rejected} rejected · ${ins.cof_duplicate} duplicate` : "None, first COF")}
+			</div>
+		</section>`;
+	}
+
+	cofTermsHtml(d) {
+		const rows = d.terms || [];
+		const head = (pill) => `<div class="apprv3-dv-cardhead"><h3>Payment terms</h3>${pill}</div>`;
+		if (!rows.length) return `<section class="apprv3-dv-card">${head("")}<p class="muted">No payment schedule on this COF.</p></section>`;
+		const pct = Math.round(rows.reduce((s, p) => s + p.portion, 0) * 100) / 100;
+		const amount = rows.reduce((s, p) => s + p.amount, 0);
+		const pctOff = Math.abs(pct - 100) > 0.01;
+		const tone = (i) => `t${i % 5}`;
+		const label = (p) => this.esc(p.label || p.term || "Payment");
+		const today = moment().startOf("day");
+		const when = (text) => {
+			if (!text) return "";
+			const days = moment(text, "DD MMM YYYY").startOf("day").diff(today, "days");
+			if (days === 0) return `<small class="is-today">Due today</small>`;
+			return days > 0 ? `<small>in ${days} ${days === 1 ? "day" : "days"}</small>` : `<small class="is-past">${-days} ${days === -1 ? "day" : "days"} ago</small>`;
+		};
+		return `<section class="apprv3-dv-card">
+			${head(this.dvPill(`${rows.length} ${rows.length === 1 ? "term" : "terms"}`, "grey"))}
+			<div class="apprv3-dv-pbar">${rows.map((p, i) => `<div class="${tone(i)}" style="flex:${Math.max(p.portion, 0.5)}" title="${label(p)}: ${p.portion}%">${p.portion >= 12 ? `<b>${p.portion}%</b><span>${label(p)}</span>` : ""}</div>`).join("")}</div>
+			<div class="apprv3-dv-itable apprv3-dv-pterms">
+				<div class="apprv3-dv-irow is-head"><span>Payment term</span><span>Due date</span><span class="r">Share</span><span class="r">Amount</span></div>
+				${rows.map((p, i) => `<div class="apprv3-dv-irow">
+					<span class="item"><span class="no ${tone(i)}">${i + 1}</span><span class="txt"><b>${label(p)}</b>${p.term && p.term !== p.label ? `<small class="code">${this.esc(p.term)}</small>` : ""}</span></span>
+					<span class="due" data-th="Due date">${p.due_date ? `<b>${this.esc(p.due_date)}</b>${when(p.due_date)}` : `<span class="muted">Not set</span>`}</span>
+					<span class="r num share" data-th="Share">${p.portion}%</span>
+					<span class="r num" data-th="Amount">${this.inr(p.amount)}</span>
+				</div>`).join("")}
+				<div class="apprv3-dv-irow is-total"><span>Total to collect</span><span></span>
+					<span class="r num ${pctOff ? "bad" : ""}" data-th="Share">${pct}%</span><span class="r num" data-th="Amount">${this.inr(amount)}</span></div>
+			</div>
+			${pctOff ? `<small class="apprv3-dv-psnote">Portions add up to ${pct}%, not 100%.</small>` : ""}
+		</section>`;
 	}
 
 	termsEdited(d) {
@@ -2198,7 +2346,6 @@ class approvalrequestv3page {
 
 		const buttons = r.can_approve ? `
 			<button type="button" class="apprv3-dv-btn is-reject" data-dv="reject">✕ Reject</button>
-			<button type="button" class="apprv3-dv-btn ${editing ? "is-on" : ""}" data-dv="edit">${editing ? "Done editing" : "✎ Edit terms"}</button>
 			<button type="button" class="apprv3-dv-btn is-approve" data-dv="approve" ${problem ? "disabled" : ""}>${approveText}</button>` : "";
 
 		const options = (list, value, unit) => Array.from(new Set(list.concat(value))).sort((a, b) => a - b)
@@ -2257,6 +2404,10 @@ class approvalrequestv3page {
 		const oppRoute = q && q.opportunity ? ["opp-list-v3", q.opportunity] : null;
 		const qtnRoute = q ? ["quote-list-v3", q.name] : null;
 		const meta = (parts) => parts.filter(Boolean).join(`<i>|</i>`);
+		// The quotation's transaction date is day 0 of the payment terms, like its payment schedule.
+		const txnDate = q && q.transaction_date ? moment(q.transaction_date, "YYYY-MM-DD") : null;
+		const txnLabel = txnDate ? txnDate.format("DD MMM YYYY") : "";
+		const paidBy = txnDate && facts.lastDay ? txnDate.clone().add(facts.lastDay, "days").format("DD MMM YYYY") : "";
 
 		return `<div class="apprv3-dv">
 		${this.dvTopBar(r, "Payment terms", buttons)}
@@ -2265,27 +2416,30 @@ class approvalrequestv3page {
 			<section class="apprv3-dv-card apprv3-dv-hero">
 				<div class="apprv3-dv-logo is-teal">${this.esc(this.getInitials(r.customer))}</div>
 				<div class="body">
-					<div class="tags">${this.dvPill("Payment terms", "blue")}${this.dvPill(h ? "Existing customer" : "New customer", "yellow")}${this.dvPill(r.status, this.statusTone(r.status))}
+					<div class="tags">${this.dvPill("Payment terms", "blue")}${this.dvPill(r.status, this.statusTone(r.status))}
 						${pending ? `<span class="wait">Waiting <b>${this.esc(r.waiting)}</b></span>` : ""}</div>
 					<h2>${this.esc(r.customer)}</h2>
-					<div class="meta">${meta([this.dvLink(q && q.name, qtnRoute), this.dvLink(q && q.opportunity, oppRoute), this.esc(d.industry), h && `Customer since ${h.since}`])}</div>
-					<div class="meta">${meta([`<span>Requested by <b>${this.esc(d.requested_by)}</b> on ${this.esc(d.requested_on)}</span>`,
-						q && q.valid_till && `<span class="${q.expired ? "bad" : ""}">Quote ${q.expired ? "expired on" : "valid till"} <b>${this.esc(q.valid_till)}</b></span>`,
-						pending && q && q.docstatus === 0 && "Status, Submit and PDF locked until decided"])}</div>
+					<div class="meta">${meta([this.dvLink(q && q.name, qtnRoute), this.dvLink(q && q.opportunity, oppRoute), this.esc(d.industry)])}</div>
+					<div class="meta">${meta([`<span>Requested by <b>${this.esc(d.requested_by)}</b> on ${this.esc(txnLabel || d.requested_on)}</span>`,
+						q && q.valid_till && `<span class="${q.expired ? "bad" : ""}">Quote ${q.expired ? "expired on" : "valid till"} <b>${this.esc(q.valid_till)}</b></span>`])}</div>
 				</div>
 			</section>
 
 			<div class="apprv3-dv-kpis is-pt">
 				<div class="k-blue"><b>${this.inr(d.grand_total)}</b><small>Quote value (incl. tax)</small></div>
 				<div class="k-orange"><b>${this.inr((d.grand_total * t.adv) / 100)}</b><small>Advance ${t.adv}%${stdNote(`${d.standard && d.standard.adv}%`)}</small></div>
-				<div class="k-pink"><b>Day ${facts.lastDay}</b><small>Last payment${stdNote(std && std.lastDay)}</small></div>
-				<div class="k-purple"><b>${this.inr((d.grand_total * (100 - t.adv)) / 100)}</b><small>Amount on credit</small></div>
-				<div class="k-white"><b>${facts.avgDays.toFixed(1)} days</b><small>Avg days to cash${stdNote(std && std.avgDays.toFixed(1))}</small></div>
+				<div class="k-pink"><b>${facts.lastDay ? (paidBy || `${facts.lastDay} days`) : "On order"}</b><small>${facts.lastDay ? (txnLabel ? `Fully paid, ${facts.lastDay} days after ${txnLabel}` : `Fully paid, day ${facts.lastDay} from quote date`) : "Fully paid"}${stdNote(std && `day ${std.lastDay}`)}</small></div>
+				<div class="k-purple"><b>${this.inr((d.grand_total * facts.credit) / 100)}</b><small>Balance after advance (${facts.credit}%)</small></div>
+				<div class="k-white"><b>${facts.credit ? `${facts.creditDays.toFixed(1)} days` : "—"}</b><small>Avg wait on the balance${stdNote(std && (std.credit ? `${std.creditDays.toFixed(1)} days` : "no balance"))}</small></div>
 			</div>
 
 			<section class="apprv3-dv-card">
-				<div class="apprv3-dv-cardhead"><h3>Requested vs standard terms</h3>${!pending ? this.dvPill(d.approved && edited ? "Approver changed the terms" : r.status, "grey")
-					: editing ? this.dvPill("Editing", "green") : edited ? this.dvPill("You changed the terms", "green") : this.dvPill("As requested", "grey")}</div>
+				<div class="apprv3-dv-cardhead"><h3>Requested vs standard terms</h3><span class="apprv3-dv-headtools">${!pending ? this.dvPill(d.approved && edited ? "Approver changed the terms" : r.status, "grey")
+					: editing ? this.dvPill("Editing", "green") : edited ? this.dvPill("You changed the terms", "green") : this.dvPill("As requested", "grey")}
+					${!r.can_approve ? "" : editing ? `
+						<button type="button" class="apprv3-dv-iconbtn is-cancel" data-dv="edit-cancel" title="Cancel, keep the terms as they were" aria-label="Cancel editing">✕</button>
+						<button type="button" class="apprv3-dv-savebtn" data-dv="edit-save">Save</button>`
+					: `<button type="button" class="apprv3-dv-iconbtn" data-dv="edit" title="Edit terms" aria-label="Edit terms">✎</button>`}</span></div>
 				<div class="apprv3-dv-bars">
 					<span>Standard</span>${d.standard ? `<div>${this.termsBar(d.standard, "is-std")}<small>Template: ${this.esc(d.standard.template)}</small></div>` : `<small>No default payment terms set on this customer</small>`}
 					<span>Requested</span>${this.termsBar(d.requested, "")}
@@ -2297,6 +2451,8 @@ class approvalrequestv3page {
 					<div class="apprv3-dv-ttotal ${problem ? "bad" : ""}">${edited && r.can_approve ? `<button type="button" data-dv="reset">Reset to requested</button>` : ""}${problem || "✓ Total 100%"}</div>
 				</div>
 			</section>
+
+			${this.ptHistoryHtml(d)}
 
 			<section class="apprv3-dv-card">
 				<div class="apprv3-dv-cardhead"><h3>Quotation summary</h3>${q ? this.dvLink(`Open ${q.name}`, qtnRoute) : ""}</div>
@@ -2329,7 +2485,6 @@ class approvalrequestv3page {
 		const waitLabel = pending && r.waiting && r.waiting !== "—" ? `Waiting ${r.waiting}` : "";
 		const qtn = d.links.find((l) => l.tag === "QTN");
 		const money = (v) => this.inr(v);
-		const segs = ["adv", "del", "aft"];
 				const marginTone = d.margin === null ? "k-grey" : d.margin < 0 ? "k-red" : "k-green";
 
 		return `<div class="apprv3-dv">
@@ -2349,33 +2504,37 @@ class approvalrequestv3page {
 			<div class="apprv3-dv-kpis is-cof">
 				<div class="k-blue"><b>${money(d.total_sell)}</b><small>Total selling</small></div>
 				<div class="k-orange"><b>${money(d.total_buy)}</b><small>Total buying${d.items_without_cost ? `, missing on ${d.items_without_cost} of ${d.items.length} items` : ""}</small></div>
-				<div class="${marginTone}"><b>${d.margin === null ? "—" : `${money(d.margin)} · ${d.margin_pct}%`}</b><small>Margin after ORC</small></div>
 				<div class="k-teal"><b>${money(d.total_orc)}</b><small>ORC payable</small></div>
+				<div class="${marginTone}"><b>${d.margin === null ? "—" : `${money(d.margin)} · ${d.margin_pct}%`}</b><small>Margin after ORC</small></div>
 			</div>
 
-			<section class="apprv3-dv-card"><h3>Items</h3>
-				<div class="apprv3-dv-irow is-head"><span>Item code / Item name</span><span class="r">Qty</span><span class="r">Selling amt</span><span class="r">Buying amt</span><span class="r">ORC amt</span><span class="r">Margin</span></div>
-				${d.items.map((it) => `<div class="apprv3-dv-irow">
-					<span><small>${this.esc(it.code)}</small><b>${this.esc(it.name)}</b><span class="sub">${this.esc(it.brand)} ${this.dvItemType(it.type)}</span></span>
-					<span class="r" data-th="Qty">${it.qty}</span><span class="r" data-th="Selling">${money(it.sell)}</span><span class="r muted" data-th="Buying">${money(it.buy)}</span>
-					<span class="r muted" data-th="ORC">${money(it.orc)}</span><span class="r ${it.margin === null ? "muted" : it.margin < 0 ? "bad" : "good"}" data-th="Margin"><b>${money(it.margin)}</b></span></div>`).join("") || `<p class="muted">No items found.</p>`}
-				<div class="apprv3-dv-totals">
+			<section class="apprv3-dv-card">
+				<div class="apprv3-dv-cardhead"><h3>Items</h3>${this.dvPill(`${d.items.length} ${d.items.length === 1 ? "item" : "items"}`, "grey")}</div>
+				<div class="apprv3-dv-itable">
+					<div class="apprv3-dv-irow is-head"><span>Item</span><span class="r">Qty</span><span class="r">Selling amt</span><span class="r">Buying amt</span><span class="r">ORC amt</span><span class="r">Margin</span></div>
+					${d.items.map((it) => `<div class="apprv3-dv-irow">
+						<span class="item"><small class="code">${this.esc(it.code)}</small><b>${this.esc(it.name)}</b><span class="sub">${this.esc(it.brand)} ${this.dvItemType(it.type)}</span></span>
+						<span class="r num" data-th="Qty">${it.qty}</span>
+						<span class="r num" data-th="Selling">${money(it.sell)}</span>
+						<span class="r num ${it.buy === null ? "muted" : ""}" data-th="Buying">${money(it.buy)}</span>
+						<span class="r num" data-th="ORC">${it.orc ? `<span class="orc">${money(it.orc)}</span>` : `<span class="muted">${money(it.orc)}</span>`}</span>
+						<span class="r num ${it.margin === null ? "muted" : it.margin < 0 ? "bad" : "good"}" data-th="Margin">${money(it.margin)}${it.margin !== null && it.sell ? `<small>${Math.round((it.margin / it.sell) * 1000) / 10}%</small>` : ""}</span>
+					</div>`).join("") || `<p class="muted" style="padding:12px 14px">No items found.</p>`}
+				</div>
+				<div class="apprv3-dv-paybox">
 					<div><span>Net total</span><b>${money(tot.net)}</b></div>
 					<div><span>GST</span><b>${money(tot.tax)}</b></div>
 					<div class="grand"><span>Grand total</span><b>${money(tot.grand)}</b></div>
-					${tot.source ? `<small>${tot.source === "items" ? "This COF has no totals saved. Net total is the sum of its items." : `This COF has no totals saved. Shown from ${this.esc(tot.source)}.`}</small>` : ""}
 				</div>
 			</section>
 
-			<section class="apprv3-dv-card"><h3>Payment terms</h3>
-				${d.terms.length ? `<div class="apprv3-dv-bar">${d.terms.map((p, i) => `<div class="seg-${segs[i % 3]}" style="width:${Math.min(100, p.portion)}%" title="${this.esc(p.label)}">${p.portion >= 12 ? `${p.portion}% ${this.esc(p.label)}` : ""}</div>`).join("")}</div>
-				<div class="apprv3-dv-termlist">${d.terms.map((p) => `<span>${this.esc(p.label)} · <b>${money(p.amount)}</b></span>`).join("")}</div>` : `<p class="muted">No payment terms recorded.</p>`}
-			</section>
+			${this.cofTermsHtml(d)}
 		</div>
 
 		<aside class="apprv3-dv-side">
 			${this.dvTimeline(d.timeline)}
 			${this.dvComments(r)}
+			${this.cofInsightHtml(d.insight)}
 			${this.dvLinks(d.links)}
 		</aside>
 		</div></div>`;
@@ -2398,7 +2557,6 @@ class approvalrequestv3page {
 		const pending = r.status === "Pending";
 		const checks = this.orcChecks(d);
 		const passed = checks.filter((c) => c.ok).length;
-		const basis = (it) => (it.commission_type === "Value" ? "Fixed value" : it.commission_type === "Unit Rate" ? `${money(it.rate_value)} × ${it.qty}` : this.esc(it.commission_type));
 		const marginTone = d.margin === null ? "k-grey" : d.margin < 0 ? "k-red" : "k-green";
 		const notes = [];
 		if (d.items_cost_from_spq) notes.push(`Buying on ${d.items_cost_from_spq} of ${d.items.length} items comes from the opportunity SPQ, because the ORC has none saved.`);
@@ -2426,16 +2584,23 @@ class approvalrequestv3page {
 				<div class="${marginTone}"><b>${d.margin === null ? "—" : `${money(d.margin)} · ${d.margin_pct}%`}</b><small>Deal margin after ORC</small></div>
 			</div>
 
-			<section class="apprv3-dv-card"><h3>Items</h3>
-				<div class="apprv3-dv-irow is-head"><span>Item code / Item name</span><span class="r">Qty</span><span class="r">Selling amt</span><span class="r">Buying amt</span><span class="r">ORC amt</span><span class="r">Margin</span></div>
-				${d.items.map((it) => `<div class="apprv3-dv-irow">
-					<span><small>${this.esc(it.code)}</small><b>${this.esc(it.name)}</b><span class="sub">${this.esc(it.brand)} ${this.dvItemType(it.type)}</span></span>
-					<span class="r" data-th="Qty">${it.qty}</span><span class="r" data-th="Selling">${money(it.sell)}</span><span class="r muted" data-th="Buying">${money(it.buy)}</span>
-					<span class="r" data-th="ORC"><span><b>${money(it.orc)}</b><small>${basis(it)}</small></span></span><span class="r ${it.margin === null ? "muted" : it.margin < 0 ? "bad" : "good"}" data-th="Margin"><b>${money(it.margin)}</b></span></div>`).join("") || `<p class="muted">No items found.</p>`}
-				<div class="apprv3-dv-totals">
+			<section class="apprv3-dv-card">
+				<div class="apprv3-dv-cardhead"><h3>Items</h3>${this.dvPill(`${d.items.length} ${d.items.length === 1 ? "item" : "items"}`, "grey")}</div>
+				<div class="apprv3-dv-itable">
+					<div class="apprv3-dv-irow is-head"><span>Item</span><span class="r">Qty</span><span class="r">Selling amt</span><span class="r">Buying amt</span><span class="r">ORC amt</span><span class="r">Margin</span></div>
+					${d.items.map((it) => `<div class="apprv3-dv-irow">
+						<span class="item"><small class="code">${this.esc(it.code)}</small><b>${this.esc(it.name)}</b><span class="sub">${this.esc(it.brand)} ${this.dvItemType(it.type)}</span></span>
+						<span class="r num" data-th="Qty">${it.qty}</span>
+						<span class="r num" data-th="Selling">${money(it.sell)}</span>
+						<span class="r num" data-th="Buying">${money(it.buy)}</span>
+						<span class="r num" data-th="ORC"><span class="orc">${money(it.orc)}</span></span>
+						<span class="r num ${it.margin === null ? "muted" : it.margin < 0 ? "bad" : "good"}" data-th="Margin">${money(it.margin)}${it.margin !== null && it.sell ? `<small>${Math.round((it.margin / it.sell) * 1000) / 10}%</small>` : ""}</span>
+					</div>`).join("") || `<p class="muted" style="padding:12px 14px">No items found.</p>`}
+				</div>
+				<div class="apprv3-dv-paybox">
 					<div><span>ORC amount</span><b>${money(d.gross)}</b></div>
-					<div><span>Less TDS</span><b>${money(d.tds)}</b></div>
-					<div class="grand"><span>Net payable</span><b>${money(d.payable)}</b></div>
+					<div><span>Less TDS</span><b class="minus">− ${money(d.tds)}</b></div>
+					<div class="grand"><span>Net payable to partner</span><b>${money(d.payable)}</b></div>
 				</div>
 				${notes.map((n) => `<small class="apprv3-dv-note">${n}</small>`).join("")}
 			</section>

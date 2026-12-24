@@ -74,72 +74,107 @@ def get_standard_terms(customer, company=None):
 # ------------------------------------------------------------------ customer payment history
 
 
+PAYMENT_HISTORY_CACHE_SECONDS = 300
+
+
 def get_payment_history(customer):
-	"""Payment behaviour from submitted Sales Invoices. None when the customer has no invoices."""
+	"""Payment behaviour from submitted Sales Invoices. None when the customer has no invoices.
+
+	All the counting is done by the database in one query that returns at most 8 rows, so a customer
+	with thousands of invoices costs no more memory than one with ten. The result is cached per
+	customer for a few minutes: opening the same customer's requests one after another reads it once.
+	"""
 	if not customer:
 		return None
+	key = f"apprv3_payment_history::{customer}"
+	cached = frappe.cache().get_value(key)
+	if cached is not None:
+		return cached or None
+	history = _payment_history_query(customer)
+	frappe.cache().set_value(key, history or {}, expires_in_sec=PAYMENT_HISTORY_CACHE_SECONDS)
+	return history
 
+
+def _payment_history_query(customer):
+	today = getdate(nowdate())
 	rows = frappe.db.sql(
 		"""
-		SELECT si.name, si.posting_date, COALESCE(si.due_date, si.posting_date) AS due_date,
-			si.base_grand_total, si.outstanding_amount,
-			GREATEST(
-				COALESCE((SELECT MAX(pe.posting_date)
-					FROM `tabPayment Entry Reference` per
-					INNER JOIN `tabPayment Entry` pe ON pe.name = per.parent
-					WHERE pe.docstatus = 1 AND per.reference_doctype = 'Sales Invoice' AND per.reference_name = si.name), '1900-01-01'),
-				COALESCE((SELECT MAX(je.posting_date)
-					FROM `tabJournal Entry Account` jea
-					INNER JOIN `tabJournal Entry` je ON je.name = jea.parent
-					WHERE je.docstatus = 1 AND jea.reference_type = 'Sales Invoice' AND jea.reference_name = si.name), '1900-01-01')
-			) AS paid_on
-		FROM `tabSales Invoice` si
-		WHERE si.customer = %s AND si.docstatus = 1 AND si.is_return = 0
-		ORDER BY si.posting_date DESC, si.creation DESC
+		WITH inv AS (
+			SELECT si.name, si.posting_date, si.creation, COALESCE(si.due_date, si.posting_date) AS due_date,
+				si.base_grand_total, si.outstanding_amount
+			FROM `tabSales Invoice` si
+			WHERE si.customer = %(customer)s AND si.docstatus = 1 AND si.is_return = 0
+		),
+		pe AS (
+			SELECT per.reference_name AS name, MAX(p.posting_date) AS paid_on
+			FROM `tabPayment Entry Reference` per
+			INNER JOIN `tabPayment Entry` p ON p.name = per.parent
+			WHERE p.docstatus = 1 AND per.reference_doctype = 'Sales Invoice' AND per.reference_name IN (SELECT name FROM inv)
+			GROUP BY per.reference_name
+		),
+		je AS (
+			SELECT jea.reference_name AS name, MAX(j.posting_date) AS paid_on
+			FROM `tabJournal Entry Account` jea
+			INNER JOIN `tabJournal Entry` j ON j.name = jea.parent
+			WHERE j.docstatus = 1 AND jea.reference_type = 'Sales Invoice' AND jea.reference_name IN (SELECT name FROM inv)
+			GROUP BY jea.reference_name
+		),
+		joined AS (
+			SELECT inv.*, inv.outstanding_amount > 0.5 AS is_open,
+				GREATEST(COALESCE(pe.paid_on, '1900-01-01'), COALESCE(je.paid_on, '1900-01-01')) AS paid_on
+			FROM inv
+			LEFT JOIN pe ON pe.name = inv.name
+			LEFT JOIN je ON je.name = inv.name
+		),
+		judged AS (
+			SELECT joined.*,
+				CASE
+					WHEN is_open THEN CASE WHEN due_date < %(today)s THEN DATEDIFF(%(today)s, due_date) END
+					WHEN paid_on > '1900-01-01' THEN GREATEST(0, DATEDIFF(paid_on, due_date))
+				END AS days_late
+			FROM joined
+		),
+		totals AS (
+			SELECT judged.*,
+				COUNT(*) OVER () AS invoice_count,
+				SUM(base_grand_total) OVER () AS lifetime_revenue,
+				MIN(posting_date) OVER () AS first_date,
+				SUM(CASE WHEN is_open AND due_date < %(today)s THEN outstanding_amount ELSE 0 END) OVER () AS overdue,
+				SUM(outstanding_amount) OVER () AS unpaid,
+				MIN(CASE WHEN is_open AND due_date < %(today)s THEN due_date END) OVER () AS oldest_due,
+				SUM(CASE WHEN posting_date >= %(year_ago)s THEN base_grand_total ELSE 0 END) OVER () AS billed_12m,
+				SUM(days_late IS NOT NULL) OVER () AS judged_count,
+				SUM(days_late = 0) OVER () AS on_time_count,
+				SUM(CASE WHEN NOT is_open THEN days_late END) OVER () AS settled_days,
+				SUM(NOT is_open AND days_late IS NOT NULL) OVER () AS settled_count,
+				ROW_NUMBER() OVER (ORDER BY days_late IS NULL, posting_date DESC, creation DESC) AS rn
+			FROM judged
+		)
+		SELECT * FROM totals WHERE rn <= 8 ORDER BY rn
 		""",
-		(customer,),
+		{"customer": customer, "today": today, "year_ago": frappe.utils.add_days(today, -365)},
 		as_dict=True,
 	)
 	if not rows:
 		return None
 
-	today = getdate(nowdate())
-	overdue = 0.0
-	settled_delays = []
-	on_time = judged = 0
-	recent = []
-
-	for r in rows:
-		due = getdate(r.due_date)
-		is_open = flt(r.outstanding_amount) > 0.5
-		paid_on = getdate(r.paid_on)
-		days_late = None
-
-		if is_open:
-			if due < today:
-				overdue += flt(r.outstanding_amount)
-				days_late = date_diff(today, due)
-		elif paid_on.year > 1900:
-			days_late = max(0, date_diff(paid_on, due))
-			settled_delays.append(days_late)
-
-		if days_late is None:
-			continue  # not due yet, or settled without a payment date
-		judged += 1
-		if days_late == 0:
-			on_time += 1
-		if len(recent) < 8:
-			recent.append({"invoice": r.name, "days_late": days_late, "open": is_open})
-
+	top = rows[0]
+	judged = cint(top.judged_count)
+	settled = cint(top.settled_count)
+	recent = [{"invoice": r.name, "days_late": cint(r.days_late), "open": bool(r.is_open)} for r in rows if r.days_late is not None]
 	recent.reverse()
 	return {
-		"lifetime_revenue": sum(flt(r.base_grand_total) for r in rows),
-		"invoice_count": len(rows),
-		"on_time_pct": round(on_time * 100.0 / judged) if judged else None,
-		"avg_delay": round(sum(settled_delays) / len(settled_delays)) if settled_delays else None,
-		"overdue": overdue,
+		"lifetime_revenue": flt(top.lifetime_revenue),
+		"invoice_count": cint(top.invoice_count),
+		"on_time_pct": round(cint(top.on_time_count) * 100.0 / judged) if judged else None,
+		"avg_delay": round(flt(top.settled_days) / settled) if settled else None,
+		"overdue": flt(top.overdue),
 		"recent": recent,
-		"since": getdate(rows[-1].posting_date).year,
+		"since": getdate(top.first_date).year,
+		# used by the COF customer insight
+		"unpaid": flt(top.unpaid),
+		"oldest_due": cstr(top.oldest_due or ""),
+		"billed_12m": flt(top.billed_12m),
 	}
 
 
@@ -221,6 +256,56 @@ def _quotation_items(quotation):
 	return items, margin_pct, missing
 
 
+def _pta_terms(row, prefix):
+	terms = {
+		"adv": flt(row.get(f"{prefix}_advance_pct")),
+		"del": flt(row.get(f"{prefix}_on_delivery_pct")),
+		"aft": flt(row.get(f"{prefix}_after_delivery_pct")),
+		"del_days": cint(row.get(f"{prefix}_on_delivery_days")),
+		"aft_days": cint(row.get(f"{prefix}_after_delivery_days")),
+	}
+	return terms if terms["adv"] + terms["del"] + terms["aft"] else None
+
+
+def get_terms_history(quotation, current):
+	"""Every payment terms request on the quotation, oldest first, like the quote list v3 approval history."""
+	if not quotation:
+		return []
+	rows = frappe.get_all(
+		"Payment Terms Approval",
+		filters={"quotation": quotation},
+		fields=[
+			"name", "status", "owner", "creation", "modified", "modified_by", "requested_by", "requested_on",
+			"requested_advance_pct", "requested_on_delivery_pct", "requested_after_delivery_pct",
+			"requested_on_delivery_days", "requested_after_delivery_days",
+			"approved_by", "approved_on",
+			"approved_advance_pct", "approved_on_delivery_pct", "approved_after_delivery_pct",
+			"approved_on_delivery_days", "approved_after_delivery_days",
+			"grand_total_at_request", "custom_payment_terms_reason", "remarks",
+		],
+		order_by="creation asc",
+		limit_page_length=50,
+	)
+	history = []
+	for row in rows:
+		decided = row.status not in ("Pending", "Withdrawn")
+		history.append({
+			"id": row.name,
+			"current": row.name == current,
+			"status": row.status,
+			"requested": _pta_terms(row, "requested"),
+			"approved": _pta_terms(row, "approved") if row.status in ("Approved", "Superseded") else None,
+			"requested_by": _full_name(row.requested_by or row.owner),
+			"requested_on": _dt(row.requested_on or row.creation),
+			"decided_by": _full_name(row.approved_by or row.modified_by) if decided else "",
+			"decided_on": _dt(row.approved_on or row.modified) if decided else "",
+			"grand_total": flt(row.grand_total_at_request),
+			"reason": strip_html(cstr(row.custom_payment_terms_reason)).strip(),
+			"remark": strip_html(cstr(row.remarks)).strip(),
+		})
+	return history
+
+
 def get_payment_terms_detail(rec):
 	doc = frappe.get_doc("Payment Terms Approval", rec["id"])
 	quotation = None
@@ -277,6 +362,7 @@ def get_payment_terms_detail(rec):
 				"docstatus": quotation.docstatus,
 				"opportunity": quotation.get("opportunity") or "",
 				"valid_till": _d(quotation.valid_till),
+				"transaction_date": cstr(quotation.transaction_date or ""),
 				"expired": bool(quotation.valid_till and getdate(quotation.valid_till) < getdate(nowdate())),
 				"net_total": flt(quotation.net_total),
 				"tax": flt(quotation.total_taxes_and_charges),
@@ -292,6 +378,8 @@ def get_payment_terms_detail(rec):
 		detail["industry"] = frappe.db.get_value("Customer", customer, "industry") or ""
 		detail["history"] = get_payment_history(customer)
 		detail["standard"] = get_standard_terms(customer, quotation.company)
+
+	detail["terms_history"] = get_terms_history(doc.quotation, doc.name)
 
 	timeline.append({
 		"title": "Custom terms requested",
@@ -356,6 +444,120 @@ def _comments(doctype, name):
 	)]
 
 
+def get_customer_insight(customer, current_cof=None, this_amount=0.0):
+	"""What the approver needs to know about the customer before approving an order.
+
+	Money at risk (overdue, unpaid, other open orders, this order), how the customer pays,
+	how big this order is against their usual one, and how their earlier COFs went.
+	"""
+	if not customer:
+		return None
+	today = getdate(nowdate())
+	history = get_payment_history(customer)
+
+	# unpaid, overdue, oldest overdue and last-12-month billing come from the cached payment history
+	unpaid = frappe._dict(
+		unpaid=history["unpaid"] if history else 0.0,
+		overdue=history["overdue"] if history else 0.0,
+		oldest_due=(history["oldest_due"] or None) if history else None,
+		billed_12m=history["billed_12m"] if history else 0.0,
+	)
+	last_payment = frappe.db.get_value(
+		"Payment Entry",
+		{"party_type": "Customer", "party": customer, "payment_type": "Receive", "docstatus": 1},
+		["posting_date", "paid_amount"],
+		order_by="posting_date desc, creation desc",
+		as_dict=True,
+	)
+	credit_limit = flt(frappe.db.sql(
+		"""SELECT MAX(credit_limit) FROM `tabCustomer Credit Limit`
+		WHERE parent = %s AND parenttype = 'Customer'""",
+		(customer,),
+	)[0][0])
+
+	# earlier COFs counted by the database, one row per workflow state
+	by_state = frappe.db.sql(
+		"""SELECT COALESCE(NULLIF(workflow_state, ''), 'Draft') AS state, COUNT(*) AS n,
+			COALESCE(SUM(grand_total), 0) AS amount,
+			SUM(grand_total > 0) AS n_valued, COALESCE(SUM(CASE WHEN grand_total > 0 THEN grand_total END), 0) AS valued
+		FROM `tabCustomer Order Form`
+		WHERE customer = %s AND name != %s
+		GROUP BY COALESCE(NULLIF(workflow_state, ''), 'Draft')""",
+		(customer, current_cof or ""),
+		as_dict=True,
+	)
+	closed_states = ("Closed", "Rejected", "Duplicate", "Draft", "Cancelled")
+	open_rows = [r for r in by_state if r.state not in closed_states]
+	done_rows = [r for r in by_state if r.state in ("Closed", "Approved")]
+	n_valued = sum(cint(r.n_valued) for r in done_rows)
+	usual = sum(flt(r.valued) for r in done_rows) / n_valued if n_valued else 0.0
+	count = lambda state: sum(cint(r.n) for r in by_state if r.state == state)
+	rejected = count("Rejected")
+	duplicate = count("Duplicate")
+	open_count = sum(cint(r.n) for r in open_rows)
+	cof_total = sum(cint(r.n) for r in by_state)
+	cof_done = sum(cint(r.n) for r in done_rows)
+
+	this_amount = flt(this_amount)
+	open_amount = sum(flt(r.amount) for r in open_rows)
+	exposure = flt(unpaid.unpaid) + open_amount + this_amount
+	oldest_days = date_diff(today, unpaid.oldest_due) if unpaid.oldest_due else 0
+	size_x = round(this_amount / usual, 1) if usual and this_amount else None
+
+	reasons = []
+	tone = "green"
+	if not history:
+		tone = "grey"
+		reasons.append("New customer, no invoices yet: no payment record to go on.")
+	if flt(unpaid.overdue) > 0:
+		tone = "red"
+		reasons.append(f"Overdue invoices, the oldest {oldest_days} days past due.")
+	if credit_limit and exposure > credit_limit:
+		tone = "red"
+		reasons.append("This order takes the customer over the credit limit.")
+	if history and history["on_time_pct"] is not None and history["on_time_pct"] < PAYMENT_POLICY["min_on_time_pct"]:
+		tone = "red" if tone == "red" else "amber"
+		reasons.append(f"Pays late: only {history['on_time_pct']}% of invoices paid on time.")
+	if size_x and size_x >= 2:
+		tone = "red" if tone == "red" else "amber"
+		reasons.append(f"This order is {size_x}× their usual order.")
+	if rejected:
+		reasons.append(f"{rejected} earlier COF{'s were' if rejected > 1 else ' was'} rejected.")
+	if not reasons:
+		reasons.append("Pays on time, nothing overdue, usual order size.")
+	headline = {
+		"green": "Low risk: safe to approve.",
+		"amber": "Some risk: check before approving.",
+		"red": "High risk: check before approving.",
+		"grey": "New customer: no history to judge.",
+	}[tone]
+
+	return {
+		"verdict": {"tone": tone, "text": headline, "reasons": reasons},
+		"overdue": flt(unpaid.overdue),
+		"oldest_days": oldest_days,
+		"unpaid": flt(unpaid.unpaid),
+		"open_cofs": open_count,
+		"open_amount": open_amount,
+		"this_amount": this_amount,
+		"exposure": exposure,
+		"credit_limit": credit_limit or None,
+		"on_time_pct": history["on_time_pct"] if history else None,
+		"avg_delay": history["avg_delay"] if history else None,
+		"last_payment": {"on": _d(last_payment.posting_date), "amount": flt(last_payment.paid_amount),
+			"days_ago": date_diff(today, last_payment.posting_date)} if last_payment else None,
+		"usual_order": usual or None,
+		"size_x": size_x,
+		"billed_12m": flt(unpaid.billed_12m),
+		"billed_total": history["lifetime_revenue"] if history else 0.0,
+		"since": history["since"] if history else None,
+		"cof_count": cof_total,
+		"cof_done": cof_done,
+		"cof_rejected": rejected,
+		"cof_duplicate": duplicate,
+	}
+
+
 def get_cof_detail(rec):
 	doc = frappe.get_doc("Customer Order Form", rec["id"])
 	quotation = None
@@ -393,30 +595,23 @@ def get_cof_detail(rec):
 			"margin": amount - buying - orc_amount if buying else None,
 		})
 
-	# Some COFs are saved without totals. The linked quotation has them when its net total is the same.
-	totals = {"net": flt(doc.net_total), "tax": flt(doc.total_taxes_and_charges), "grand": flt(doc.grand_total), "source": ""}
-	if not totals["grand"]:
-		if quotation and flt(quotation.grand_total) and abs(flt(quotation.net_total) - sell) < 1:
-			totals = {
-				"net": flt(quotation.net_total), "tax": flt(quotation.total_taxes_and_charges),
-				"grand": flt(quotation.grand_total), "source": quotation.name,
-			}
-		else:
-			totals = {"net": sell, "tax": None, "grand": None, "source": "items"}
+	# Totals only from the COF itself: a COF saved without totals shows 0, never the quotation's.
+	# Net total is the COF's own "total" field (amount before tax). Nothing is taken from the quotation.
+	totals = {
+		"net": flt(doc.get("total")),
+		"tax": flt(doc.total_taxes_and_charges),
+		"grand": flt(doc.grand_total),
+		"source": "",
+	}
 
-	schedule = doc.get("payment_schedule") or []
-	if not schedule and quotation:
-		schedule = frappe.get_all(
-			"Payment Schedule",
-			filters={"parent": quotation.name, "parenttype": "Quotation"},
-			fields=["description", "payment_term", "invoice_portion", "payment_amount"],
-			order_by="idx asc",
-		)
+	# Exactly the COF's own payment schedule, as saved on it: nothing from the quotation, nothing estimated.
 	terms = [{
-		"label": strip_html(cstr(ps.get("description") or ps.get("payment_term") or "Payment")),
-		"portion": flt(ps.get("invoice_portion")),
-		"amount": flt(ps.get("payment_amount")) or flt(totals["grand"]) * flt(ps.get("invoice_portion")) / 100,
-	} for ps in schedule]
+		"term": cstr(ps.payment_term),
+		"label": strip_html(cstr(ps.description)).strip(),
+		"due_date": _d(ps.due_date),
+		"portion": flt(ps.invoice_portion),
+		"amount": flt(ps.payment_amount),
+	} for ps in (doc.get("payment_schedule") or [])]
 
 	links = []
 	if quotation:
@@ -468,6 +663,7 @@ def get_cof_detail(rec):
 		"links": links,
 		"timeline": timeline,
 		"comments": _comments(doc.doctype, doc.name),
+		"insight": get_customer_insight(doc.get("customer"), doc.name, flt(doc.grand_total) or sell),
 	}
 
 

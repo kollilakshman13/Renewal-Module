@@ -1,3 +1,58 @@
+// ---------------------------------------------------------------------------
+// Shared rich-text description editor (Frappe Text Editor / Quill + tables).
+// rmMountDescEditor($parent, html, { readOnly, onChange(html, text) })
+//   -> { control, get(), set(html), text(), focus() }
+// ---------------------------------------------------------------------------
+if (!window.rmMountDescEditor) {
+	window.rmDescToEditorHtml = function (str) {
+		if (!str) return "";
+		const s = String(str);
+		if (/<[a-z][\s\S]*>/i.test(s)) return s; // already HTML
+		return s.split(/\n/).map((l) => `<p>${frappe.utils.escape_html(l) || "<br>"}</p>`).join("");
+	};
+	window.rmMountDescEditor = function ($parent, value, opts) {
+		opts = opts || {};
+		$parent = $($parent).empty().addClass("rm-rte-host");
+		const control = frappe.ui.form.make_control({
+			parent: $parent[0],
+			df: {
+				fieldtype: "Text Editor",
+				fieldname: "rm_item_description",
+				placeholder: opts.placeholder || __("Item description…"),
+				get_toolbar_options: () => [
+					[{ header: [1, 2, 3, false] }],
+					["bold", "italic", "underline", "strike"],
+					[{ color: [] }, { background: [] }],
+					[{ list: "ordered" }, { list: "bullet" }],
+					[{ align: [] }],
+					[{ indent: "-1" }, { indent: "+1" }],
+					["blockquote", "link"],
+					[{ table: ["insert-table", "insert-row-above", "insert-row-below", "insert-column-right", "insert-column-left", "delete-row", "delete-column", "delete-table"] }],
+					["clean"],
+				],
+			},
+			only_input: true,
+			render_input: true,
+		});
+		const quill = () => control.quill;
+		const text = () => (quill() ? quill().getText().replace(/\n$/, "") : $("<div>").html(control.get_value() || "").text());
+		const get = () => {
+			const html = (quill() ? control.get_input_value() : control.get_value()) || "";
+			if (!text().trim() && !/<(table|img)\b/i.test(html)) return ""; // empty editor -> blank
+			return html;
+		};
+		const set = (html) => control.set_value(window.rmDescToEditorHtml(html));
+		set(value);
+		if (opts.readOnly) {
+			if (quill()) quill().enable(false);
+			$parent.addClass("rm-rte-readonly");
+		}
+		if (quill() && opts.onChange) quill().on("text-change", () => opts.onChange(get(), text()));
+		const focus = () => setTimeout(() => quill() && !opts.readOnly && quill().focus(), 50);
+		return { control, get, set, text, focus };
+	};
+}
+
 // ============================================================================
 // Renewal List page (route: renewal-list) — List / Detail / New-Edit wizard
 // Markup: renewal_list.html (frappe.templates["renewal_list"])
@@ -3517,18 +3572,10 @@ ${it.brand ? `<span class="rn-brand">${this.esc(it.brand)}</span>` : ""}
 					</div>
 					<div class="bd">
 						<div class="lbl">${__("DESCRIPTION")} <span>· ${__("shown separately from item name and code")}</span></div>
-						<div class="ed ${canEdit ? "" : "readonly"}">
-							${canEdit ? `<div class="tb">
-								<button type="button" data-cmd="bold" title="${__("Bold")}"><b>B</b></button>
-								<button type="button" data-cmd="italic" title="${__("Italic")}"><i style="font-weight:600">I</i></button>
-								<button type="button" data-cmd="underline" title="${__("Underline")}"><u style="font-weight:600">U</u></button>
-								<span class="sep"></span>
-								<button type="button" data-cmd="insertUnorderedList" title="${__("Bullet list")}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M5 6v.01M5 12v.01M5 18v.01"></path></svg></button>
-								<button type="button" data-cmd="insertOrderedList" title="${__("Numbered list")}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6h9M11 12h9M12 18h8M4 16a2 2 0 1 1 4 0c0 .6-.5 1-1 1.5l-3 2.5h4M6 10v-6l-2 2"></path></svg></button>
-								<span class="cnt"></span>
-							</div>` : ""}
-							<div class="area" contenteditable="${canEdit ? "true" : "false"}"></div>
+						<div class="ed rm-rte">
+							<div class="rnv3-desc-editor"></div>
 						</div>
+						<div style="text-align:right;font-size:11px;color:#94a3b8;margin-top:6px;" class="cnt"></div>
 						${canEdit && r.item_code ? `<button type="button" class="reset" data-act="reset">${__("Reset to item master description")}</button>` : ""}
 					</div>
 					<div class="ft">
@@ -3538,30 +3585,29 @@ ${it.brand ? `<span class="rn-brand">${this.esc(it.brand)}</span>` : ""}
 				</div>
 			</div>`).appendTo("body");
 
-		const $area = $ov.find(".area").html(frappe.dom.remove_script_and_style(r.description || "") || (!canEdit ? `<span style="color:#94a3b8">${__("No description set")}</span>` : ""));
-		const count = () => $ov.find(".cnt").text(`${$area.text().length} ${__("characters")}`);
+		const editor = rmMountDescEditor($ov.find(".rnv3-desc-editor"), frappe.dom.remove_script_and_style(r.description || ""), {
+			readOnly: !canEdit,
+			placeholder: canEdit ? __("Item description…") : __("No description set"),
+			onChange: (html, txt) => $ov.find(".cnt").text(`${txt.length} ${__("characters")}`),
+		});
+		const count = () => $ov.find(".cnt").text(`${editor.text().length} ${__("characters")}`);
 		count();
-		if (canEdit) $area.on("input", count).trigger("focus");
+		editor.focus();
 
 		const close = () => { $ov.remove(); $(document).off("keydown.rnv3desc"); };
 		$(document).on("keydown.rnv3desc", (e) => { if (e.key === "Escape") close(); });
 		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
-		$ov.find(".tb [data-cmd]").on("mousedown", (e) => {
-			e.preventDefault();
-			document.execCommand($(e.currentTarget).data("cmd"), false, null);
-			count();
-		});
 		$ov.on("click", "[data-act]", async (e) => {
 			const act = $(e.currentTarget).data("act");
 			if (act === "close") return close();
 			if (act === "reset" && r.item_code) {
 				const res = await frappe.db.get_value("Item", r.item_code, "description");
-				$area.html((res.message && res.message.description) || r.item_name || "");
+				editor.set((res.message && res.message.description) || r.item_name || "");
 				count();
 			}
 			if (act === "save") {
 				const $btn = $ov.find('[data-act="save"]').prop("disabled", true);
-				const updatedItems = items.map((row, i) => (i === idx ? Object.assign({}, row, { description: $area.html() }) : row));
+				const updatedItems = items.map((row, i) => (i === idx ? Object.assign({}, row, { description: editor.get() }) : row));
 				this.call("save_renewal_items", {
 					name: v.name,
 					items: JSON.stringify(updatedItems),

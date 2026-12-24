@@ -167,7 +167,7 @@ class taskv1page {
 				: "";
 
 			const r = await frappe.call({
-				method: "renewal_module.custom_module.page.taskv1.taskv1.get_list_data",
+				method: "renewal_module.custom_module.page.task_v1.task_v1.get_list_data",
 				args: {
 					start: reset ? 0 : (this.all_tasks ? this.all_tasks.length : 0),
 					page_length: this.page_length,
@@ -233,7 +233,7 @@ class taskv1page {
 					<input class="form-check-input form-check-input-light fs-14 product-item-check" type="checkbox" data-task-name="${task.name}">
 				</td>
 				<td>
-					<a href="/app/tasks/${task.name}" class="task-id-link link-reset task-link text-decoration-none"
+					<a href="/app/task-v1/${task.name}" class="task-id-link link-reset task-link text-decoration-none"
 					   data-task-name="${task.name}" title="${task.name}">${task.name}</a>
 				</td>
 				<td class="ellipsis" title="${escapeHtml(task.subject)}">${escapeHtml(task.subject)}</td>
@@ -2357,14 +2357,14 @@ class taskv1page {
 
 					const params = new URLSearchParams();
 					params.set("filters", encodeURIComponent(JSON.stringify(advancedFilters)));
-					const url = `/app/tasks?${params.toString()}`;
+					const url = `/app/task-v1?${params.toString()}`;
 					window.open(url, "_blank");
 				});
 
 				$(wrapper).off("click", ".related-task-open").on("click", ".related-task-open", function () {
 					const name = $(this).data("name");
 					if (name) {
-						const url = "/app/tasks/" + name;
+						const url = "/app/task-v1/" + name;
 						window.open(url, "_blank");
 					}
 				});
@@ -4228,7 +4228,7 @@ frappe.task_v1_page_template = {
 							</div>
 							<nav>
 								<ol class="breadcrumb">
-									<li class="breadcrumb-item"><a href="/app/tasks">Tasks</a></li>
+									<li class="breadcrumb-item"><a href="/app/task-v1">Tasks</a></li>
 									<li class="breadcrumb-item active">Details</li>
 								</ol>
 							</nav>
@@ -4283,7 +4283,7 @@ frappe.task_v1_page_template = {
 							</div>
 							<nav>
 								<ol class="breadcrumb">
-									<li class="breadcrumb-item"><a href="/app/tasks">Tasks</a></li>
+									<li class="breadcrumb-item"><a href="/app/task-v1">Tasks</a></li>
 									<li class="breadcrumb-item active">New</li>
 								</ol>
 							</nav>

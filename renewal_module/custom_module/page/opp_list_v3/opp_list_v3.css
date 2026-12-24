@@ -357,16 +357,12 @@
     font-weight: 600;
 }
 
+/* All 5 cards stay in one row; text and padding scale with the row's own width (cqi) */
 [data-route^="opp-list-v3"] .olv3-kpis {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 10px;
-}
-
-@media (min-width: 1600px) {
-    [data-route^="opp-list-v3"] .olv3-kpis {
-        grid-template-columns: repeat(4, minmax(0, 1fr)) 180px;
-    }
+    container-type: inline-size;
 }
 
 [data-route^="opp-list-v3"] .olv3-kpi {
@@ -397,6 +393,15 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+[data-route^="opp-list-v3"] .olv3-kpis .olv3-kpi,
+[data-route^="opp-list-v3"] .olv3-kpis .olv3-tile {
+    padding-inline: clamp(8px, 1.4cqi, 14px);
+}
+
+[data-route^="opp-list-v3"] .olv3-kpis .olv3-kpi .v {
+    font-size: clamp(13px, 1.9cqi, 18px);
 }
 
 [data-route^="opp-list-v3"] .olv3-tile {
@@ -5603,7 +5608,7 @@
     }
 
     [data-route^="opp-list-v3"] .olv3-kpis {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 8px;
     }
 
@@ -5660,7 +5665,7 @@
     }
 
     [data-route^="opp-list-v3"] .olv3-kpis {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 8px;
     }
 
@@ -6076,6 +6081,14 @@
     [data-route^="opp-list-v3"] .olv3-kpis {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
+    }
+
+    [data-route^="opp-list-v3"] .olv3-kpis .olv3-heat-tile {
+        grid-column: 1 / -1;
+    }
+
+    [data-route^="opp-list-v3"] .olv3-kpis .olv3-kpi .v {
+        font-size: 15px;
     }
 
     [data-route^="opp-list-v3"] .olv3-kpi {
@@ -6889,7 +6902,7 @@
 }
 
 [data-route^="opp-list-v3"] .olv3[data-win-mode="tablet"] .olv3-kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
 }
 
@@ -7127,6 +7140,10 @@
 [data-route^="opp-list-v3"] .olv3[data-win-mode="mobile"] .olv3-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
+}
+
+[data-route^="opp-list-v3"] .olv3[data-win-mode="mobile"] .olv3-kpis .olv3-heat-tile {
+    grid-column: 1 / -1;
 }
 
 [data-route^="opp-list-v3"] .olv3[data-win-mode="mobile"] .olv3-kpi {
@@ -9421,3 +9438,373 @@
     line-height: 1.3;
 }
 
+
+/* =========================================================
+   Item description – rich text editor (Frappe Text Editor / Quill)
+   Used in: detail view description modal (.olv3-dlg) and
+            new form description modal (.ow-modal-desc)
+   ========================================================= */
+.olv3-rte {
+    overflow: visible !important; /* let Quill pickers / link tooltip escape */
+    background: #ffffff;
+}
+
+.olv3-rte .frappe-control,
+.olv3-rte .form-group,
+.olv3-rte .control-input-wrapper,
+.olv3-rte .control-input {
+    margin: 0 !important;
+    padding: 0;
+}
+
+.olv3-rte .ql-toolbar.ql-snow {
+    border: none;
+    border-bottom: 1px solid #eef1fb;
+    border-radius: 10px 10px 0 0;
+    background: #fbfcff;
+    padding: 6px 8px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.olv3-rte .ql-toolbar.ql-snow .ql-formats {
+    margin-right: 8px;
+}
+
+.olv3-rte .ql-container.ql-snow {
+    border: none;
+    border-radius: 0 0 10px 10px;
+    font-family: inherit;
+}
+
+.olv3-rte .ql-snow .ql-picker-options {
+    z-index: 5;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.olv3-rte .ql-snow .ql-tooltip {
+    z-index: 6;
+}
+
+/* content area */
+.olv3-rte .ql-editor {
+    min-height: 180px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #161a33;
+}
+
+.olv3-rte .ql-editor.ql-blank::before {
+    color: #9aa1bd;
+    font-style: normal;
+    left: 14px;
+}
+
+.olv3-rte .ql-editor p {
+    margin: 0 0 6px;
+}
+
+.olv3-rte .ql-editor h1,
+.olv3-rte .ql-editor h2,
+.olv3-rte .ql-editor h3 {
+    color: #161a33;
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 10px 0 6px;
+}
+
+.olv3-rte .ql-editor h1 { font-size: 20px; }
+.olv3-rte .ql-editor h2 { font-size: 17px; }
+.olv3-rte .ql-editor h3 { font-size: 15px; }
+
+.olv3-rte .ql-editor ol,
+.olv3-rte .ql-editor ul {
+    padding-left: 1.5em;
+    margin: 4px 0 8px;
+}
+
+.olv3-rte .ql-editor li {
+    margin: 2px 0;
+}
+
+.olv3-rte .ql-editor blockquote {
+    border-left: 3px solid #bbf7d0;
+    background: #f6fef9;
+    margin: 6px 0;
+    padding: 6px 12px;
+    color: #4b5270;
+}
+
+.olv3-rte .ql-editor a {
+    color: #2f4de0;
+    text-decoration: underline;
+}
+
+.olv3-rte .ql-editor pre,
+.olv3-rte .ql-editor code {
+    background: #f4f6fb;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.olv3-rte .ql-editor pre {
+    padding: 8px 10px;
+}
+
+.olv3-rte .ql-editor img {
+    max-width: 100%;
+    height: auto;
+}
+
+/* tables */
+.olv3-rte .ql-editor table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin: 8px 0;
+    font-size: 12.5px;
+}
+
+.olv3-rte .ql-editor table td,
+.olv3-rte .ql-editor table th {
+    border: 1px solid #d6dbec;
+    padding: 6px 8px;
+    vertical-align: top;
+    min-width: 40px;
+    word-break: break-word;
+}
+
+.olv3-rte .ql-editor table th,
+.olv3-rte .ql-editor table tr:first-child td {
+    background: #f4f6fb;
+    font-weight: 600;
+}
+
+.olv3-rte .ql-editor table tr:nth-child(even) td {
+    background: #fbfcff;
+}
+
+.olv3-rte .ql-editor table td p {
+    margin: 0;
+}
+
+@media (max-width: 640px) {
+    .olv3-rte .ql-toolbar.ql-snow .ql-formats {
+        margin-right: 4px;
+    }
+
+    .olv3-rte .ql-editor {
+        min-height: 140px;
+        max-height: 260px;
+    }
+}
+
+/* =========================================================
+   Items – new (unsaved) rows: choose forecast & expected date inline
+   ========================================================= */
+.olv3-irow.olv3-pending {
+    background: #fffbeb;
+    box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.olv3-irow.olv3-pending .olv3-pend-exp {
+    border: 1px solid #dde2f3;
+    border-radius: 6px;
+    background: #ffffff;
+    box-sizing: border-box;
+}
+
+.olv3-pend-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 6px 14px 10px 44px;
+    font-size: 11.5px;
+    color: #6b7190;
+}
+
+.olv3-pend-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #b45309;
+    background: #fef3c7;
+    border-radius: 999px;
+    padding: 2px 9px;
+}
+
+.olv3-pend-strip label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-weight: 600;
+    color: #4b5270;
+}
+
+.olv3-pend-strip .rq {
+    color: #be123c;
+}
+
+.olv3-pend-strip select {
+    width: 110px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 12px;
+    border: 1px solid #dde2f3;
+    border-radius: 7px;
+    background: #ffffff;
+}
+
+.olv3-pend-hint {
+    font-size: 11px;
+    color: #8a90ad;
+}
+
+.olv3-pend-strip .btns {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 8px;
+}
+
+.olv3-pend-strip .btns button {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.olv3-pend-del {
+    border: 1px solid #fecdd3;
+    background: #ffffff;
+    color: #be123c;
+}
+
+.olv3-pend-del:hover {
+    background: #fff1f2;
+}
+
+.olv3-pend-save {
+    border: none;
+    background: #2f4de0;
+    color: #ffffff;
+}
+
+.olv3-pend-save:hover {
+    background: #2440c4;
+}
+
+.olv3-pend-save:disabled {
+    opacity: .6;
+    cursor: default;
+}
+
+@media (max-width: 760px) {
+    .olv3-pend-strip {
+        padding-left: 14px;
+    }
+
+    .olv3-pend-strip .btns {
+        margin-left: 0;
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+
+.olv3-pend-strip select.olv3-pend-stage {
+    width: auto;
+    min-width: 150px;
+    max-width: 220px;
+}
+
+.olv3-pend-strip select:disabled {
+    background: #f1f5f9;
+    color: #475569;
+    cursor: not-allowed;
+}
+
+/* =========================================================
+   New form – inline Stage / Forecast / Expected date on new lines
+   ========================================================= */
+.ow-inl-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin: -2px 16px 10px 56px;
+    padding: 8px 12px;
+    border: 1px dashed #f5d08a;
+    border-radius: 9px;
+    background: #fffbeb;
+    font-size: 11.5px;
+}
+
+.ow-inl-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #b45309;
+    background: #fef3c7;
+    border-radius: 999px;
+    padding: 2px 9px;
+}
+
+.ow-inl-strip label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-weight: 600;
+    color: #4b5270;
+}
+
+.ow-inl-strip .rq {
+    color: #be123c;
+}
+
+.ow-inl-strip select,
+.ow-inl-strip input[type="date"] {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 12px;
+    border: 1px solid #dde2f3;
+    border-radius: 7px;
+    background: #ffffff;
+    box-sizing: border-box;
+}
+
+.ow-inl-strip .ow-inl-stage {
+    min-width: 150px;
+    max-width: 220px;
+}
+
+.ow-inl-strip .ow-inl-fc {
+    width: 110px;
+}
+
+.ow-inl-strip .ow-inl-exp {
+    width: 140px;
+}
+
+.ow-inl-strip .need {
+    border-color: #f59e0b;
+    background: #fffbeb;
+}
+
+.ow-inl-strip select:disabled {
+    background: #f1f5f9;
+    color: #475569;
+    cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+    .ow-inl-strip {
+        margin-left: 16px;
+    }
+}

@@ -4035,3 +4035,384 @@ span.mention {
 
 
 
+
+/* =========================================================
+   Item description – rich text editor (Frappe Text Editor / Quill)
+   Mounted by rmMountDescEditor() inside .rm-rte wrappers
+   ========================================================= */
+.rm-rte {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #ffffff;
+    overflow: visible !important; /* let Quill pickers / link tooltip escape */
+}
+
+.rm-rte:focus-within {
+    border-color: #93c5fd;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.10);
+}
+
+.rm-rte .frappe-control,
+.rm-rte .form-group,
+.rm-rte .control-input-wrapper,
+.rm-rte .control-input {
+    margin: 0 !important;
+    padding: 0;
+}
+
+.rm-rte .ql-toolbar.ql-snow {
+    border: none;
+    border-bottom: 1px solid #e2e8f0;
+    border-radius: 8px 8px 0 0;
+    background: #f8fafc;
+    padding: 6px 8px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.rm-rte .ql-toolbar.ql-snow .ql-formats {
+    margin-right: 8px;
+}
+
+.rm-rte .ql-container.ql-snow {
+    border: none;
+    border-radius: 0 0 8px 8px;
+    font-family: inherit;
+}
+
+.rm-rte .ql-snow .ql-picker-options {
+    z-index: 5;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.rm-rte .ql-snow .ql-tooltip {
+    z-index: 6;
+}
+
+/* content */
+.rm-rte .ql-editor {
+    min-height: 180px;
+    max-height: 340px;
+    overflow-y: auto;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #1e293b;
+}
+
+.rm-rte.rm-rte-sm .ql-editor {
+    min-height: 110px;
+    max-height: 220px;
+}
+
+.rm-rte .ql-editor.ql-blank::before {
+    color: #94a3b8;
+    font-style: normal;
+    left: 14px;
+}
+
+.rm-rte .ql-editor p { margin: 0 0 6px; }
+
+.rm-rte .ql-editor h1,
+.rm-rte .ql-editor h2,
+.rm-rte .ql-editor h3 {
+    color: #0f172a;
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 10px 0 6px;
+}
+
+.rm-rte .ql-editor h1 { font-size: 20px; }
+.rm-rte .ql-editor h2 { font-size: 17px; }
+.rm-rte .ql-editor h3 { font-size: 15px; }
+
+.rm-rte .ql-editor ol,
+.rm-rte .ql-editor ul {
+    padding-left: 1.5em;
+    margin: 4px 0 8px;
+}
+
+.rm-rte .ql-editor li { margin: 2px 0; }
+
+.rm-rte .ql-editor blockquote {
+    border-left: 3px solid #93c5fd;
+    background: #f8fafc;
+    margin: 6px 0;
+    padding: 6px 12px;
+    color: #475569;
+}
+
+.rm-rte .ql-editor a {
+    color: #2563eb;
+    text-decoration: underline;
+}
+
+.rm-rte .ql-editor pre,
+.rm-rte .ql-editor code {
+    background: #f1f5f9;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.rm-rte .ql-editor pre { padding: 8px 10px; }
+
+.rm-rte .ql-editor img {
+    max-width: 100%;
+    height: auto;
+}
+
+/* tables */
+.rm-rte .ql-editor table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin: 8px 0;
+    font-size: 12.5px;
+}
+
+.rm-rte .ql-editor table td,
+.rm-rte .ql-editor table th {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    vertical-align: top;
+    min-width: 40px;
+    word-break: break-word;
+}
+
+.rm-rte .ql-editor table th,
+.rm-rte .ql-editor table tr:first-child td {
+    background: #f1f5f9;
+    font-weight: 600;
+}
+
+.rm-rte .ql-editor table tr:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.rm-rte .ql-editor table td p { margin: 0; }
+
+/* read-only (e.g. cancelled quotation) */
+.rm-rte-readonly .ql-toolbar { display: none !important; }
+.rm-rte-readonly .ql-container.ql-snow { border-radius: 8px; }
+.rm-rte .rm-rte-readonly .ql-editor { background: #f8fafc; cursor: default; }
+
+@media (max-width: 640px) {
+    .rm-rte .ql-toolbar.ql-snow .ql-formats { margin-right: 4px; }
+    .rm-rte .ql-editor { min-height: 140px; max-height: 260px; }
+}
+
+/* =========================================================
+   COF – item description button (items table, beside Margin)
+   ========================================================= */
+.cofv3-desc-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 7px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    border: 1px dashed #c3c9de;
+    background: #ffffff;
+    color: #9aa1bd;
+    transition: background .15s, color .15s, border-color .15s;
+}
+
+.cofv3-desc-btn:hover {
+    border-color: #2f4de0;
+    color: #2f4de0;
+    background: #eef2ff;
+}
+
+.cofv3-desc-btn.has {
+    border: 1px solid #bbf7d0;
+    background: #f0fdf4;
+    color: #16a34a;
+}
+
+.cofv3-desc-btn.has:hover {
+    border-color: #16a34a;
+    background: #dcfce7;
+}
+
+/* one more column in the items grid */
+.cofv3-det-items-grid {
+    min-width: 760px;
+}
+
+[data-route^="cof-list-v3"] .cofv3-container[data-win-mode="tablet"] .cofv3-det-items-grid,
+[data-route^="cof-list-v3"] .cofv3-win-tablet .cofv3-det-items-grid {
+    min-width: 760px !important;
+}
+
+@media (max-width: 900px) {
+    .cofv3-det-items-grid {
+        min-width: 760px !important;
+    }
+}
+
+/* =========================================================
+   COF – item description modal
+   ========================================================= */
+.cofv3-desc-ov {
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+    background: rgba(22, 26, 51, .45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.cofv3-desc-dlg {
+    width: 680px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 40px);
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 24px 60px rgba(22, 26, 51, .25);
+}
+
+.cofv3-desc-dlg .hd {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px 20px;
+    background: #f0fdf4;
+    border-bottom: 1px solid #dcfce7;
+    border-radius: 16px 16px 0 0;
+}
+
+.cofv3-desc-dlg .ico {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #16a34a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.cofv3-desc-dlg .ttl {
+    font-family: Syne, sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: #15803d;
+}
+
+.cofv3-desc-dlg .nm {
+    font-size: 13px;
+    color: #2a3050;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cofv3-desc-dlg .x {
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: #8a90ad;
+    font-size: 20px;
+    padding: 0;
+    cursor: pointer;
+}
+
+.cofv3-desc-dlg .x:hover {
+    background: #ffffff;
+}
+
+.cofv3-desc-dlg .bd {
+    padding: 16px 20px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.cofv3-desc-dlg .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .6px;
+    color: #8a90ad;
+    margin-bottom: 8px;
+}
+
+.cofv3-desc-dlg .lbl span {
+    font-weight: 500;
+    letter-spacing: 0;
+}
+
+.cofv3-desc-dlg .rm-rte {
+    border-color: #bbf7d0;
+    box-shadow: 0 0 0 3px rgba(22, 163, 74, .08);
+}
+
+.cofv3-desc-dlg .meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+}
+
+.cofv3-desc-dlg .reset {
+    border: none;
+    background: transparent;
+    padding: 0;
+    color: #2f4de0;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.cofv3-desc-dlg .cnt {
+    font-size: 11px;
+    color: #9aa1bd;
+}
+
+.cofv3-desc-dlg .ft {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid #eef1fb;
+    background: #fbfcff;
+    border-radius: 0 0 16px 16px;
+}
+
+.cofv3-desc-dlg .ft button {
+    height: 38px;
+    padding: 0 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.cofv3-desc-dlg .ft .c {
+    border: 1px solid #cfd5ec;
+    background: #ffffff;
+    color: #2a3050;
+}
+
+.cofv3-desc-dlg .ft .s {
+    border: none;
+    background: #16a34a;
+    color: #ffffff;
+}
+
+.cofv3-desc-dlg .ft .s:disabled {
+    opacity: .6;
+    cursor: default;
+}

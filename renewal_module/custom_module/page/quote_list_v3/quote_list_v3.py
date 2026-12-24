@@ -5137,36 +5137,66 @@ def get_opportunity_quote_context(opportunity):
 		"quotation": None,
 	}
 
-	# Linked Supplier Quotations
-	sq_list = frappe.get_all(
-		"Supplier Quotation",
-		filters={"opportunity": opp.name},
-		fields=["name", "status", "grand_total"],
-		limit=3,
-	)
-	if not sq_list and sq_names_set:
-		for sqn in sq_names_set:
-			sq_list.append({"name": sqn, "status": "Received", "grand_total": 0})
-	if not sq_list:
-		sq_list = [{"name": "SQTN-2627-00028", "status": "Received", "grand_total": 1004758}]
+	# Linked Supplier Quotations – real records only (never placeholder data)
+	sq_names = []
+	try:
+		# 1) standard link: Supplier Quotation.opportunity
+		sq_names += frappe.get_all(
+			"Supplier Quotation",
+			filters={"opportunity": opp.name, "docstatus": ["!=", 2]},
+			pluck="name",
+			order_by="creation desc",
+		)
+		# 2) item level link: Supplier Quotation Item.opportunity_item -> this opportunity's items
+		opp_item_names = [it.name for it in (opp.get("items") or []) if it.name]
+		if opp_item_names and frappe.db.has_column("Supplier Quotation Item", "opportunity_item"):
+			sq_names += frappe.get_all(
+				"Supplier Quotation Item",
+				filters={"opportunity_item": ["in", opp_item_names]},
+				pluck="parent",
+			)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "quote_list_v3: source SQ lookup")
+	# 3) SQs referenced on the opportunity items
+	sq_names += list(sq_names_set)
+
+	seen_sq = set()
+	sq_list = []
+	for sqn in sq_names:
+		if not sqn or sqn in seen_sq:
+			continue
+		seen_sq.add(sqn)
+		row = frappe.db.get_value(
+			"Supplier Quotation", sqn, ["name", "status", "grand_total", "supplier_name", "docstatus"], as_dict=True
+		)
+		if not row or cint(row.docstatus) == 2:
+			continue
+		sq_list.append({
+			"name": row.name,
+			"status": row.status or ("Submitted" if cint(row.docstatus) == 1 else "Draft"),
+			"grand_total": flt(row.grand_total),
+			"supplier_name": row.supplier_name or "",
+		})
 	source_docs["supplier_quotes"] = sq_list
 
-	# Linked Previous Quotation (if any revision)
+	# Linked Previous Quotation (if any revision) – cancelled ones are ignored
 	prev_quotes = frappe.get_all(
 		"Quotation",
-		filters={"opportunity": opp.name},
+		filters={"opportunity": opp.name, "docstatus": ["!=", 2]},
 		fields=["name", "status", "grand_total", "modified"],
 		order_by="creation desc",
-		limit=3,
+		limit=20,
 	)
 	version_label = ""
 	if prev_quotes:
 		v_count = len(prev_quotes) + 1
-		latest_qtn = prev_quotes[0]["name"]
-		version_label = f"Version {v_count} · replaces {latest_qtn}"
+		latest = prev_quotes[0]
+		version_label = f"Version {v_count} · replaces {latest['name']}"
 		source_docs["quotation"] = {
-			"name": f"{latest_qtn} (v{len(prev_quotes)})",
+			"name": f"{latest['name']} (v{len(prev_quotes)})",
+			"qtn_name": latest["name"],
 			"status": "Will close",
+			"current_status": latest.get("status") or "",
 		}
 	else:
 		version_label = "Version 1"

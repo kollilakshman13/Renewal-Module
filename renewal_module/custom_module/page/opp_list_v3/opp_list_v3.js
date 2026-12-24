@@ -62,6 +62,53 @@ function ensureopplistv3Assets() {
 	}
 }
 
+// Plain text (with newlines) -> HTML the Quill editor keeps line breaks for.
+function olv3ToEditorHtml(str) {
+	if (!str) return '';
+	const s = String(str);
+	if (/<[a-z][\s\S]*>/i.test(s)) return s; // already HTML
+	return s.split(/\n/).map(l => `<p>${frappe.utils.escape_html(l) || '<br>'}</p>`).join('');
+}
+
+// Mounts Frappe's Text Editor (Quill, with table support) into $parent.
+// Returns { control, get(), set(html), text() }.
+function olv3MountDescEditor($parent, value, onChange) {
+	$parent.empty();
+	const control = frappe.ui.form.make_control({
+		parent: $parent[0],
+		df: {
+			fieldtype: "Text Editor",
+			fieldname: "olv3_item_description",
+			placeholder: __("Item description…"),
+			get_toolbar_options: () => [
+				[{ header: [1, 2, 3, false] }],
+				["bold", "italic", "underline", "strike"],
+				[{ color: [] }, { background: [] }],
+				[{ list: "ordered" }, { list: "bullet" }],
+				[{ align: [] }],
+				[{ indent: "-1" }, { indent: "+1" }],
+				["blockquote", "link"],
+				[{ table: ["insert-table", "insert-row-above", "insert-row-below", "insert-column-right", "insert-column-left", "delete-row", "delete-column", "delete-table"] }],
+				["clean"],
+			],
+		},
+		only_input: true,
+		render_input: true,
+	});
+	control.set_value(olv3ToEditorHtml(value));
+	const text = () => (control.quill ? control.quill.getText().replace(/\n$/, '') : htmlToPlain(control.get_value()));
+	const get = () => {
+		const html = (control.quill ? control.get_input_value() : control.get_value()) || '';
+		// an empty editor still returns "<p><br></p>" – store it as blank
+		if (!text().trim() && !/<(table|img)\b/i.test(html)) return '';
+		return html;
+	};
+	if (control.quill && onChange) {
+		control.quill.on("text-change", () => onChange(get(), text()));
+	}
+	return { control, get, text, set: (html) => control.set_value(olv3ToEditorHtml(html)) };
+}
+
 function htmlToPlain(str) {
 	if (!str) return '';
 	let t = String(str)
@@ -718,7 +765,7 @@ class opplistv3page {
 		const esc = frappe.utils.escape_html;
 		const BUY_FIELD = OLV3_FIELDS.buy;
 		const items = doc.items || [];
-		const wonItems = items.filter(r => r.sales_stage === "Closed Won" && (r.forecast || "Include") === "Include");
+		const wonItems = items.filter(r => r.sales_stage === "Closed Won" && r.forecast === "Include");
 		const calcVal = wonItems.reduce((t, r) => t + (flt(r.amount) || 0), 0);
 		const value = (doc.opportunity_amount !== undefined && doc.opportunity_amount !== null && !isNaN(doc.opportunity_amount) && doc.opportunity_amount !== "")
 			? flt(doc.opportunity_amount)
@@ -883,7 +930,7 @@ class opplistv3page {
 		const itemsByStage = {};
 		const valueByStage = {};
 		let totalOpenVal = 0;
-		const sumWon = items.filter(r => r.sales_stage === "Closed Won" && (r.forecast || "Include") === "Include");
+		const sumWon = items.filter(r => r.sales_stage === "Closed Won" && r.forecast === "Include");
 		const sumCalc = sumWon.reduce((sum, it) => sum + flt(it.amount || 0), 0);
 		let totalAllVal = (doc.opportunity_amount !== undefined && doc.opportunity_amount !== null && !isNaN(doc.opportunity_amount) && doc.opportunity_amount !== "")
 			? flt(doc.opportunity_amount)
@@ -1420,10 +1467,14 @@ class opplistv3page {
 
 	getDefaultItemStage() {
 		const stages = this.itemStageList || [];
-		if (this.doc && this.doc.sales_stage && stages.includes(this.doc.sales_stage)) {
+		// A new item must not inherit a closed stage from the opportunity –
+		// "Closed Won" would force forecast = Include and lock the selection.
+		const CLOSED = ["Closed Won", "Closed Lost", "Dead"];
+		const open = stages.filter((s) => !CLOSED.includes(s));
+		if (this.doc && this.doc.sales_stage && open.includes(this.doc.sales_stage)) {
 			return this.doc.sales_stage;
 		}
-		return stages[0] || "Initial Analysis";
+		return open[0] || stages.find((s) => !CLOSED.includes(s)) || "Initial Analysis";
 	}
 
 
@@ -1455,7 +1506,7 @@ class opplistv3page {
 			}
 		}
 
-		const inFc = items.filter((r) => (r[F.forecast] || "Include") !== "Exclude");
+		const inFc = items.filter((r) => !r.__olv3_pending && (r[F.forecast] || r.forecast) === "Include"); // blank = not in forecast
 		const revItems = inFc;
 		const revTotal = revItems.reduce((t, r) => t + (r.amount || 0), 0);
 		const total = items.reduce((t, r) => t + (r.amount || 0), 0);
@@ -1607,6 +1658,28 @@ class opplistv3page {
 	}
 
 	async saveDoc() {
+		// Pending (unsaved) item rows have no forecast / expected date yet –
+		// keep them out of the save and put them back afterwards.
+		const all = (this.doc && Array.isArray(this.doc.items)) ? this.doc.items : null;
+		const pending = all ? all.filter((x) => x && x.__olv3_pending) : [];
+		if (!pending.length) return this._saveDocCore();
+		const positions = pending.map((p) => all.indexOf(p));
+		this.doc.items = all.filter((x) => !(x && x.__olv3_pending));
+		try {
+			return await this._saveDocCore();
+		} finally {
+			const items = Array.isArray(this.doc.items) ? this.doc.items.slice() : [];
+			pending.forEach((p, k) => {
+				// a pending row that replaced a saved row: show it in that row's place
+				const at = p.name ? items.findIndex((x) => x && x.name === p.name) : -1;
+				if (at >= 0) items[at] = p;
+				else items.splice(Math.min(positions[k], items.length), 0, p);
+			});
+			this.doc.items = items;
+		}
+	}
+
+	async _saveDocCore() {
 		if (!this.canWrite(this.doc)) {
 			frappe.msgprint(__("You have View/Read-only permission for this Opportunity. Changes cannot be saved."));
 			return this.doc;
@@ -1668,7 +1741,7 @@ class opplistv3page {
 					it.forecast = "Include";
 					it.custom_forecast = "Include";
 				} else if (!it.forecast) {
-					it.forecast = it.custom_forecast || "Include";
+					it.forecast = it.custom_forecast || ""; // blank stays blank (not Include)
 				}
 				if (it.sales_stage === "Closed Won" || it.sales_stage === "Closed Lost") {
 					if (!it.custom_closure_date) {
@@ -1715,7 +1788,7 @@ class opplistv3page {
 			const wonList = [];
 			this.doc.items.forEach(it => {
 				const amt = Number(it.amount) || 0;
-				const fc = it.forecast || "Include";
+				const fc = it.forecast || "";
 				if (it.sales_stage === "Closed Won" && fc === "Include") {
 					wonList.push(amt);
 				}
@@ -2562,8 +2635,10 @@ class opplistv3page {
 				h += chip(`Ends ${frappe.datetime.str_to_user(r[F.renEnd])} · ${d}d`, d <= 30 ? "#ffe4e6" : d <= 60 ? "#fff1d6" : "#e3f7ee", d <= 30 ? "#be123c" : d <= 60 ? "#92400e" : "#065f46");
 			}
 		}
-		const fc = r[F.forecast] || "Include";
-		h += chip(fc, fc === "Exclude" ? "#f1f3f9" : "#d9f7ea", fc === "Exclude" ? "#6b7190" : "#065f46");
+		// no default: an item without a chosen forecast shows "Forecast pending"
+		const fc = r[F.forecast] || r.forecast || "";
+		if (!fc) h += chip("Forecast pending", "#fff1d6", "#92400e");
+		else h += chip(fc, fc === "Exclude" ? "#f1f3f9" : "#d9f7ea", fc === "Exclude" ? "#6b7190" : "#065f46");
 		if (r[F.orc] || r.orc) {
 			const ct = r[F.orcType] || r.commission_type || "Unit Rate";
 			const rawVal = r[F.orcValue] !== undefined && r[F.orcValue] !== null ? r[F.orcValue] : (r.rate_value !== undefined && r.rate_value !== null ? r.rate_value : 0);
@@ -2653,8 +2728,38 @@ class opplistv3page {
 				}
 			}
 
+			const isPending = !!r.__olv3_pending;
+			if (isPending && !editing) {
+				const pFc = r[F.forecast] || r.forecast || "";
+				const isWon = stage === "Closed Won";
+				expCellHtml = `<input class="olv3-ei olv3-pend-exp" type="date" name="pexp" title="${__("Expected date")}" value="${esc(expDateRaw || "")}" style="width:100%;max-width:118px;padding:0 3px;font-size:11px;height:26px;${expDateRaw ? "" : "border-color:#f59e0b;background:#fffbeb;"}">`;
+				const pStages = [...(itemStages || [])];
+				if (stage && !pStages.includes(stage)) pStages.push(stage);
+				const pStageOpts = pStages.map((sv) => `<option ${sv === stage ? "selected" : ""}>${esc(sv)}</option>`).join("");
+				var pendingStrip = `<div class="olv3-pend-strip">
+					<span class="olv3-pend-tag">● ${__("New item · not saved")}</span>
+					<label>${__("Stage")} <span class="rq">*</span>
+						<select class="olv3-ei olv3-pend-stage" name="pstage" title="${__("Sales stage")}">${pStageOpts}</select>
+					</label>
+					<label>${__("Forecast")} <span class="rq">*</span>
+						<select class="olv3-ei" name="pfc" title="${isWon ? __("Closed Won items are always included in forecast") : __("Forecast")}" ${isWon ? "disabled" : ""} style="${pFc ? "" : "border-color:#f59e0b;background:#fffbeb;"}">
+							<option value="" ${!pFc ? "selected" : ""}>${__("Select…")}</option>
+							<option ${pFc === "Include" ? "selected" : ""}>Include</option>
+							<option ${pFc === "Exclude" ? "selected" : ""}>Exclude</option>
+						</select>
+					</label>
+					<span class="olv3-pend-hint">${__("Expected date")} <span class="rq">*</span> ${__("in the row")} ↑</span>
+					<span class="btns">
+						<button type="button" class="olv3-pend-del" data-act="pend-del">${__("Remove")}</button>
+						<button type="button" class="olv3-pend-save" data-act="pend-save">${__("Save item")}</button>
+					</span>
+				</div>`;
+			} else {
+				var pendingStrip = "";
+			}
+
 			if (!editing) {
-				return `<div class="olv3-irow" data-i="${i}" draggable="${canReorder ? 'true' : 'false'}"><div class="olv3-igrid">
+				return `<div class="olv3-irow ${isPending ? "olv3-pending" : ""}" data-i="${i}" draggable="${canReorder && !isPending ? 'true' : 'false'}"><div class="olv3-igrid">
 					<span class="n olv3-icell-num" style="display:inline-flex;align-items:center;gap:3px;">
 						${canReorder ? `<span class="olv3-drag-handle" title="Drag row to reorder" style="cursor:grab;display:inline-flex;align-items:center;justify-content:center;color:#94a3b8;user-select:none;margin-right:2px;">${GRIP}</span>` : ""}
 						<span class="olv3-row-idx">${i + 1}</span>
@@ -2669,9 +2774,9 @@ class opplistv3page {
 					<span class="olv3-acts">
 						${canWrite ? `<button type="button" class="olv3-ib edit" title="Edit" aria-label="Edit" data-act="edit">${PEN}</button>` : ""}
 						<button type="button" class="olv3-ib desc ${plain(r.description) ? "has" : ""}" title="Description" aria-label="Description" data-act="desc">${DOC}</button>
-						${canWrite ? `<button type="button" class="olv3-ib del" title="Remove" aria-label="Remove" data-act="del">${BIN}</button>` : ""}
+						${canWrite ? `<button type="button" class="olv3-ib del" title="Remove" aria-label="Remove" data-act="${isPending ? "pend-del" : "del"}">${BIN}</button>` : ""}
 					</span>
-				</div></div>`;
+				</div>${pendingStrip}</div>`;
 			}
 
 			const orcOn = Boolean(r[F.orc] || r.orc);
@@ -2681,7 +2786,7 @@ class opplistv3page {
 			const availableStages = [...(itemStages || [])];
 			if (stage && !availableStages.includes(stage)) availableStages.push(stage);
 			const stageOpts = availableStages.map((s) => `<option ${s === stage ? "selected" : ""}>${esc(s)}</option>`).join("");
-			const fc = r[F.forecast] || "Include";
+			const fc = r[F.forecast] || r.forecast || ""; // no default – user selects
 			return `<div class="olv3-irow editing" data-i="${i}"><div class="olv3-igrid">
 					<span class="n olv3-icell-num">${i + 1}</span>${prod}
 					<span class="r olv3-icell-qty" data-label="Qty"><input class="olv3-ei num" type="number" name="qty" placeholder="Qty" title="Qty" value="${r.qty || 0}"></span>
@@ -2690,12 +2795,12 @@ class opplistv3page {
 					<span class="r olv3-icell-buy" data-label="Buy Price"><input class="olv3-ei num" type="number" name="buy" placeholder="Buy price" title="Buy price" value="${buy || ""}"></span>
 					${mgCell}
 					<span class="c olv3-icell-stage" data-label="Stage"><select class="olv3-ei" name="stage" title="Sales stage" style="padding:0 4px">${stageOpts}</select></span>
-					<span class="c olv3-icell-exp" data-label="Expected Date"><input class="olv3-ei" type="date" name="exp" title="Expected date" value="${expDateRaw || frappe.datetime.add_days(frappe.datetime.get_today(), 15)}" style="width:100%;max-width:115px;padding:0 3px;font-size:11px;height:26px"></span>
+					<span class="c olv3-icell-exp" data-label="Expected Date"><input class="olv3-ei" type="date" name="exp" title="Expected date" value="${expDateRaw || ""}" style="width:100%;max-width:115px;padding:0 3px;font-size:11px;height:26px;${expDateRaw ? "" : "border-color:#f59e0b;background:#fffbeb;"}"></span>
 					<span class="olv3-acts"></span>
 				</div>
 				<div class="olv3-ectl">
-					<select class="olv3-ei" name="forecast" title="Forecast" style="width:96px;padding:0 4px">
-						<option ${fc === "Include" ? "selected" : ""}>Include</option><option ${fc === "Exclude" ? "selected" : ""}>Exclude</option>
+					<select class="olv3-ei" name="forecast" title="Forecast" style="width:96px;padding:0 4px;${fc ? "" : "border-color:#f59e0b;background:#fffbeb;"}">
+						<option value="" ${!fc ? "selected" : ""}>Select…</option><option ${fc === "Include" ? "selected" : ""}>Include</option><option ${fc === "Exclude" ? "selected" : ""}>Exclude</option>
 					</select>
 					<span class="olv3-orc ${orcOn ? "on" : ""}">
 						<button class="olv3-tgl" data-act="orc" title="Toggle ORC"><span></span></button>
@@ -2841,6 +2946,45 @@ class opplistv3page {
 			}
 		});
 
+		// ---- pending rows: remember inline forecast / expected date
+		$box.off("change.olv3pend").on("change.olv3pend", '[name="pfc"], [name="pexp"], [name="pstage"]', (e) => {
+			const $el = $(e.currentTarget);
+			const pr = this.doc.items[+$el.closest(".olv3-irow").data("i")];
+			if (!pr || !pr.__olv3_pending) return;
+			const val = $el.val() || "";
+			if ($el.attr("name") === "pstage") {
+				// keep typed values, then redraw the row (stage pill, forecast lock)
+				const $r = $el.closest(".olv3-irow");
+				const curExp = $r.find('[name="pexp"]').val();
+				if (curExp !== undefined) { pr.expected_date = curExp; pr[F.expDate] = curExp; }
+				pr.sales_stage = val;
+				pr[F.stage] = val;
+				if (val === "Closed Won") {
+					if (!pr.__olv3_fcForced && (pr.forecast || pr[F.forecast])) pr.__olv3_prevFc = pr.forecast || pr[F.forecast];
+					pr.forecast = "Include"; pr[F.forecast] = "Include";
+					pr.__olv3_fcForced = 1;
+				} else if (pr.__olv3_fcForced) {
+					// leaving Closed Won: give back what the user had chosen (or blank)
+					const back = pr.__olv3_prevFc || "";
+					pr.forecast = back; pr[F.forecast] = back;
+					delete pr.__olv3_fcForced; delete pr.__olv3_prevFc;
+				}
+				this.renderItems(this.doc);
+				return;
+			}
+			if ($el.attr("name") === "pfc") { pr.forecast = val; pr[F.forecast] = val; }
+			else { pr.expected_date = val; pr[F.expDate] = val; }
+			$el.css(val ? { "border-color": "", background: "" } : { "border-color": "#f59e0b", background: "#fffbeb" });
+			if ($el.attr("name") === "pfc") {
+				// refresh the row so the forecast chip shows the chosen value
+				const $chips = $el.closest(".olv3-irow").find(".olv3-chips");
+				if ($chips.length) {
+					const best = $chips.find(".olv3-chip").first().text() === "SQ received" ? $chips.find(".olv3-chip").first()[0].outerHTML : "";
+					$chips.html(best + this.itemChips(pr));
+				}
+			}
+		});
+
 		// ---- events
 		$box.off("click.olv3").on("click.olv3", "[data-act]", async (e) => {
 			e.preventDefault();
@@ -2848,6 +2992,61 @@ class opplistv3page {
 			const $row = $(e.currentTarget).closest(".olv3-irow");
 			const i = +$row.data("i");
 			if (act === "request-price-btn") { this.startCreate("sq"); return; }
+			if (act === "pend-del") {
+				const pr = this.doc.items[i];
+				if (pr && pr.__olv3_pending) {
+					this.doc.items.splice(i, 1);
+					this.rerender();
+					frappe.show_alert({ message: __("New item removed"), indicator: "blue" });
+				}
+				return;
+			}
+			if (act === "pend-save") {
+				const pr = this.doc.items[i];
+				if (!pr) return;
+				const pExp = $row.find('[name="pexp"]').val() || pr.expected_date || "";
+				const pStage = $row.find('[name="pstage"]').val() || pr[F.stage] || pr.sales_stage || this.getDefaultItemStage();
+				const isWon = pStage === "Closed Won";
+				const pFc = isWon ? "Include" : ($row.find('[name="pfc"]').val() || pr.forecast || "");
+				if (!pFc || !pExp) {
+					frappe.show_alert({ message: __("Please select {0}", [[!pFc && __("Forecast"), !pExp && __("Expected date")].filter(Boolean).join(" & ")]), indicator: "orange" });
+					const $bad = !pFc ? $row.find('[name="pfc"]') : $row.find('[name="pexp"]');
+					$bad.css({ "border-color": "#ef4444", background: "#fef2f2" }).trigger("focus");
+					return;
+				}
+				if (pStage === "Closed Lost" && !this.doc.opp_lost_reason) {
+					const reason = await new Promise((resolve) => {
+						let got = null;
+						const d = new frappe.ui.Dialog({
+							title: __("Enter details"),
+							fields: [{ label: __("Lost Reason"), fieldname: "lost_reason", fieldtype: "Data", reqd: 1 }],
+							primary_action_label: __("Submit"),
+							primary_action: (values) => { got = values.lost_reason; d.hide(); },
+						});
+						d.onhide = () => resolve(got);
+						d.show();
+					});
+					if (!reason) return; // stay unsaved until a lost reason is given
+					this.doc.opp_lost_reason = reason;
+				}
+				pr.sales_stage = pStage; pr[F.stage] = pStage;
+				if (pStage === "Closed Won" || pStage === "Closed Lost") {
+					pr.custom_closure_date = pr.custom_closure_date || frappe.datetime.get_today();
+				}
+				pr.forecast = pFc; pr[F.forecast] = pFc;
+				pr.expected_date = pExp; pr[F.expDate] = pExp;
+				delete pr.__olv3_pending; delete pr.__olv3_fcForced; delete pr.__olv3_prevFc;
+				const $btn = $(e.currentTarget).prop("disabled", true).text(__("Saving…"));
+				try {
+					await this.saveDoc();
+					this.rerender();
+					frappe.show_alert({ message: __("Item saved"), indicator: "green" });
+				} catch (err) {
+					pr.__olv3_pending = 1;
+					$btn.prop("disabled", false).text(__("Save item"));
+				}
+				return;
+			}
 			if (act === "upgrade") { this.openPicker("Upgrade", i); return; }
 			if (act === "edit") {
 				this.editIdx = i;
@@ -2882,7 +3081,18 @@ class opplistv3page {
 			}
 			if (act === "save") {
 				const v = (n) => $row.find(`[name="${n}"]`).val();
+				// forecast & expected date must be chosen by the user (no auto-fill)
+				const needFc = v("stage") !== "Closed Won" && !v("forecast");
+				const needExp = !v("exp");
+				if (needFc || needExp) {
+					frappe.show_alert({ message: __("Please select {0}", [[needFc && __("Forecast"), needExp && __("Expected date")].filter(Boolean).join(" & ")]), indicator: "orange" });
+					if (needFc) $row.find('[name="forecast"]').css({ "border-color": "#ef4444", background: "#fef2f2" }).trigger("focus");
+					else $row.find('[name="exp"]').css({ "border-color": "#ef4444", background: "#fef2f2" }).trigger("focus");
+					return;
+				}
 				const r = this.doc.items[i];
+				const wasPending = !!r.__olv3_pending;
+				delete r.__olv3_pending; delete r.__olv3_fcForced; delete r.__olv3_prevFc;
 				const conv = Number(this.doc.conversion_rate) || 1;
 				r.qty = flt(v("qty")) || 1;
 				r.rate = flt(v("rate"));
@@ -2936,8 +3146,8 @@ class opplistv3page {
 					} catch(e) {}
 				}
 				const prevDate = String(this._editing_item_prev_date || r.expected_date || "").trim();
-				const ed = String(v("exp") || r.expected_date || frappe.datetime.add_days(frappe.datetime.get_today(), 15)).trim();
-				const dateChanged = Boolean(prevDate && ed && prevDate !== ed);
+				const ed = String(v("exp") || r.expected_date || "").trim();
+				const dateChanged = !wasPending && Boolean(prevDate && ed && prevDate !== ed);
 
 				let dateReasonData = null;
 				if (dateChanged) {
@@ -3267,19 +3477,13 @@ class opplistv3page {
 					</div>
 					<div class="bd">
 						<div class="lbl">DESCRIPTION <span>· carried to the quotation, SO and invoice</span></div>
-						<div class="ed">
-							<div class="tb">
-								<button data-cmd="bold" title="Bold"><b>B</b></button>
-								<button data-cmd="italic" title="Italic"><i style="font-weight:600">I</i></button>
-								<button data-cmd="underline" title="Underline"><u style="font-weight:600">U</u></button>
-								<span class="sep"></span>
-								<button data-cmd="insertUnorderedList" title="Bullet list"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M5 6v.01M5 12v.01M5 18v.01"></path></svg></button>
-								<button data-cmd="insertOrderedList" title="Numbered list"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6h9M11 12h9M12 18h8M4 16a2 2 0 1 1 4 0c0 .6-.5 1-1 1.5l-3 2.5h4M6 10v-6l-2 2"></path></svg></button>
-								<span class="cnt"></span>
-							</div>
-							<div class="area" contenteditable="true"></div>
+						<div class="ed olv3-rte">
+							<div class="olv3-desc-editor"></div>
 						</div>
-						<button class="reset" data-act="reset">Reset to item master description</button>
+						<div style="display:flex;justify-content:space-between;align-items:center">
+							<button class="reset" data-act="reset">Reset to item master description</button>
+							<span class="cnt" style="margin-top:10px;font-size:11px;color:#9aa1bd"></span>
+						</div>
 					</div>
 					<div class="ft">
 						<button class="c" data-act="close">Cancel</button>
@@ -3288,29 +3492,24 @@ class opplistv3page {
 				</div>
 			</div>`).appendTo("body");
 
-		const $area = $ov.find(".area").html(r.description || "");
-		const count = () => $ov.find(".cnt").text($area.text().length + " characters");
-		count();
-		$area.on("input", count).trigger("focus");
+		const setCount = (txt) => $ov.find(".cnt").text(txt.length + " characters");
+		const editor = olv3MountDescEditor($ov.find(".olv3-desc-editor"), r.description || "", (html, txt) => setCount(txt));
+		setCount(editor.text());
+		setTimeout(() => editor.control.quill && editor.control.quill.focus(), 50);
 
 		const close = () => { $ov.remove(); $(document).off("keydown.olv3desc"); };
 		$(document).on("keydown.olv3desc", (e) => { if (e.key === "Escape") close(); });
 		$ov.on("mousedown", (e) => { if (e.target === $ov[0]) close(); });
-		$ov.find(".tb [data-cmd]").on("mousedown", (e) => {
-			e.preventDefault(); // keep the text selection
-			document.execCommand($(e.currentTarget).data("cmd"), false, null);
-			count();
-		});
 		$ov.on("click", "[data-act]", async (e) => {
 			const act = $(e.currentTarget).data("act");
 			if (act === "close") close();
 			if (act === "reset") {
 				const res = await frappe.db.get_value("Item", r.item_code, "description");
-				$area.html((res.message && res.message.description) || r.item_name || "");
-				count();
+				editor.set((res.message && res.message.description) || r.item_name || "");
+				setCount(editor.text());
 			}
 			if (act === "save") {
-				this.doc.items[i].description = $area.html();
+				this.doc.items[i].description = editor.get();
 				close();
 				await this.saveDoc();
 				this.rerender();
@@ -3318,6 +3517,52 @@ class opplistv3page {
 		});
 	}
 
+
+	/**
+	 * New items get NO auto-filled forecast / expected date. They stay as
+	 * unsaved "pending" rows in the items table until the user picks both
+	 * inline (Expected date cell + Forecast select) and clicks Save.
+	 * A replaced row keeps the previous row's values when it had them.
+	 */
+	markPendingFcExp(row, prevRow) {
+		if (!row) return row;
+		const F = OLV3_FIELDS;
+		const pFc = prevRow ? (prevRow[F.forecast] || prevRow.forecast || "") : "";
+		const pExp = prevRow ? (prevRow[F.expDate] || prevRow.expected_date || "") : "";
+		const stg = row[F.stage] || row.sales_stage;
+		const fc = stg === "Closed Won" ? "Include" : pFc;
+		row.forecast = fc;
+		row[F.forecast] = fc;
+		row.expected_date = pExp;
+		row[F.expDate] = pExp;
+		if (!fc || !pExp) row.__olv3_pending = 1;
+		else delete row.__olv3_pending;
+		return row;
+	}
+
+	hasPendingItems() {
+		return (this.doc && Array.isArray(this.doc.items) ? this.doc.items : []).some((x) => x && x.__olv3_pending);
+	}
+
+	async afterItemsAdded() {
+		if (this.hasPendingItems()) {
+			this.editIdx = null;
+			this.rerender();
+			const n = this.doc.items.filter((x) => x && x.__olv3_pending).length;
+			frappe.show_alert({ message: n === 1 ? __("Select forecast & expected date on the new item, then Save") : __("Select forecast & expected date on the {0} new items, then Save", [n]), indicator: "orange" }, 6);
+			setTimeout(() => {
+				const el = document.querySelector(".olv3-irow.olv3-pending");
+				if (el) {
+					el.scrollIntoView({ behavior: "smooth", block: "center" });
+					const inp = el.querySelector('[name="pfc"]') || el.querySelector('[name="pexp"]');
+					if (inp) inp.focus();
+				}
+			}, 80);
+			return;
+		}
+		await this.saveDoc();
+		this.rerender();
+	}
 
 	addTypes() {
 		return {
@@ -3658,7 +3903,10 @@ class opplistv3page {
 				return;
 			}
 
-			if (Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx] && codes.length === 1) {
+			const isRepl = Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx] && codes.length === 1;
+			const prevRow = isRepl ? Object.assign({}, this.doc.items[replaceIdx]) : null;
+			const fcFrom = this.doc.items.length;
+			if (isRepl) {
 				const c = cat.find((x) => x.name === codes[0]);
 				const rate = Number(c.rate) || 0;
 				const qty = Number(this.doc.items[replaceIdx].qty) || 1;
@@ -3701,9 +3949,10 @@ class opplistv3page {
 					});
 				});
 			}
+			if (isRepl) this.markPendingFcExp(this.doc.items[replaceIdx], prevRow);
+			else this.doc.items.slice(fcFrom).forEach((row) => this.markPendingFcExp(row));
 			close();
-			await this.saveDoc();
-			this.rerender();
+			await this.afterItemsAdded();
 		});
 	}
 
@@ -3866,7 +4115,10 @@ class opplistv3page {
 				return;
 			}
 
-			if (Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx] && idx.length === 1) {
+			const isRepl = Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx] && idx.length === 1;
+			const prevRow = isRepl ? Object.assign({}, this.doc.items[replaceIdx]) : null;
+			const fcFrom = this.doc.items.length;
+			if (isRepl) {
 				const r = rows[idx[0]];
 				const qty = type === "Additional" ? 1 : (Number(r.qty) || 1);
 				const rate = Number(r.rate) || 0;
@@ -3922,9 +4174,10 @@ class opplistv3page {
 					this.doc.items.push(row);
 				});
 			}
+			if (isRepl) this.markPendingFcExp(this.doc.items[replaceIdx], prevRow);
+			else this.doc.items.slice(fcFrom).forEach((row) => this.markPendingFcExp(row));
 			close();
-			await this.saveDoc();
-			this.rerender();
+			await this.afterItemsAdded();
 		});
 	}
 
@@ -4270,7 +4523,10 @@ class opplistv3page {
 				return;
 			}
 
-			if (Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx]) {
+			const isUpRepl = Number.isFinite(replaceIdx) && this.doc && this.doc.items && this.doc.items[replaceIdx];
+			this.markPendingFcExp(row, isUpRepl ? this.doc.items[replaceIdx] : null);
+
+			if (isUpRepl) {
 				if (this.doc.items[replaceIdx].name) row.name = this.doc.items[replaceIdx].name;
 				this.doc.items[replaceIdx] = row;
 			} else {
@@ -4278,6 +4534,10 @@ class opplistv3page {
 			}
 
 			close();
+			if (row.__olv3_pending) {
+				await this.afterItemsAdded();
+				return;
+			}
 			await this.saveDoc();
 			this.rerender();
 			frappe.show_alert({
@@ -10335,7 +10595,7 @@ class opplistv3page {
 
 		// Foot hint text
 		const footHints = {
-			1: 'Required: customer and at least 1 contacts (one is primary)',
+			1: 'Required: customer and at least 1 contact (primary)',
 			2: 'Required: subject',
 			3: 'Items are optional · forecast and expected date are required for each item',
 			4: 'Defaults are filled from the customer team',
@@ -11033,6 +11293,31 @@ class opplistv3page {
 				</span>
 			</div>
 
+			${!ed && (!it.fc || !it.exp) ? (() => {
+				const stList = (S.itemStagesList && S.itemStagesList.length ? S.itemStagesList : ['Initial Analysis', 'POC/Demos/Webinar/Session', 'Proposal', 'Negotiation', 'Order Committed', 'Closed Won', 'Closed Lost', 'Dead']).slice();
+				if (curStage && !stList.includes(curStage)) stList.push(curStage);
+				const isWonL = curStage === 'Closed Won';
+				const fcList = (S.forecastList && S.forecastList.length ? S.forecastList : ['Include', 'Exclude']);
+				return `
+			<div class="ow-inl-strip" data-key="${esc(it.key)}">
+				<span class="ow-inl-tag">● ${__("Set before continuing")}</span>
+				<label>${__("Stage")} <span class="rq">*</span>
+					<select class="ei ow-inl-stage" data-key="${esc(it.key)}" title="${__("Sales stage")}">
+						${stList.map(o => `<option value="${esc(o)}" ${curStage === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+					</select>
+				</label>
+				<label>${__("Forecast")} <span class="rq">*</span>
+					<select class="ei ow-inl-fc ${it.fc ? '' : 'need'}" data-key="${esc(it.key)}" ${isWonL ? 'disabled' : ''} title="${isWonL ? __("Closed Won items are always included in forecast") : __("Forecast")}">
+						<option value="" ${!it.fc ? 'selected' : ''}>${__("Select…")}</option>
+						${fcList.map(o => `<option value="${esc(o)}" ${it.fc === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+					</select>
+				</label>
+				<label>${__("Expected date")} <span class="rq">*</span>
+					<input class="ei ow-inl-exp ${it.exp ? '' : 'need'}" type="date" data-key="${esc(it.key)}" value="${esc(it.exp || '')}">
+				</label>
+			</div>`;
+			})() : ''}
+
 			${ed ? `
 			<div class="ow-item-edit-drawer" style="display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 0 52px 10px 64px">
 				<span style="font-size: 10.5px; font-weight: 600; color: #6b7190">Forecast <span style="color: #be123c">*</span></span>
@@ -11574,7 +11859,7 @@ class opplistv3page {
 
 		const PAL = [['#fff1f2', '#c81e3a'], ['#e0f2fe', '#0369a1'], ['#eef2ff', '#3730a3'], ['#ecfdf5', '#047857']];
 		const bc = PAL[0];
-		const dCount = (S.descDraft || '').length;
+		const dCount = htmlToPlain(S.descDraft || '').length;
 
 		return `
 		<div class="ow-modal-overlay" data-act="close-modal-backdrop">
@@ -11597,12 +11882,12 @@ class opplistv3page {
 					<div style="font-size: 11px; font-weight: 700; letter-spacing: 0.6px; color: #8a90ad; margin-bottom: 8px">
 						DESCRIPTION <span style="font-weight: 500; letter-spacing: 0">· carried to the quotation and order</span>
 					</div>
-					<div style="border: 1px solid #bbf7d0; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 3px rgba(22,163,74,0.08)">
-						<textarea class="ow-desc-textarea" aria-label="Item description" style="display: block; width: 100%; box-sizing: border-box; height: 160px; border: none; padding: 12px 14px; font-size: 13px; line-height: 1.6; color: #161a33; resize: vertical; outline: none">${esc(S.descDraft || '')}</textarea>
+					<div class="olv3-rte" style="border: 1px solid #bbf7d0; border-radius: 10px; box-shadow: 0 0 0 3px rgba(22,163,74,0.08)">
+						<div class="ow-desc-editor" aria-label="Item description"></div>
 					</div>
 					<div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
 						<button data-act="reset-desc-master" style="border: none; background: transparent; padding: 0; color: #2f4de0; font-size: 12px; font-weight: 700">Reset to item master description</button>
-						<span style="font-size: 11px; color: #9aa1bd">${dCount} characters</span>
+						<span class="ow-desc-count" style="font-size: 11px; color: #9aa1bd">${dCount} characters</span>
 					</div>
 				</div>
 
@@ -11967,6 +12252,53 @@ class opplistv3page {
 		});
 		$wrap.find(".ow-ed-fc").on("change", function () { S.eDraft.fc = $(this).val(); });
 		$wrap.find(".ow-ed-exp").on("change", function () { S.eDraft.exp = $(this).val(); });
+
+		// ---- inline Stage / Forecast / Expected date on newly added lines (no ✎ needed)
+		const patchLine = (key, patch) => {
+			S.lines = S.lines.map(x => (x.key === key ? Object.assign({}, x, patch) : x));
+		};
+		$wrap.find(".ow-inl-stage").on("change", function () {
+			const key = $(this).data("key");
+			const it = S.lines.find(x => x.key === key);
+			if (!it) return;
+			const v = $(this).val();
+			// keep a date typed on the same strip
+			const typedExp = $wrap.find(`.ow-inl-exp[data-key="${key}"]`).val();
+			const patch = { stage: v };
+			if (typedExp !== undefined && typedExp !== null) patch.exp = typedExp;
+			if (v === "Closed Won") {
+				if (!it.__fcForced) patch.__prevFc = it.fc || "";
+				patch.fc = "Include";
+				patch.__fcForced = 1;
+			} else if (it.__fcForced) {
+				patch.fc = it.__prevFc || "";
+				patch.__fcForced = 0;
+				patch.__prevFc = "";
+			}
+			patchLine(key, patch);
+			if (v === "Closed Lost" && !S.opp_lost_reason) {
+				const d = new frappe.ui.Dialog({
+					title: __("Enter details"),
+					fields: [{ label: __("Lost Reason"), fieldname: "lost_reason", fieldtype: "Data", reqd: 1 }],
+					primary_action_label: __("Submit"),
+					primary_action(values) {
+						d.hide();
+						S.lost_reason = values.lost_reason;
+						S.opp_lost_reason = values.lost_reason;
+					}
+				});
+				d.show();
+			}
+			me.renderNewFormDOM();
+		});
+		$wrap.find(".ow-inl-fc").on("change", function () {
+			patchLine($(this).data("key"), { fc: $(this).val() || "" });
+			me.renderNewFormDOM();
+		});
+		$wrap.find(".ow-inl-exp").on("change", function () {
+			patchLine($(this).data("key"), { exp: $(this).val() || "" });
+			me.renderNewFormDOM();
+		});
 		$wrap.find(".ow-ed-orc-val").on("input", function () { S.eDraft.orcVal = $(this).val(); });
 		$wrap.find(".ow-ed-orc-type").on("change", function () { S.eDraft.orcType = $(this).val(); });
 		$wrap.find('[data-act="toggle-orc-edit"]').on("click", () => {
@@ -11996,7 +12328,7 @@ class opplistv3page {
 			S.lines = S.lines.map(x => {
 				if (x.key !== key) return x;
 				const stg = d.stage || x.stage;
-				const fc = (stg === "Closed Won") ? "Include" : (d.fc || x.fc || "Include");
+				const fc = (stg === "Closed Won") ? "Include" : (d.fc || x.fc || "");
 				const closureDate = (stg === "Closed Won" || stg === "Closed Lost") ? (x.custom_closure_date || frappe.datetime.get_today()) : null;
 				return Object.assign({}, x, {
 					qty: String(Math.max(1, parseFloat(d.qty) || 1)),
@@ -12032,10 +12364,11 @@ class opplistv3page {
 					try {
 						const res = await frappe.db.get_value("Item", it.code, ["description", "item_name"]);
 						if (res && res.message && res.message.description) {
-							const plainDesc = htmlToPlain(res.message.description);
-							it.description = plainDesc;
-							it.master = plainDesc;
-							it.long = plainDesc;
+							// keep the item master's rich text (tables, lists…)
+							const richDesc = res.message.description;
+							it.description = htmlToPlain(richDesc);
+							it.master = richDesc;
+							it.long = richDesc;
 						}
 					} catch (e) {
 						console.warn("Could not fetch item description:", e);
@@ -12047,9 +12380,16 @@ class opplistv3page {
 			}
 		});
 
-		$wrap.find(".ow-desc-textarea").on("input", function () {
-			S.descDraft = $(this).val();
-		});
+		// Rich text editor (Frappe Text Editor / Quill) for the item description
+		me._newDescEditor = null;
+		const $descEd = $wrap.find(".ow-desc-editor");
+		if ($descEd.length) {
+			me._newDescEditor = olv3MountDescEditor($descEd, S.descDraft || '', (html, txt) => {
+				S.descDraft = html;
+				$wrap.find(".ow-desc-count").text(txt.length + " characters");
+			});
+			setTimeout(() => me._newDescEditor && me._newDescEditor.control.quill && me._newDescEditor.control.quill.focus(), 50);
+		}
 
 		$wrap.find('[data-act="reset-desc-master"]').off("click").on("click", async () => {
 			const it = S.lines.find(x => x.key === S.descKey);
@@ -12058,12 +12398,12 @@ class opplistv3page {
 					try {
 						const res = await frappe.db.get_value("Item", it.code, ["description", "item_name"]);
 						if (res && res.message && res.message.description) {
-							it.master = htmlToPlain(res.message.description);
+							it.master = res.message.description;
 						}
 					} catch (e) { }
 				}
 				S.descDraft = it.master || it.description || '';
-				$wrap.find(".ow-desc-textarea").val(S.descDraft);
+				if (me._newDescEditor) me._newDescEditor.set(S.descDraft);
 			}
 		});
 
@@ -12073,11 +12413,12 @@ class opplistv3page {
 		});
 
 		$wrap.find('[data-act="save-desc-modal"]').off("click").on("click", () => {
+			if (me._newDescEditor) S.descDraft = me._newDescEditor.get();
 			S.lines = S.lines.map(x => {
 				if (x.key !== S.descKey) return x;
 				return Object.assign({}, x, {
 					long: S.descDraft,
-					description: S.descDraft
+					description: htmlToPlain(S.descDraft)
 				});
 			});
 			S.descKey = null;
@@ -12206,7 +12547,6 @@ class opplistv3page {
 			const isUpgrade = (S.addMode === 'Upgrade');
 			const isNew = (S.addMode === 'New');
 			const SHORT = { Firewall: 'Next Gen Firewall', Subscriptions: 'Security subscription', Switching: 'Network switch', 'Cloud services': 'Cloud licence', Accessories: 'Accessory', Support: 'Support contract' };
-			const defExp = (frappe.datetime && frappe.datetime.add_days) ? frappe.datetime.add_days(frappe.datetime.get_today(), 28) : '2026-11-25';
 
 			if (isUpgrade && S.upgradeStep === 2) {
 				const pickedKey = Object.keys(S.picked || {}).find(k => S.picked[k]);
@@ -12223,6 +12563,7 @@ class opplistv3page {
 
 				const ren = S.upgradeRenewal || {};
 				const itemDesc = htmlToPlain(item.desc || item.description || '') || item.name;
+				const itemRich = (item.desc || item.description || '') || item.name;
 				const grpText = SHORT[item.group] || item.group || item.item_group || 'Upgrade';
 				adds.push({
 					key: 'l' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -12232,8 +12573,8 @@ class opplistv3page {
 					name: item.name || item.item_name || '',
 					descr: grpText,
 					description: itemDesc,
-					master: itemDesc,
-					long: itemDesc,
+					master: itemRich,
+					long: itemRich,
 					brand: item.brand || '—',
 					group: item.group || item.item_group || 'General',
 					type: 'Upgrade',
@@ -12241,8 +12582,8 @@ class opplistv3page {
 					qty: String(ren.qty || 1),
 					bp: String(ren.rate || ren.amount || ren.bp || 0),
 					stage: S.stage,
-					fc: 'Include',
-					exp: ren.end || ren.end_date || S.close || defExp,
+					fc: '',   // user must choose forecast
+					exp: '',  // user must choose expected date
 					orc: null
 				});
 
@@ -12267,6 +12608,7 @@ class opplistv3page {
 					if (!item) return;
 
 					const itemDesc = htmlToPlain(item.desc || item.description || '') || item.name;
+					const itemRich = (item.desc || item.description || '') || item.name;
 					const grpText = SHORT[item.group] || item.group || item.item_group || 'General';
 					adds.push({
 						key: 'l' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -12274,8 +12616,8 @@ class opplistv3page {
 						name: item.name,
 						descr: grpText,
 						description: itemDesc,
-						master: itemDesc,
-						long: itemDesc,
+						master: itemRich,
+						long: itemRich,
 						brand: item.brand,
 						group: item.group,
 						type: 'New',
@@ -12283,8 +12625,8 @@ class opplistv3page {
 						qty: '1',
 						bp: '',
 						stage: S.stage,
-						fc: 'Include',
-						exp: S.close || defExp,
+						fc: '',   // user must choose forecast
+						exp: '',  // user must choose expected date
 						orc: null
 					});
 				} else {
@@ -12293,6 +12635,7 @@ class opplistv3page {
 					if (!item) return;
 
 					const itemDesc = htmlToPlain(item.description || item.desc || item.item_name || item.name || '') || item.name;
+					const itemRich = (item.description || item.desc || '') || item.item_name || item.name;
 					const grpText = SHORT[item.item_group || item.group] || item.item_group || item.group || S.addMode;
 					adds.push({
 						key: 'l' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -12302,8 +12645,8 @@ class opplistv3page {
 						name: (S.addMode === 'Additional' ? 'Additional: ' : '') + (item.item_name || item.name),
 						descr: grpText,
 						description: itemDesc,
-						master: itemDesc,
-						long: itemDesc,
+						master: itemRich,
+						long: itemRich,
 						brand: item.brand,
 						group: item.item_group || item.group,
 						type: S.addMode,
@@ -12311,8 +12654,8 @@ class opplistv3page {
 						qty: String(S.addMode === 'Additional' ? 1 : (item.qty || 1)),
 						bp: '',
 						stage: S.stage,
-						fc: 'Include',
-						exp: S.close || defExp,
+						fc: '',   // user must choose forecast
+						exp: '',  // user must choose expected date
 						orc: null
 					});
 				}
@@ -12603,7 +12946,7 @@ class opplistv3page {
 				contacts: S.contacts.filter(c => S.cts.includes(c.id)),
 				lines: (S.lines || []).map(l => {
 					const itemStage = l.stage || S.stage;
-					const itemFc = (itemStage === "Closed Won") ? "Include" : (l.fc || "Include");
+					const itemFc = (itemStage === "Closed Won") ? "Include" : (l.fc || "");
 					const itemCloseDate = (itemStage === "Closed Won" || itemStage === "Closed Lost") ? (l.custom_closure_date || frappe.datetime.get_today()) : null;
 					if (l.orc) {
 						const finalType = (l.orc.type === "Value" || l.commission_type === "Value") ? "Value" : "Unit Rate";
