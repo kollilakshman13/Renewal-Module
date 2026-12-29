@@ -1712,6 +1712,21 @@
     margin-bottom: 2px;
 }
 
+.sqlv-hero-subject {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 2px 0 6px;
+	font-size: 13px;
+	color: #64748b;
+	overflow-wrap: anywhere;
+}
+
+.sqlv-hero-subject b {
+	color: #1e293b;
+	font-weight: 600;
+}
+
 .sqlv-hero-title {
     font-size: 19px;
     font-weight: 700;

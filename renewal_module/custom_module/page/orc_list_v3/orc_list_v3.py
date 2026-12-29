@@ -22,6 +22,7 @@ from frappe.utils import cint, flt, now_datetime, getdate, strip_html
 DT = "ORC List"
 ITEM_DT = "ORC Item"
 TDS_RATE = 0.02  # (-)TDS @ 2%
+TDS_THRESHOLD = 15000  # yearly commission per PAN from which TDS is deducted
  
 LIST_FIELDS = [
 	"name", "customer_name", "sales_partner", "opportunity_id", "company",
@@ -312,6 +313,46 @@ def get_user_orc_permission(user, table_alias="`tabORC List`"):
 	return cond
 
 
+# KPI cards above the list: card key -> the list filters a click applies.
+# Same groups as the ORC List Report page; Duplicate and cancelled ORCs are never counted.
+KPI_TO_PAY = ("Approved", "Waiting For Payment", "Payout")
+KPI_CARD_FILTERS = {
+	"total": [[DT, "status", "!=", "Duplicate"]],
+	"net": [[DT, "status", "!=", "Duplicate"]],
+	"open": [[DT, "status", "=", "Open"]],
+	"pay": [[DT, "status", "in", list(KPI_TO_PAY)]],
+	"paid": [[DT, "status", "=", "Closed"]],
+}
+
+
+def _list_kpis(filters, or_filters=None):
+	"""Totals for the KPI cards, over every ORC that matches the filters and the user may see.
+
+	Net is sub_total - tds_tax: on some older ORCs grand_total was saved before TDS was applied.
+	"""
+	rows = _orc_get_list(
+		fields=["name", "status", "sub_total", "tds_tax"],
+		filters=[*filters, [DT, "docstatus", "<", 2], [DT, "status", "!=", "Duplicate"]],
+		or_filters=or_filters,
+		limit_page_length=0,
+	)
+	k = dict.fromkeys(
+		("commission", "tds", "net", "count", "open_net", "open_count", "pay_net", "pay_count", "paid_net", "paid_count"), 0
+	)
+	# keyed by name: a filter on a child table (ORC Item) can return the same ORC more than once
+	for r in {r.name: r for r in rows}.values():
+		net = flt(r.sub_total) - flt(r.tds_tax)
+		k["commission"] += flt(r.sub_total)
+		k["tds"] += flt(r.tds_tax)
+		k["net"] += net
+		k["count"] += 1
+		group = {"Open": "open", "Closed": "paid"}.get(r.status) or ("pay" if r.status in KPI_TO_PAY else None)
+		if group:
+			k[f"{group}_net"] += net
+			k[f"{group}_count"] += 1
+	return k
+
+
 def _orc_get_list(**kwargs):
 	"""Execute an ORC List query enforcing Team & Access permissions."""
 	from frappe.model.db_query import DatabaseQuery
@@ -439,6 +480,80 @@ def _commission_amount(row):
 	return qty * rate_val
 
 
+def match_orc_items(opportunity, items):
+	"""Find the ORC line of each quotation / COF / opportunity item of an opportunity.
+
+	Returns a list aligned with ``items``: {"orc_id", "orc_amount"} (amount is for the whole
+	line) or None. Duplicate and cancelled ORCs are ignored; a submitted ORC wins over a
+	draft, then the newest wins, so a repeated ORC is not counted twice.
+	"""
+	if not opportunity or not items:
+		return [None] * len(items or [])
+
+	rows = frappe.db.sql("""
+		SELECT oi.name, oi.parent, oi.opportunity_item, oi.item_code, oi.qty, oi.commission_amount
+		FROM `tabORC Item` oi
+		JOIN `tabORC List` o ON o.name = oi.parent
+		WHERE oi.parenttype = 'ORC List' AND o.opportunity_id = %s AND o.docstatus < 2
+			AND IFNULL(o.workflow_state, '') NOT IN ('Duplicate', 'Cancelled')
+			AND IFNULL(o.status, '') NOT IN ('Duplicate', 'Cancelled')
+		ORDER BY o.docstatus DESC, o.creation DESC, oi.idx ASC
+	""", opportunity, as_dict=True)
+
+	used, out = set(), []
+	for it in items:
+		link, code, qty = it.get("opportunity_item"), it.get("item_code"), flt(it.get("qty") or 1)
+		free = [r for r in rows if r.name not in used]
+		# older ORCs were saved without opportunity_item: match those on item and quantity
+		row = next((r for r in free if link and r.opportunity_item == link), None) or next(
+			(r for r in free if r.item_code == code and flt(r.qty or 1) == qty and not (link and r.opportunity_item)), None
+		)
+		if row:
+			used.add(row.name)
+		out.append({"orc_id": row.parent, "orc_amount": flt(row.commission_amount)} if row else None)
+	return out
+
+
+def _tds_remaining(pan, name=None, on_date=None):
+	"""Commission this PAN can still earn in the financial year before TDS starts.
+
+	Counts every ORC of the PAN created in that year, except Duplicate and cancelled ones
+	and the ORC being saved. Reads all of them, also those the user cannot open.
+	"""
+	pan = (pan or "").strip()
+	if not pan:
+		return flt(TDS_THRESHOLD)
+	day = getdate(on_date)
+	start = date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+	earned = frappe.db.sql("""
+		SELECT SUM(sub_total) FROM `tabORC List`
+		WHERE TRIM(pan_number) = %s AND creation >= %s AND creation < %s
+			AND docstatus < 2 AND IFNULL(status, '') NOT IN ('Duplicate', 'Cancelled') AND name != %s
+	""", (pan, start, date(start.year + 1, 4, 1), name or ""))[0][0]
+	return max(flt(TDS_THRESHOLD) - flt(earned), 0.0)
+
+
+@frappe.whitelist()
+def get_tds_context(pan_number=None, name=None):
+	"""TDS rule for a PAN: deduct `rate` once the ORC's sub total reaches `remaining`."""
+	if not (frappe.has_permission(DT, "create") or frappe.has_permission(DT, "write")):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	created = frappe.db.get_value(DT, name, "creation") if name else None
+	return {"rate": TDS_RATE, "remaining": _tds_remaining(pan_number, name, created)}
+
+
+def _has_payment(name):
+	return bool(name and frappe.db.exists("Journal Entry", {"orc_id": name, "docstatus": ("<", 2)}))
+
+
+def _sync_balance(doc, old_grand=None):
+	"""Balance follows the grand total until a payment is entered or someone types another balance."""
+	balance = flt(doc.balance_amount)
+	follows = not balance or (old_grand is not None and abs(balance - flt(old_grand)) < 0.01)
+	if follows and not _has_payment(None if doc.is_new() else doc.name):
+		doc.balance_amount = doc.grand_total
+
+
 def _set_totals(doc):
 	total_qty = 0
 	sub_total = 0
@@ -467,9 +582,10 @@ def _set_totals(doc):
 
 	doc.total_qty = total_qty
 	doc.sub_total = sub_total
-	# Standard ORC: TDS Tax 5% applies only when sub_total >= 15000, else 0
-	if sub_total >= 15000:
-		doc.tds_tax = flt(sub_total * 0.05, 2)
+	# TDS applies once the PAN's ORCs of the financial year, this one included, reach the threshold
+	new = doc.is_new()
+	if sub_total >= _tds_remaining(doc.pan_number, None if new else doc.name, None if new else doc.creation):
+		doc.tds_tax = flt(sub_total * TDS_RATE, 2)
 	else:
 		doc.tds_tax = 0.0
 	doc.grand_total = flt(sub_total - doc.tds_tax, 2)
@@ -592,6 +708,7 @@ def get_list_data(
 	start=0,
 	page_length=20,
 	order_by="modified desc",
+	card=None,
 ):
 	filters_list = []
 
@@ -699,6 +816,19 @@ def get_list_data(
 			["opportunity_id", "like", like],
 		]
 
+	# KPI cards: ORCs created this month until the user filters the list, then whatever the filters match.
+	# (ORC List has no posting date, so the month is by creation, like the ORC List Report page.)
+	if filters_list or or_filters:
+		kpi_context, kpi_context_label, kpi_filters = "filtered", "Filtered", list(filters_list)
+	else:
+		today = getdate()
+		month_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+		kpi_context, kpi_context_label = "this_month", f"This Month · {today.strftime('%b %Y')}"
+		kpi_filters = [[DT, "creation", "between", [str(today.replace(day=1)), str(month_end)]]]
+	kpis = _list_kpis(kpi_filters, or_filters)
+	if card in KPI_CARD_FILTERS:  # list exactly the ORCs the card counted
+		filters_list = [*kpi_filters, *KPI_CARD_FILTERS[card], [DT, "docstatus", "<", 2]]
+
 	field, _sep, direction = (order_by or "modified desc").partition(" ")
 	if field not in SORTABLE:
 		field = "modified"
@@ -730,7 +860,8 @@ def get_list_data(
 		for st in all_statuses
 	]
 
-	out = {"rows": rows, "total": total, "statuses": statuses_list}
+	out = {"rows": rows, "total": total, "statuses": statuses_list, "kpis": kpis}
+	out.update(kpi_context=kpi_context, kpi_context_label=kpi_context_label)
 
 	if cint(start) == 0:
 		out["options"] = {
@@ -776,6 +907,7 @@ def get_doc_detail(name):
 	tf = access.teams_field(DT)
 	doc_dict = doc.as_dict()
 	doc_dict["owner_name"] = _uname(doc.owner)
+	doc_dict["has_payment"] = _has_payment(doc.name)
 	doc_dict["siq_visibility"] = (doc.get(vf) if vf else None) or "Private"
 	if tf:
 		doc_dict["siq_teams"] = frappe.get_all(
@@ -1277,6 +1409,12 @@ def save_orc(data):
 
 		doc = frappe.new_doc(DT)
  
+	if not name and not data.get("account_holder"):
+
+		frappe.throw(_("Account Holder is required"))
+
+	old_grand = flt(doc.grand_total) if name else None
+
 	for f in HEADER_FIELDS:
 
 		if f in data:
@@ -1319,6 +1457,7 @@ def save_orc(data):
 			"amount": amount,
 			"rate_value": rate_val,
 			"commission_type": ctype,
+			"opportunity_item": i.get("opportunity_item") or (orig and orig.get("opportunity_item")) or "",
 		}
 		if orig:
 			for extra in ("uom", "brand", "item_group", "description", "opportunity_item", "sales_stage", "expected_date", "forecast", "opportunity_type", "renewal_id", "purchase_rate", "purchase_amount", "supplier", "margin"):
@@ -1327,9 +1466,7 @@ def save_orc(data):
 		doc.append("items", row_data)
 
 	_set_totals(doc)
-
-	if not doc.balance_amount:
-		doc.balance_amount = str(doc.grand_total)
+	_sync_balance(doc, old_grand)
 
 	if name:
 		doc.save()
@@ -1352,7 +1489,10 @@ def update_orc_field(name, fieldname, value):
 	doc.set(fieldname, value)
 	if fieldname == "pan_number" and doc.pan_number:
 		doc.pan_number = doc.pan_number.strip().upper()
+	old_grand = flt(doc.grand_total)
 	_set_totals(doc)
+	if fieldname != "balance_amount":
+		_sync_balance(doc, old_grand)
 	doc.save()
 	_log(doc.name, "Field updated", f"{fieldname}: {old_val} → {value}")
 	return get_doc_detail(name)
@@ -1407,9 +1547,9 @@ def save_orc_items(name, items):
 
 		doc.append("items", row_data)
 
+	old_grand = flt(doc.grand_total)
 	_set_totals(doc)
-	if not doc.balance_amount:
-		doc.balance_amount = str(doc.grand_total)
+	_sync_balance(doc, old_grand)
 	doc.save()
 	_log(doc.name, "Items updated", f"Total items: {len(doc.items)}, Grand Total: {doc.grand_total}")
 	return get_doc_detail(name)

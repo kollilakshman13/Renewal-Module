@@ -22,6 +22,22 @@ const ORC_STATUS_STYLE = {
 "Closed": { c: "var(--orc-gray)", bg: "var(--orc-gray-bg)" },
 "Duplicate": { c: "var(--orc-red)", bg: "var(--orc-red-bg)" },
 };
+// KPI cards above the list. f = the filter a click applies (same as KPI_CARD_FILTERS in orc_list_v3.py).
+const ORC_KPI_CARDS = [
+{ key: "total", label: "Total Commission", bg: "#eef2ff", c: "#1d2b86", f: ["!=", "Duplicate"], val: "commission", sub: (k) => `before TDS · ${orcCount(k.count)}` },
+{ key: "net", label: "Net Payable", bg: "#f0f9ff", c: "#0369a1", f: ["!=", "Duplicate"], val: "net", sub: (k) => `after ${orcShortINR(k.tds)} TDS` },
+{ key: "open", label: "Pending Approval", bg: "#f5f0ff", c: "#6d28d9", f: ["in", ["Open"]], val: "open_net", sub: (k) => `${orcCount(k.open_count)} waiting` },
+{ key: "pay", label: "To Be Paid", bg: "#fff4e6", c: "#c2410c", f: ["in", ["Approved", "Waiting For Payment", "Payout"]], val: "pay_net", sub: (k) => `${orcCount(k.pay_count)} approved, not paid` },
+{ key: "paid", label: "Paid", bg: "#ecfdf5", c: "#065f46", f: ["in", ["Closed"]], val: "paid_net", sub: (k) => `${orcCount(k.paid_count)} settled` },
+];
+const orcCount = (n) => `${n || 0} ${n === 1 ? "ORC" : "ORCs"}`;
+const orcShortINR = (n) => {
+	n = flt(n);
+	const a = Math.abs(n);
+	if (a >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+	if (a >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+	return `₹${Math.round(n).toLocaleString("en-IN")}`;
+};
 const ORC_ACT_STYLE = {
 Note: { c: "var(--orc-blue)", bg: "var(--orc-blue-bg)", ic: "ti-notes" },
 Call: { c: "var(--orc-green)", bg: "var(--orc-green-bg)", ic: "ti-phone" },
@@ -323,6 +339,8 @@ listState() {
 			custs: Array.isArray(restored.custs) ? restored.custs : [],
 			partners: Array.isArray(restored.partners) ? restored.partners : [],
 			status: restored.status || "All",
+			card: ORC_KPI_CARDS.some((c) => c.key === restored.card) ? restored.card : null,
+			kpis: null,
 			adv: Array.isArray(restored.adv) ? restored.adv : [],
 			advLabels: Array.isArray(restored.advLabels) ? restored.advLabels : [],
 			custLabel: restored.custLabel || {},
@@ -344,6 +362,7 @@ saveListState(updateUrl = true) {
 			custs: L.custs,
 			partners: L.partners,
 			status: L.status,
+			card: L.card,
 			adv: L.adv,
 			advLabels: L.advLabels,
 			custLabel: L.custLabel,
@@ -396,6 +415,12 @@ updateUrlWithFilters() {
 			newUrl.searchParams.delete("status");
 		}
 
+		if (L.card) {
+			newUrl.searchParams.set("card", L.card);
+		} else {
+			newUrl.searchParams.delete("card");
+		}
+
 		if (L.adv && L.adv.length) {
 			const standardAdvFilters = L.adv.map(c => {
 				if (c.length >= 4) return [c[0] || "ORC List", c[1], c[2], c[3]];
@@ -420,7 +445,7 @@ updateUrlWithFilters() {
 
 async applyUrlFilters() {
 	const params = new URLSearchParams(window.location.search);
-	const hasFilterParams = params.has("filters") || params.has("customer") || params.has("party_name") || params.has("customer_name") || params.has("id") || params.has("name") || params.has("sales_partner") || params.has("partner") || params.has("status") || params.has("page");
+	const hasFilterParams = params.has("filters") || params.has("customer") || params.has("party_name") || params.has("customer_name") || params.has("id") || params.has("name") || params.has("sales_partner") || params.has("partner") || params.has("status") || params.has("card") || params.has("page");
 
 	const L = this.listState();
 
@@ -429,6 +454,7 @@ async applyUrlFilters() {
 		L.custs = [];
 		L.partners = [];
 		L.status = "All";
+		L.card = ORC_KPI_CARDS.some((c) => c.key === params.get("card")) ? params.get("card") : null;
 		L.adv = [];
 		L.advLabels = [];
 		L.page = 1;
@@ -583,6 +609,8 @@ listFilters() {
 	if (L.custs && L.custs.length) f.push(["ORC List", "customer_name", "in", L.custs]);
 	if (L.partners && L.partners.length) f.push(["ORC List", "sales_partner", "in", L.partners]);
 	if (L.status && L.status !== "All") f.push(["ORC List", "status", "=", L.status]);
+	const card = ORC_KPI_CARDS.find((c) => c.key === L.card);
+	if (card) f.push(["ORC List", "status", card.f[0], card.f[1]]);
 	(L.adv || []).forEach((c) => {
 		if (c.length >= 4) {
 			f.push([c[0], c[1], c[2], c[3]]);
@@ -1072,6 +1100,19 @@ async openListPick(kind, $host) {
 	const ini = (s) => (s || "?").split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 	L.custLabel = L.custLabel || {};
 	L.partnerLabel = L.partnerLabel || {};
+	L.custMeta = L.custMeta || {};
+
+	// Customers with their Account Manager and Territory (same search as the Opportunity list).
+	// args: { txt } to search, or { names } to look up known customers.
+	const fetchCustomers = async (args) => {
+		const r = await frappe.call({
+			method: "renewal_module.custom_module.page.opp_list_v3.opp_list_v3.search_customers_for_list_filter",
+			args,
+		}).catch(() => null);
+		const custs = (r && r.message) || [];
+		custs.forEach((c) => { L.custLabel[c.v] = c.t; L.custMeta[c.v] = c; });
+		return custs;
+	};
 
 	// ---- Status: single choice with dynamic counts
 	if (kind === "status") {
@@ -1124,6 +1165,7 @@ async openListPick(kind, $host) {
 			e.stopPropagation();
 			const chosen = $(e.currentTarget).data("st");
 			L.status = (chosen === L.status) ? "All" : chosen;
+			L.card = null;
 			L.page = 1;
 			this.saveListState();
 			$p.remove();
@@ -1138,15 +1180,8 @@ async openListPick(kind, $host) {
 	let isDirty = false;
 
 	if (kind === "cust" && picked.length) {
-		const missing = picked.filter(v => !L.custLabel[v]);
-		if (missing.length) {
-			const custs = await frappe.db.get_list("Customer", {
-				fields: ["name", "customer_name"],
-				filters: { name: ["in", missing] },
-				limit: missing.length,
-			}).catch(() => []);
-			custs.forEach(c => { L.custLabel[c.name] = c.customer_name || c.name; });
-		}
+		const missing = picked.filter(v => !L.custMeta[v]);
+		if (missing.length) await fetchCustomers({ names: JSON.stringify(missing) });
 	} else if (kind === "partner" && picked.length) {
 		const missing = picked.filter(v => !L.partnerLabel[v]);
 		if (missing.length) {
@@ -1159,7 +1194,7 @@ async openListPick(kind, $host) {
 		}
 	}
 
-	const placeholder = kind === "id" ? "Search ID or customer" : kind === "cust" ? "Search customer" : "Search sales partner";
+	const placeholder = kind === "id" ? "Search ID or customer" : kind === "cust" ? "Search customer, manager, territory" : "Search sales partner";
 	const $p = $(`<span class="orc-pop">
 		<span class="q">
 			<input placeholder="${placeholder}" autocomplete="off">
@@ -1188,13 +1223,7 @@ async openListPick(kind, $host) {
 				res = rows.map((r) => ({ v: String(r.name), t: r.name, s: r.customer_name || r.opportunity_id || "" }));
 			}
 		} else if (kind === "cust") {
-			res = await frappe.db.get_list("Customer", {
-				fields: ["name", "customer_name"],
-				or_filters: qTrim ? [["name", "like", `%${qTrim}%`], ["customer_name", "like", `%${qTrim}%`]] : [],
-				filters: { disabled: 0 }, order_by: "customer_name asc", limit: 50,
-			}).catch(() => []);
-			res = res.map((r) => ({ v: String(r.name), t: r.customer_name || r.name, s: r.customer_name && r.customer_name !== r.name ? r.name : "" }));
-			res.forEach((r) => { L.custLabel[r.v] = r.t; });
+			res = await fetchCustomers({ txt: qTrim });
 		} else if (kind === "partner") {
 			res = await frappe.db.get_list("Sales Partner", {
 				fields: ["name"],
@@ -1208,9 +1237,10 @@ async openListPick(kind, $host) {
 		picked.forEach((v) => {
 			if (!res.some((r) => String(r.v) === String(v))) {
 				const t = kind === "cust" ? (L.custLabel[v] || v) : kind === "partner" ? (L.partnerLabel[v] || v) : v;
-				const s = "";
-				if (!qLower || (v + "").toLowerCase().includes(qLower) || (t + "").toLowerCase().includes(qLower)) {
-					res.push({ v: String(v), t, s });
+				const meta = (kind === "cust" && L.custMeta[v]) || {};
+				const s = meta.s || "";
+				if (!qLower || [v, t, s].some((x) => String(x).toLowerCase().includes(qLower))) {
+					res.push({ v: String(v), t, s, am: meta.am, territory: meta.territory });
 				}
 			}
 		});
@@ -1235,7 +1265,8 @@ async openListPick(kind, $host) {
 	const draw = (res) => {
 		$p.find(".ls").html(res.length ? res.map((r) => {
 			const on = picked.includes(String(r.v)), c = this.brandColor(r.t);
-			return `<button class="op ${on ? "on" : ""}" data-v="${esc(r.v)}">
+			const tip = [r.t, r.am && `Account Manager: ${r.am}`, r.territory && `Territory: ${r.territory}`].filter(Boolean).join(" · ");
+			return `<button class="op ${on ? "on" : ""}" data-v="${esc(r.v)}" title="${esc(tip)}">
 				<span class="orc-lck ${on ? "on" : ""}">${on ? "✓" : ""}</span>
 				${kind === "cust" || kind === "partner" ? `<span class="av" style="background:${c[0]};color:${c[1]}">${esc(ini(r.t))}</span>` : ""}
 				<span style="min-width:0;flex-grow:1"><b style="${kind === "id" ? "color:var(--orc-accent-dark)" : ""}">${esc(r.t)}</b>${r.s ? `<span class="s">${esc(r.s)}</span>` : ""}</span>
@@ -1328,6 +1359,7 @@ renderListChips() {
 		.concat((L.custs || []).map((v) => ["Customer", (L.custLabel || {})[v] || v, () => { L.custs = L.custs.filter((x) => x !== v); }]))
 		.concat((L.partners || []).map((v) => ["Sales Partner", (L.partnerLabel || {})[v] || v, () => { L.partners = L.partners.filter((x) => x !== v); }]))
 		.concat((L.status && L.status !== "All") ? [["Status", L.status, () => { L.status = "All"; }]] : [])
+		.concat(ORC_KPI_CARDS.filter((c) => c.key === L.card).map((c) => ["Card", L.kpiCtx === "this_month" ? `${c.label} (${L.kpiLabel})` : c.label, () => { L.card = null; }]))
 		.concat((L.advLabels || []).map((lab, i) => [lab[0], lab[1], () => { L.adv.splice(i, 1); L.advLabels.splice(i, 1); }]));
 
 	const $c = this.$content.find('#orc-chips');
@@ -1347,7 +1379,7 @@ renderListChips() {
 			this.fetchList(true);
 		}
 	}).on("click", '[data-l="clrall"]', () => {
-		Object.assign(L, { ids: [], custs: [], partners: [], status: "All", adv: [], advLabels: [], page: 1 });
+		Object.assign(L, { ids: [], custs: [], partners: [], status: "All", card: null, adv: [], advLabels: [], page: 1 });
 		this.saveListState();
 		this.fetchList(true);
 	});
@@ -2034,9 +2066,12 @@ async openSaved($host) {
 		if (!f) return;
 		let arr = [];
 		try { arr = JSON.parse(f.filters || "[]"); } catch (er) { arr = []; }
-		Object.assign(L, { ids: [], custs: [], partners: [], status: "All", adv: [], advLabels: [], page: 1 });
+		Object.assign(L, { ids: [], custs: [], partners: [], status: "All", card: null, adv: [], advLabels: [], page: 1 });
 		arr.forEach((c) => {
 			const [dt, fn, op, v] = c.length === 4 || c.length === 5 ? c : ["ORC List"].concat(c);
+			// a saved KPI card
+			const card = fn === "status" && !L.card && ORC_KPI_CARDS.find((k) => JSON.stringify(k.f) === JSON.stringify([op, v]));
+			if (card) { L.card = card.key; return; }
 			if (fn === "name" && op === "in") L.ids = [].concat(v);
 			else if (fn === "customer_name" && op === "in") L.custs = [].concat(v);
 			else if (fn === "sales_partner" && op === "in") L.partners = [].concat(v);
@@ -2110,17 +2145,23 @@ fetchList(reset = false) {
 	const start = Math.max(0, ((L.page || 1) - 1) * L.pageSize);
 	this.$content.find("#orc-loading").show();
 	this.$content.find("#orc-empty").hide();
+	const req = (this._listReq = (this._listReq || 0) + 1);
 	return this.call("get_list_data", {
 		ids: L.ids,
 		customers: L.custs,
 		sales_partners: L.partners,
 		status: L.status,
+		card: L.card,
 		adv_filters: L.adv,
 		start,
 		page_length: L.pageSize,
 		order_by: `${L.sortField} ${L.sortDir}`,
 	}).then((res) => {
+		if (req !== this._listReq) return; // a newer request is on its way
 		res = res || { rows: [], total: 0 };
+		L.kpis = res.kpis || null;
+		L.kpiCtx = res.kpi_context;
+		L.kpiLabel = res.kpi_context_label || "";
 		L.rows = res.rows || [];
 		L.total = res.total || 0;
 		if (res.statuses) this.dynamicStatuses = res.statuses;
@@ -2129,7 +2170,31 @@ fetchList(reset = false) {
 	}).catch((err) => {
 		console.error("ORC List fetch failed", err);
 	}).finally(() => {
-		this.$content.find("#orc-loading").hide();
+		if (req === this._listReq) this.$content.find("#orc-loading").hide();
+	});
+}
+
+// KPI cards: this month's ORCs by default, or what the filters match once any filter is set.
+// Clicking a card lists the ORCs it counted; clicking it again removes that.
+renderKpis() {
+	const L = this.listState(), k = L.kpis;
+	const $k = this.$content.find('[data-l="kpis"]');
+	if (!k) {
+		$k.empty();
+		return;
+	}
+	const month = L.kpiCtx === "this_month";
+	$k.html(`<div class="orc-kpi-ctx"><span class="${month ? "" : "is-filtered"}"><i class="ti ${month ? "ti-calendar" : "ti-filter"}"></i> ${this.esc(L.kpiLabel)}</span></div>` + ORC_KPI_CARDS.map((c) => `
+		<button type="button" class="orc-kpi ${L.card === c.key ? "is-active" : ""}" data-card="${c.key}" style="background:${c.bg}" aria-pressed="${L.card === c.key}" title="${this.esc(`${c.label}: ${this.fmtINR(k[c.val])}`)}">
+			<span class="v" style="color:${c.c}">${orcShortINR(k[c.val])}</span>
+			<span class="l">${c.label}</span>
+			<span class="s">${c.sub(k)}</span>
+		</button>`).join(""));
+	$k.off("click.orckpi").on("click.orckpi", "[data-card]", (e) => {
+		const key = $(e.currentTarget).data("card");
+		L.card = L.card === key ? null : key;
+		this.saveListState();
+		this.fetchList(true);
 	});
 }
 
@@ -2170,6 +2235,7 @@ renderRows() {
 			$th.append(`<i class="ti ${L.sortDir === "asc" ? "ti-arrow-up" : "ti-arrow-down"} orc-sort"></i>`);
 		}
 	});
+	this.renderKpis();
 	this.renderListBar();
 	this.renderListChips();
 	this.renderListMeta();
@@ -2343,9 +2409,11 @@ renderDetail() {
 	this.renderDetailItems();
 
 	// summary
-	const balNum = parseFloat(doc.balance_amount);
-	const balClear = !isNaN(balNum) && balNum === 0;
-	const balText = isNaN(balNum) ? (doc.balance_amount || "—") : this.fmtINR(balNum);
+	// a zero balance is only "Settled" when a payment entry exists; older ORCs never had a balance saved
+	const balNum = flt(doc.balance_amount);
+	const balClear = !balNum && !!doc.has_payment;
+	const balText = balNum ? this.fmtINR(balNum) : "—";
+	const tdsPct = flt(doc.sub_total) && flt(doc.tds_tax) ? flt((flt(doc.tds_tax) / flt(doc.sub_total)) * 100, 1) : ORC_TDS_RATE * 100;
 	$c.find("#orc-d-totals").html(`
 		<div class="od-sum-label">${__("Grand Total")}</div>
 		<div class="od-sum-big">${this.fmtINR(doc.grand_total)}</div>
@@ -2353,7 +2421,7 @@ renderDetail() {
 		<div class="od-sum-rows">
 			<div class="od-sum-row"><span>${__("Total Qty")}</span><b>${flt(doc.total_qty)}</b></div>
 			<div class="od-sum-row"><span>${__("Sub Total")}</span><b>${this.fmtINR(doc.sub_total)}</b></div>
-			<div class="od-sum-row od-neg"><span>(-) TDS @ 2%</span><b>− ${this.fmtINR(doc.tds_tax)}</b></div>
+			<div class="od-sum-row od-neg"><span>(-) TDS @ ${tdsPct}%</span><b>− ${this.fmtINR(doc.tds_tax)}</b></div>
 		</div>
 		<div class="od-bal ${balClear ? "od-clear" : "od-due"}">
 			<span>${__("Balance")}</span><span>${balClear ? __("Settled") : this.esc(balText)}</span>
@@ -4511,6 +4579,14 @@ fieldDefs() {
 			reqd: 1,
 			onchange: () => this.onSalesPartnerChange(),
 		},
+		account_holder: {
+			fieldtype: "Link",
+			options: "Contact",
+			label: __("Account Holder"),
+			reqd: 1,
+			get_query: contactQuery,
+			onchange: () => this.onAccountHolderChange(),
+		},
 		contact_person: {
 			fieldtype: "Link",
 			options: "Contact",
@@ -4519,22 +4595,23 @@ fieldDefs() {
 			get_query: contactQuery,
 			onchange: () => this.onContactPersonChange(),
 		},
-		account_holder: {
-			fieldtype: "Data",
-			label: __("Account Holder"),
-			placeholder: __("Auto-filled from Bank Details"),
-		},
 		pan_number: {
 			fieldtype: "Data",
 			label: __("PAN Number"),
 			reqd: 1,
 			length: 10,
 			placeholder: __("Auto-filled from Bank Details / 10-char PAN"),
+			onchange: () => this.loadTdsContext(),
 		},
 		balance_amount: {
-			fieldtype: "Data",
+			fieldtype: "Currency",
 			label: __("Balance Amount"),
 			placeholder: __("Defaults to Grand Total"),
+			onchange: () => {
+				// follows the grand total until another amount is typed
+				const v = flt(this.form.ctrls.balance_amount.get_value());
+				this.form.balanceAuto = !v || Math.abs(v - flt(this.form.grand)) < 0.01;
+			},
 		},
 	};
 }
@@ -4580,6 +4657,7 @@ _populateForm(name, prefill) {
 		company: frappe.defaults.get_user_default("Company"),
 	}, prefill || {});
 	this.form = { name: name || null, items: [], ctrls: {}, dirty: false, loading: true, step: 1 };
+	this.form.balanceAuto = !doc.has_payment && (!flt(doc.balance_amount) || Math.abs(flt(doc.balance_amount) - flt(doc.grand_total)) < 0.01);
 	this.showView("form");
 	this.$content.find("#orc-f-title").text(name ? __("Edit {0}", [name]) : __("New ORC"));
 	this.$content.find("#orc-f-crumb").text(name || __("New ORC"));
@@ -4626,6 +4704,7 @@ _populateForm(name, prefill) {
 	return Promise.all(pending).finally(() => {
 		setTimeout(() => {
 			this.form.loading = false;
+			this.loadTdsContext();
 			if (!name && (doc.opportunity_id || doc.opportunity)) {
 				this.onOpportunityChange(doc.opportunity_id || doc.opportunity);
 			}
@@ -4697,6 +4776,11 @@ validateStep(step) {
 			ok = false;
 			missing.push(__("Sales Partner"));
 			this.$content.find('[data-ctrl="sales_partner"]').addClass("orc-invalid");
+		}
+		if (!val("account_holder")) {
+			ok = false;
+			missing.push(__("Account Holder"));
+			this.$content.find('[data-ctrl="account_holder"]').addClass("orc-invalid");
 		}
 		if (!val("contact_person")) {
 			ok = false;
@@ -4920,11 +5004,11 @@ onSalesPartnerChange() {
 				if (first.person && this.form.ctrls.contact_person && !this.form.ctrls.contact_person.get_value()) {
 					this.form.ctrls.contact_person.set_value(first.person);
 				}
+				if (first.person && this.form.ctrls.account_holder) {
+					this.form.ctrls.account_holder.set_value(first.person);
+				}
 				if (first.pan_number && this.form.ctrls.pan_number) {
 					this.form.ctrls.pan_number.set_value(first.pan_number);
-				}
-				if (this.form.ctrls.account_holder) {
-					this.form.ctrls.account_holder.set_value(first.account_name || first.person || "");
 				}
 			}
 		},
@@ -4945,15 +5029,46 @@ onContactPersonChange() {
 			const bankDetails = sp.bank_details || [];
 			const match = bankDetails.find((b) => b.person === contact) || bankDetails[0];
 			if (match) {
+				if (match.person && this.form.ctrls.account_holder) {
+					this.form.ctrls.account_holder.set_value(match.person);
+				}
 				if (match.pan_number && this.form.ctrls.pan_number) {
 					this.form.ctrls.pan_number.set_value(match.pan_number);
-				}
-				if (this.form.ctrls.account_holder) {
-					this.form.ctrls.account_holder.set_value(match.account_name || match.person || "");
 				}
 			}
 		},
 	});
+}
+
+// PAN belongs to the account holder: take it from that person's bank row
+onAccountHolderChange() {
+	const form = this.form;
+	const holder = form.ctrls.account_holder && form.ctrls.account_holder.get_value();
+	const partner = form.ctrls.sales_partner && form.ctrls.sales_partner.get_value();
+	if (!holder || !partner) return;
+
+	frappe.call({
+		method: "frappe.client.get",
+		args: { doctype: "Sales Partner", name: partner },
+		callback: (res) => {
+			if (this.form !== form) return;
+			const row = ((res.message && res.message.bank_details) || []).find((b) => b.person === holder);
+			if (row && row.pan_number) form.ctrls.pan_number.set_value(row.pan_number);
+		},
+	});
+}
+
+// TDS depends on what this PAN already earned in the financial year
+loadTdsContext() {
+	const form = this.form;
+	const pan = String((form.ctrls.pan_number && form.ctrls.pan_number.get_value()) || "").trim();
+	if (form.tdsPan === pan) return;
+	form.tdsPan = pan;
+	this.call("get_tds_context", { pan_number: pan, name: form.name }).then((ctx) => {
+		if (this.form !== form || form.tdsPan !== pan) return;
+		form.tds = ctx;
+		this.recalcTotals();
+	}).catch(() => { form.tdsPan = null; });
 }
 
 calcAmount(it) {
@@ -5037,17 +5152,18 @@ recalcTotals() {
 	const items = this.form.items;
 	const totalQty = items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
 	const sub = items.reduce((s, i) => s + this.calcAmount(i), 0);
-	// Standard ORC Rule: TDS Tax (5%) applies only when sub_total >= 15000, else 0
-	const tds = sub >= 15000 ? Math.round(sub * 0.05 * 100) / 100 : 0;
+	// TDS applies once the PAN's ORCs of the financial year, this one included, reach 15,000
+	const rule = this.form.tds || { rate: ORC_TDS_RATE, remaining: 15000 };
+	const tds = sub >= rule.remaining ? Math.round(sub * rule.rate * 100) / 100 : 0;
 	const grand = Math.round((sub - tds) * 100) / 100;
 	const $c = this.$content;
 	$c.find("#f-total_qty").val(totalQty);
 	$c.find("#f-sub_total").val(sub.toFixed(2));
 	$c.find("#f-tds_tax").val(tds.toFixed(2));
 	$c.find("#f-grand_total").val(grand.toFixed(2));
-	if (this.form && this.form.ctrls && this.form.ctrls.balance_amount && !this.form.ctrls.balance_amount.get_value()) {
-		this.form.ctrls.balance_amount.set_value(String(grand));
-	}
+	this.form.grand = grand;
+	const bal = this.form.ctrls.balance_amount;
+	if (bal && this.form.balanceAuto && flt(bal.get_value()) !== grand) bal.set_value(grand);
 	return { totalQty, sub, tds, grand };
 }
 saveForm() {

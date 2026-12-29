@@ -7429,6 +7429,7 @@ class coflistv3page {
 				rate: it.rate,
 				buy: it.buy,
 				orc: it.orc,
+				opportunity_item: it.opportunity_item || "",
 				sq: (it.sq && it.sq !== "—") ? it.sq : ""
 			})),
 			contacts: selectedContacts.map(c => ({

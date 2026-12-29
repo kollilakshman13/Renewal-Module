@@ -256,6 +256,12 @@
                         <div class="sqlv-hero-info">
                             <div class="sqlv-hero-subtitle" id="sqlv-detail-subtitle">Authorised distributor · Fortinet</div>
                             <h2 class="sqlv-hero-title" id="sqlv-detail-supplier-title">Supplier Name</h2>
+                            <div class="sqlv-hero-subject">
+                                <b id="sqlv-detail-subject">-</b>
+                                <button type="button" class="sqlv-edit-valid-btn" id="sqlv-btn-edit-subject" title="Edit Subject" aria-label="Edit Subject" style="display:none;">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                </button>
+                            </div>
                             <div class="sqlv-hero-meta-row" id="sqlv-detail-meta-row">
                                 <span class="meta-item"><b id="sqlv-detail-sq-id">SQTN-...</b></span>
                                 <span class="sep">|</span>
@@ -738,6 +744,10 @@
                             <p>Select who quoted, quotation reference, and validity timeframe.</p>
                         </div>
                         <div class="sqlv-form-grid">
+                            <div class="sqlv-form-group" style="grid-column: 1 / -1;">
+                                <label>Subject <span class="req">*</span></label>
+                                <input type="text" id="sqlv-form-subject" maxlength="140" placeholder="Enter subject (filled automatically from the opportunity)" />
+                            </div>
                             <div class="sqlv-form-group">
                                 <label>Supplier <span class="req">*</span></label>
                                 <div class="sqlv-autocomplete-wrap">
@@ -937,6 +947,7 @@
                                     <button class="sqlv-link-btn" data-jump-step="1">Edit</button>
                                 </div>
                                 <div class="card-body">
+                                    <div class="row"><span class="lbl">Subject:</span> <span class="val" id="sqlv-rev-subject">-</span></div>
                                     <div class="row"><span class="lbl">Opportunity:</span> <span class="val" id="sqlv-rev-opp">-</span></div>
                                     <div class="row"><span class="lbl">Customer Quote:</span> <span class="val" id="sqlv-rev-qtn">-</span></div>
                                     <div class="row"><span class="lbl">Supplier:</span> <span class="val" id="sqlv-rev-supp">-</span></div>

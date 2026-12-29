@@ -943,6 +943,14 @@
     white-space: nowrap
 }
 
+.cs-opt .sub {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #8a90ad;
+    font-size: 10.5px
+}
+
 .cs-opt small {
     color: #8a90ad;
     font-size: 10.5px;

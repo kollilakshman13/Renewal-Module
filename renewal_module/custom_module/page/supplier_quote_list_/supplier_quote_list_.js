@@ -788,6 +788,35 @@ class supplierquotelistpage {
 			});
 		});
 
+		// Detail Actions: Edit Subject
+		this.$content.on("click", "#sqlv-btn-edit-subject", function () {
+			const doc = self.state.currentDoc;
+			if (!doc) return;
+			frappe.prompt(
+				{
+					label: __("Subject"),
+					fieldname: "subject",
+					fieldtype: "Data",
+					reqd: 1,
+					default: doc.subject || ""
+				},
+				function (values) {
+					frappe.call({
+						method: "renewal_module.custom_module.page.supplier_quote_list_.supplier_quote_list_.update_supplier_quotation_subject",
+						args: { name: doc.name, subject: values.subject },
+						callback: function (r) {
+							if (!r.exc) {
+								frappe.show_alert({ message: __("Subject updated"), indicator: "green" });
+								self.loadDetailData(doc.name);
+							}
+						}
+					});
+				},
+				__("Update Subject"),
+				__("Save")
+			);
+		});
+
 		// Detail Actions: Edit Validity
 		this.$content.on("click", "#sqlv-btn-edit-valid", function () {
 			if (!self.state.currentDoc) return;
@@ -1644,6 +1673,7 @@ class supplierquotelistpage {
 
 		this.$content.on("click", "#sqlv-wiz-unlink-opp", function () {
 			self.state.newFormData.opportunity = "";
+			self.autofillSubject("");
 			$("#sqlv-form-opp-input").val("");
 			$("#sqlv-opp-context-card").hide().empty();
 			$("#sqlv-suggested-suppliers-wrap").hide().empty();
@@ -3826,6 +3856,8 @@ class supplierquotelistpage {
 		$("#sqlv-detail-crumb-id").text(doc.name);
 		$("#sqlv-detail-sq-id").text(doc.name);
 		$("#sqlv-detail-supplier-title").text(doc.supplier_name || doc.supplier);
+		$("#sqlv-detail-subject").text(doc.subject || "-");
+		$("#sqlv-btn-edit-subject").toggle(doc.docstatus !== 2 && this.canWrite(doc));
 
 		const initials = (doc.supplier_name || doc.supplier || "SQ").split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
 		$("#sqlv-detail-avatar").text(initials);
@@ -6446,6 +6478,7 @@ class supplierquotelistpage {
 	initNewForm(oppName, selectedItems, oppData) {
 		this.state.currentStep = 1;
 		this.state.newFormData = {
+			subject: "",
 			opportunity: oppName || "",
 			quotation_id: "",
 			supplier: "",
@@ -6472,6 +6505,8 @@ class supplierquotelistpage {
 			terms: ""
 		};
 
+		this.autoSubject = "";
+		$("#sqlv-form-subject").val("").css("border-color", "");
 		$("#sqlv-form-opp-input").val(oppName || "");
 		$("#sqlv-form-qtn-input").val("");
 		$("#sqlv-form-supplier-input").val("").removeAttr("data-supplier-id");
@@ -6530,6 +6565,25 @@ class supplierquotelistpage {
 		}
 	}
 
+	// Fill Subject from the linked opportunity, without replacing text the user typed
+	autofillSubject(subject) {
+		const $input = $("#sqlv-form-subject");
+		const current = ($input.val() || "").trim();
+		if (current && current !== this.autoSubject) return;
+		this.autoSubject = (subject || "").trim();
+		$input.val(this.autoSubject).css("border-color", "");
+	}
+
+	// Subject is mandatory: store it, or tell the user it is missing
+	validateSubject() {
+		const $input = $("#sqlv-form-subject");
+		const subject = ($input.val() || "").trim();
+		this.state.newFormData.subject = subject;
+		$input.css("border-color", subject ? "" : "#e11d48");
+		if (!subject) frappe.msgprint(__("Subject is mandatory. Please enter a Subject in Step 2."));
+		return Boolean(subject);
+	}
+
 	loadTermsTemplates() {
 		const self = this;
 		frappe.call({
@@ -6566,6 +6620,7 @@ class supplierquotelistpage {
 				if (r.exc || !r.message) return;
 				const ctx = r.message;
 				self.opportunityContext = ctx;
+				self.autofillSubject(ctx.subject);
 
 				if (ctx.currency) {
 					self.state.newFormData.currency = ctx.currency;
@@ -6852,6 +6907,7 @@ class supplierquotelistpage {
 				return;
 			}
 			$("#sqlv-supplier-attach-box").css({ "border-color": "#cbd5e1", "background-color": "#f8fafc" });
+			if (!this.validateSubject()) return;
 		}
 
 		this.state.currentStep = step;
@@ -7231,6 +7287,7 @@ class supplierquotelistpage {
 	}
 
 	renderReviewSummary() {
+		$("#sqlv-rev-subject").text(this.state.newFormData.subject || "-");
 		$("#sqlv-rev-opp").html(this.state.newFormData.opportunity ? `<span class="sqlv-badge-pill blue">${frappe.utils.escape_html(this.state.newFormData.opportunity)}</span>` : `<span style="color:#94a3b8; font-weight:400;">None</span>`);
 		$("#sqlv-rev-qtn").html(this.state.newFormData.quotation_id ? `<span class="sqlv-badge-pill slate">${frappe.utils.escape_html(this.state.newFormData.quotation_id)}</span>` : `<span style="color:#94a3b8; font-weight:400;">None</span>`);
 
@@ -7363,6 +7420,11 @@ class supplierquotelistpage {
 			frappe.msgprint(__("Supplier Attachment is mandatory. Please upload the vendor quotation document."));
 			this.goToStep(2);
 			$("#sqlv-supplier-attach-box").css({ "border-color": "#e11d48", "background-color": "#fff1f2" });
+			return;
+		}
+
+		if (!this.validateSubject()) {
+			this.goToStep(2);
 			return;
 		}
 

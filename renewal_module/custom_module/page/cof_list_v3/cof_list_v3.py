@@ -4,12 +4,13 @@ import calendar
 from datetime import date, timedelta
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import add_days, cint, flt, getdate, nowdate, rounded
 from renewal_module import access
 from renewal_module.custom_module.page.opp_list_v3.opp_list_v3 import (
 	build_customer_search_or_filters,
 	get_customer_filter_meta_map,
 )
+from renewal_module.custom_module.page.orc_list_v3.orc_list_v3 import match_orc_items
 
 VALID_SORT_FIELDS = {
 	"id": "name",
@@ -1912,6 +1913,15 @@ def apply_cof_workflow_action(name, action, remark=None):
 		if not (is_system_manager or is_accounts_user):
 			frappe.throw(_("Only 'Accounts User' or 'System Manager' can update workflow in this stage"), frappe.PermissionError)
 
+	if action == "Duplicate" and current_wf == "Draft" and doc.docstatus == 0:
+		# COF Workflow has no Draft -> Duplicate step, and its Duplicate state would submit
+		# the COF (marking renewals "Cofed"). A duplicate draft must stay unsubmitted.
+		doc.db_set({"workflow_state": "Duplicate", "status": "Duplicate"})
+		doc.add_comment("Workflow", _("Duplicate"))
+		if remark:
+			doc.add_comment("Comment", text=f"Workflow Action '{action}': {remark}")
+		return {"status": "success", "workflow_state": doc.workflow_state}
+
 	try:
 		from frappe.model.workflow import apply_workflow
 		apply_workflow(doc, action)
@@ -2672,11 +2682,13 @@ def get_new_cof_meta(quotation=None):
 			except Exception as e:
 				frappe.log_error("Error fetching SQ for COF meta", str(e))
 
-			for it in raw_items:
+			# Quotation Item has no ORC fields: read them from the opportunity's ORC
+			orc_rows = match_orc_items(opp_name, raw_items)
+			for it, orc_row in zip(raw_items, orc_rows):
 				qty = flt(it.get("qty") or 1)
 				rate = flt(it.get("rate") or 0)
 				sell = flt(it.get("amount") or (qty * rate))
-				orc_amt = flt(it.get("orc_amount") or 0)
+				orc_amt = orc_row["orc_amount"] if orc_row else 0.0
 				deliv = "Hardware"
 				ig = str(it.get("item_group") or "").lower()
 				iname = str(it.get("item_name") or it.get("item_code") or "").lower()
@@ -2719,7 +2731,9 @@ def get_new_cof_meta(quotation=None):
 					"qty": qty,
 					"rate": rate,
 					"buy": buy_rate,
-					"orc": orc_amt
+					"orc": orc_amt,
+					"orc_id": orc_row["orc_id"] if orc_row else "",
+					"opportunity_item": it.get("opportunity_item") or ""
 				})
 
 			# Contacts
@@ -2993,6 +3007,90 @@ def get_new_cof_meta(quotation=None):
 	}
 
 
+def _set_new_cof_totals(doc_dict, quotation):
+	"""Fill quantity, tax rows and totals of a new COF from its items and tax template."""
+	q = quotation or frappe._dict()
+	conv = flt(q.get("conversion_rate")) or 1.0
+	template = doc_dict.get("taxes_and_charges") or q.get("taxes_and_charges")
+
+	# Use the quotation's own tax rows unless another template was picked in the wizard
+	if q.get("taxes") and template == q.get("taxes_and_charges"):
+		source_rows = q.get("taxes")
+		tax_category = q.get("tax_category")
+	elif template and frappe.db.exists("Sales Taxes and Charges Template", template):
+		tmpl = frappe.get_doc("Sales Taxes and Charges Template", template)
+		source_rows = tmpl.get("taxes") or []
+		tax_category = tmpl.get("tax_category")
+	else:
+		source_rows, tax_category = [], q.get("tax_category")
+
+	net = 0.0
+	for it in doc_dict["items"]:
+		it["base_rate"] = flt(it["rate"] * conv, 2)
+		it["base_amount"] = flt(it["amount"] * conv, 2)
+		net += flt(it["amount"])
+	net = flt(net, 2)
+
+	running = net
+	taxes = []
+	for t in source_rows:
+		amount = flt(t.get("tax_amount"), 2) if t.get("charge_type") == "Actual" else flt(net * flt(t.get("rate")) / 100, 2)
+		running = flt(running + amount, 2)
+		taxes.append({
+			"doctype": "Sales Taxes and Charges",
+			"charge_type": t.get("charge_type"),
+			"account_head": t.get("account_head"),
+			"description": t.get("description"),
+			"cost_center": t.get("cost_center"),
+			"account_currency": t.get("account_currency"),
+			"gst_tax_type": t.get("gst_tax_type"),
+			"rate": flt(t.get("rate")),
+			"tax_amount": amount,
+			"tax_amount_after_discount_amount": amount,
+			"total": running,
+			"base_tax_amount": flt(amount * conv, 2),
+			"base_tax_amount_after_discount_amount": flt(amount * conv, 2),
+			"base_total": flt(running * conv, 2),
+		})
+
+	doc_dict.update({
+		"taxes_and_charges": template or None,
+		"tax_category": tax_category or None,
+		"taxes": taxes,
+		"total_quantity": sum(flt(it["qty"]) for it in doc_dict["items"]),
+	})
+	for field in ("currency", "conversion_rate", "selling_price_list", "price_list_currency", "plc_conversion_rate"):
+		if q.get(field):
+			doc_dict[field] = q.get(field)
+
+	tax_total = flt(running - net, 2)
+	for field, value in (
+		("total", net),
+		("net_total", net),
+		("total_taxes_and_charges", tax_total),
+		("grand_total", running),
+		("rounded_total", rounded(running)),
+	):
+		doc_dict[field] = value
+		doc_dict["base_" + field] = flt(value * conv, 2)
+
+
+def _new_cof_sales_team(quotation, sales_person, amount):
+	"""Sales Team of a new COF: the quotation's rows, else its sales person at 100%."""
+	rows = [
+		{f: r.get(f) for f in ("sales_person", "team_name", "contact_no", "mobile_no", "email_id", "commission_rate", "allocated_percentage")}
+		for r in ((quotation.get("sales_team") if quotation else None) or [])
+		if r.get("sales_person")
+	]
+	if not rows and sales_person:
+		email, mobile = _get_sales_person_contact_info(sales_person)
+		rows = [{"sales_person": sales_person, "contact_no": mobile, "mobile_no": mobile, "email_id": email, "allocated_percentage": 100.0}]
+	for r in rows:
+		r["doctype"] = "Sales Team"
+		r["allocated_amount"] = flt(amount * flt(r["allocated_percentage"]) / 100, 2)
+	return rows
+
+
 @frappe.whitelist()
 def create_new_cof(data):
 	"""
@@ -3113,12 +3211,12 @@ def create_new_cof(data):
 	except Exception as e:
 		frappe.log_error("Error resolving SQ fallback in create_new_cof", str(e))
 
-	for it in raw_items:
+	for it, orc_row in zip(raw_items, match_orc_items(opp_name, raw_items)):
 		item_code = it.get("item_code") or it.get("name") or "Item"
 		qty = flt(it.get("qty") or 1)
 		rate = flt(it.get("rate") or 0)
 		buy_rate = flt(it.get("buy") or it.get("purchase_rate") or 0)
-		orc_amt = flt(it.get("orc") or it.get("orc_amount") or 0)
+		orc_amt = orc_row["orc_amount"] if orc_row else flt(it.get("orc") or it.get("orc_amount") or 0)
 
 		sq_candidate = it.get("sq") or it.get("supplier_quotation")
 		if sq_candidate in ("—", "None", "undefined", "", None):
@@ -3162,9 +3260,15 @@ def create_new_cof(data):
 			"purchase_amount": qty * buy_rate,
 			"orc": 1 if orc_amt > 0 else 0,
 			"orc_amount": orc_amt,
+			"orc_id": orc_row["orc_id"] if orc_row else None,
 			"supplier_quotation": sq_candidate
 		})
 	doc_dict["items"] = items
+
+	# Taxes, totals and sales team come from the linked quotation
+	quotation = frappe.get_doc("Quotation", qtn_id) if qtn_id else None
+	_set_new_cof_totals(doc_dict, quotation)
+	doc_dict["sales_team"] = _new_cof_sales_team(quotation, valid_sp, doc_dict["base_rounded_total"])
 
 	# Contacts
 	raw_contacts = data.get("contacts") or []
@@ -3195,7 +3299,7 @@ def create_new_cof(data):
 	# Payment schedule
 	raw_schedule = data.get("schedule") or []
 	pay_schedule = []
-	base_date = data.get("po_date") or data.get("del_date") or frappe.datetime.get_today()
+	base_date = data.get("po_date") or data.get("del_date") or nowdate()
 
 	# Fetch linked quotation's payment schedule if available
 	qtn_sched = []
@@ -3220,11 +3324,11 @@ def create_new_cof(data):
 			due_str = str(ps.get("due") or ps.get("description") or ps.get("label") or "")
 			match = re.search(r"(\d+)\s*days?", due_str, re.I)
 			days = int(match.group(1)) if match else (15 if "delivery" in due_str.lower() else 0)
-			due_d = frappe.datetime.add_days(base_date, days)
+			due_d = add_days(base_date, days)
 
 		due_d_str = str(due_d)
 		while due_d_str in seen_dates:
-			due_d_str = str(frappe.datetime.add_days(due_d_str, 1))
+			due_d_str = str(add_days(due_d_str, 1))
 		seen_dates.add(due_d_str)
 
 		# Validate payment_term link: only set if valid doc exists
@@ -3268,7 +3372,7 @@ def create_new_cof(data):
 				p_term = None
 			due_d_str = str(qs.get("due_date") or base_date)
 			while due_d_str in seen_dates:
-				due_d_str = str(frappe.datetime.add_days(due_d_str, 1))
+				due_d_str = str(add_days(due_d_str, 1))
 			seen_dates.add(due_d_str)
 			pay_schedule.append({
 				"doctype": "Payment Schedule",

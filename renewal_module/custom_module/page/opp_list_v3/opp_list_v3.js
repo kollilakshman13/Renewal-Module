@@ -2701,13 +2701,17 @@ class opplistv3page {
 				<span class="olv3-best-sep">·</span>
 				<span class="olv3-best-cnt">${best.quotes_count || 1} replied</span>
 			</div>` : "";
+			const lostText = [r.opp_lost, r.opp_lost_reason].filter(Boolean).join(" · ");
+			const lostLine = stage === "Closed Lost" && !r.__olv3_pending && (lostText || canWrite)
+				? `<span class="olv3-lost-line ${lostText ? "" : "empty"}">${lostText ? `<b>${__("Lost reason")}:</b> <span class="tx" title="${esc(lostText)}">${esc(lostText)}</span>` : ""}${canWrite ? `<button type="button" data-act="lost-reason">${lostText ? __("Edit") : "+ " + __("Add lost reason")}</button>` : ""}</span>`
+				: "";
 			const sqChip = best ? `<span class="olv3-chip" style="background:#e0f2fe;color:#0369a1;font-weight:600">SQ received</span>` : "";
 
 			const prod = `<span class="olv3-prod">
 				<span class="ic" style="background:${bc[0]};color:${bc[1]}">${esc((r.brand || nm || "?")[0].toUpperCase())}</span>
 				<span class="pm"><b class="olv3-item-name" title="${esc(nm)}" data-full-text="${esc(nm)}">${esc(nm)}</b>${subCode ? `<span class="ds">${subCode}</span>` : ""}
 				<span class="olv3-chips">${sqChip}${this.itemChips(r)}</span>
-				${bestLine}</span></span>`;
+				${bestLine}${lostLine}</span></span>`;
 			const mgCell = `<span class="r mg olv3-icell-margin" data-label="Margin" style="font-weight:700;color:${mg === null ? "#9aa1bd" : mg < 0 ? "#be123c" : "#047857"}">${mg === null ? "—" : esc(cur(mg))}<span class="sm">${mg !== null && r.amount ? ((mg / r.amount) * 100).toFixed(1) + "%" : ""}</span></span>`;
 
 			const days = (d) => frappe.datetime.get_day_diff(d, frappe.datetime.get_today());
@@ -3014,21 +3018,12 @@ class opplistv3page {
 					$bad.css({ "border-color": "#ef4444", background: "#fef2f2" }).trigger("focus");
 					return;
 				}
-				if (pStage === "Closed Lost" && !this.doc.opp_lost_reason) {
-					const reason = await new Promise((resolve) => {
-						let got = null;
-						const d = new frappe.ui.Dialog({
-							title: __("Enter details"),
-							fields: [{ label: __("Lost Reason"), fieldname: "lost_reason", fieldtype: "Data", reqd: 1 }],
-							primary_action_label: __("Submit"),
-							primary_action: (values) => { got = values.lost_reason; d.hide(); },
-						});
-						d.onhide = () => resolve(got);
-						d.show();
-					});
-					if (!reason) return; // stay unsaved until a lost reason is given
-					this.doc.opp_lost_reason = reason;
+				let pLost = null;
+				if (pStage === "Closed Lost") {
+					pLost = await this.promptLostItem(pr);
+					if (!pLost) return; // cancelled: the row stays unsaved
 				}
+				this.applyLostItem(pr, pLost);
 				pr.sales_stage = pStage; pr[F.stage] = pStage;
 				if (pStage === "Closed Won" || pStage === "Closed Lost") {
 					pr.custom_closure_date = pr.custom_closure_date || frappe.datetime.get_today();
@@ -3045,6 +3040,22 @@ class opplistv3page {
 					pr.__olv3_pending = 1;
 					$btn.prop("disabled", false).text(__("Save item"));
 				}
+				return;
+			}
+			if (act === "lost-reason") {
+				const item = this.doc.items[i];
+				const before = { opp_lost: item.opp_lost, opp_lost_reason: item.opp_lost_reason };
+				const lost = await this.promptLostItem(item, true);
+				if (!lost) return;
+				this.applyLostItem(item, lost);
+				try {
+					await this.saveDoc();
+					frappe.show_alert({ message: __("Lost reason saved"), indicator: "green" });
+				} catch (err) {
+					this.applyLostItem(item, null);
+					Object.assign(item, before);
+				}
+				this.rerender();
 				return;
 			}
 			if (act === "upgrade") { this.openPicker("Upgrade", i); return; }
@@ -3091,6 +3102,14 @@ class opplistv3page {
 					return;
 				}
 				const r = this.doc.items[i];
+				if (v("stage") !== "Closed Lost") {
+					this.applyLostItem(r, null);
+				} else if (r.sales_stage !== "Closed Lost") {
+					// ask before changing anything, so Cancel leaves the row in edit mode as it was
+					const lost = await this.promptLostItem(r);
+					if (!lost) return;
+					this.applyLostItem(r, lost);
+				}
 				const wasPending = !!r.__olv3_pending;
 				delete r.__olv3_pending; delete r.__olv3_fcForced; delete r.__olv3_prevFc;
 				const conv = Number(this.doc.conversion_rate) || 1;
@@ -3119,31 +3138,6 @@ class opplistv3page {
 				}
 				if (r.sales_stage === "Closed Won" || r.sales_stage === "Closed Lost") {
 					r.custom_closure_date = r.custom_closure_date || frappe.datetime.get_today();
-				}
-				if (r.sales_stage === "Closed Lost" && !this.doc.opp_lost_reason) {
-					try {
-						await new Promise((resolve) => {
-							const d = new frappe.ui.Dialog({
-								title: __('Enter details'),
-								fields: [
-									{
-										label: __('Lost Reason'),
-										fieldname: 'lost_reason',
-										fieldtype: 'Data',
-										reqd: 1
-									}
-								],
-								primary_action_label: __('Submit'),
-								primary_action: (values) => {
-									d.hide();
-									this.doc.opp_lost_reason = values.lost_reason;
-									resolve();
-								}
-							});
-							d.onhide = () => resolve();
-							d.show();
-						});
-					} catch(e) {}
 				}
 				const prevDate = String(this._editing_item_prev_date || r.expected_date || "").trim();
 				const ed = String(v("exp") || r.expected_date || "").trim();
@@ -6097,6 +6091,117 @@ class opplistv3page {
 		];
 	}
 
+	// Put the popup's answers on the item row. The renewal dates are not item fields: the server
+	// reads them and creates the renewal in the same save.
+	applyLostItem(row, lost) {
+		delete row._renewal_start_date;
+		delete row._renewal_end_date;
+		if (!lost) {
+			if (row.opp_lost) row.opp_lost = "";
+			if (row.opp_lost_reason) row.opp_lost_reason = "";
+			return;
+		}
+		row.opp_lost = lost.type;
+		row.opp_lost_reason = lost.reason;
+		if (!this.doc.opp_lost_reason) this.doc.opp_lost_reason = lost.reason || lost.type;
+		if (lost.start_date) {
+			row._renewal_start_date = lost.start_date;
+			row._renewal_end_date = lost.end_date;
+		}
+	}
+
+	// Closed Lost popup: why the item was lost, and the product's dates for its renewal.
+	// alreadyLost: only adding or changing the reason, so the renewal starts switched off.
+	// Resolves to {type, reason, start_date?, end_date?}, or null when cancelled.
+	async promptLostItem(row, alreadyLost = false) {
+		const esc = frappe.utils.escape_html;
+		const { message: def } = await frappe.call({
+			method: "renewal_module.custom_module.page.opp_list_v3.opp_list_v3.get_lost_renewal_defaults",
+			args: { opportunity: this.doc.name, item_code: row.item_code, item_row: row.name || null },
+		});
+		const canRenew = !def.existing && !def.blocked;
+		const endFor = (start) => frappe.datetime.add_days(frappe.datetime.add_months(start, def.months), -1);
+		const [num, unit] = def.months % 12 ? [def.months, "month"] : [def.months / 12, "year"];
+		const term = `${num} ${__(num === 1 ? unit : unit + "s")}`;
+		const meta = [row.item_code !== row.item_name && row.item_code, __("Qty {0}", [row.qty || 1]), format_currency(flt(row.amount) || flt(row.qty) * flt(row.rate), this.doc.currency || "INR")].filter(Boolean).join(" · ");
+
+		return new Promise((resolve) => {
+			let result = null, type = row.opp_lost || "", autoEnd = endFor(def.start_date);
+			const d = new frappe.ui.Dialog({
+				title: alreadyLost ? __("Lost reason") : __("Mark item as Closed Lost"),
+				fields: [{ fieldtype: "HTML", fieldname: "body" }],
+				primary_action_label: __("Save"),
+				primary_action: () => submit(),
+				secondary_action_label: __("Cancel"),
+				secondary_action: () => d.hide(),
+			});
+			d.$wrapper.addClass("olv3-lost-dlg");
+			const $b = d.get_field("body").$wrapper.html(`
+				<div class="ll-item"><b>${esc(row.item_name || row.item_code || "")}</b><span>${esc(meta)}</span></div>
+				<div class="ll-sec">
+					<div class="ll-h">${__("Why was it lost?")} <i>*</i></div>
+					<div class="ll-pills">${def.reasons.map((x) => `<button type="button" class="${x === type ? "on" : ""}" data-type="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+					<label class="ll-l" for="ll-reason">${__("Details")} <i class="ll-dreq">*</i></label>
+					<input id="ll-reason" class="ll-in" maxlength="140" value="${esc(row.opp_lost_reason || "")}" placeholder="${__("e.g. Competitor quoted a lower price")}">
+				</div>
+				<div class="ll-sec">${canRenew ? `
+					<label class="ll-switch"><input type="checkbox" class="ll-ren" ${alreadyLost ? "" : "checked"}><span class="tr"></span>
+						<span class="tx"><b>${__("Create a renewal")}</b><small>${__("Reminds you to follow up before the product's term ends")}</small></span></label>
+					<div class="ll-dates">
+						<div><label class="ll-l" for="ll-start">${__("Start date")} <i>*</i></label><input id="ll-start" type="date" class="ll-in" value="${def.start_date}"></div>
+						<div><label class="ll-l" for="ll-end">${__("End date")} <i>*</i></label><input id="ll-end" type="date" class="ll-in" value="${autoEnd}"></div>
+						<small>${__("Product term: {0}", [term])}</small>
+					</div>` : `<div class="ll-info">${def.existing
+						? __("Renewal {0} already exists for this item.", [`<a href="/app/renewal-list/${encodeURIComponent(def.existing)}" target="_blank">${esc(def.existing)}</a>`])
+						: __("No renewal will be created: {0}.", [esc(def.blocked)])}</div>`}
+				</div>
+				<div class="ll-err" role="alert"></div>`);
+			const wantsRenewal = () => $b.find(".ll-ren").is(":checked");
+			const refresh = () => {
+				$b.find(".ll-dreq").toggle(type === "Others");
+				$b.find(".ll-dates").toggle(wantsRenewal());
+				d.get_primary_btn().text(wantsRenewal() ? __("Save & Create Renewal") : __("Save"));
+			};
+			const fail = (msg, $el) => { $b.find(".ll-err").text(msg); if ($el) $el.addClass("bad").trigger("focus"); };
+			const submit = () => {
+				$b.find(".bad").removeClass("bad");
+				const $reason = $b.find("#ll-reason"), $start = $b.find("#ll-start"), $end = $b.find("#ll-end");
+				const reason = $reason.val().trim();
+				if (!type) return fail(__("Please choose why the item was lost."), $b.find(".ll-pills"));
+				if (type === "Others" && !reason) return fail(__("Please enter the details for Others."), $reason);
+				const out = { type, reason };
+				if (wantsRenewal()) {
+					if (!$start.val()) return fail(__("Please select the start date."), $start);
+					if (!$end.val()) return fail(__("Please select the end date."), $end);
+					if ($end.val() <= $start.val()) return fail(__("End date must be after the start date."), $end);
+					out.start_date = $start.val();
+					out.end_date = $end.val();
+				}
+				result = out;
+				d.hide();
+			};
+			$b.on("click", ".ll-pills button", (e) => {
+				type = $(e.currentTarget).data("type");
+				$(e.currentTarget).addClass("on").siblings().removeClass("on");
+				$b.find(".ll-pills").removeClass("bad");
+				$b.find(".ll-err").text("");
+				refresh();
+			});
+			$b.on("input change", ".ll-in", (e) => { $(e.currentTarget).removeClass("bad"); $b.find(".ll-err").text(""); });
+			$b.on("change", ".ll-ren", refresh);
+			$b.on("change", "#ll-start", () => {
+				// end date follows the product's term until another one is picked
+				const start = $b.find("#ll-start").val(), $end = $b.find("#ll-end");
+				if (!start || ($end.val() && $end.val() !== autoEnd)) return;
+				autoEnd = endFor(start);
+				$end.val(autoEnd);
+			});
+			d.onhide = () => resolve(result);
+			refresh();
+			d.show();
+		});
+	}
+
 	promptItemDateChangeReason(itemName, prevDate, newDate) {
 		return new Promise((resolve, reject) => {
 			const reasonCats = this.getReasonCategoryOptions();
@@ -8456,9 +8561,8 @@ class opplistv3page {
 								const s = String(item || "").trim();
 								if (s && !L.owners.includes(s)) L.owners.push(s);
 							});
-						} else if ((fn === "status" || fn === "custom_status") && (opLower === "=" || opLower === "equals" || opLower === "==")) {
-							L.status = String(cleanVal || "").trim() || "All";
 						} else {
+							// status and custom_status stay separate advanced filters; the Status dropdown has its own ?status= param
 							const key = dt && dt !== "Opportunity" ? `${dt}:${fn}` : fn;
 							const exists = L.adv.some(a => (a[0] === dt || (!a[0] && dt === "Opportunity")) && a[1] === fn && a[2] === op && a[3] == cleanVal);
 							if (!exists) {
@@ -10144,7 +10248,8 @@ class opplistv3page {
 				const [dt, fn, op, v] = c.length === 4 || c.length === 5 ? c : ["Opportunity"].concat(c);
 				if (fn === "name" && op === "in") L.ids = [].concat(v);
 				else if (fn === "party_name" && op === "in") L.custs = [].concat(v);
-				else if (fn === "status" && op === "=") L.status = v;
+				// the Status dropdown is saved as custom_status; the status field is a separate advanced filter
+				else if (fn === "custom_status" && op === "=" && L.status === "All") L.status = v;
 				else {
 					const key = dt && dt !== "Opportunity" ? `${dt}:${fn}` : fn;
 					L.adv.push([dt || "Opportunity", fn, op, v, key]);

@@ -600,10 +600,8 @@ def build_sql_condition(table_sql, col_name, op, val, param_prefix, params):
 	"""
 	Builds a parameterized SQL condition snippet for parent or child fields.
 	"""
-	if col_name == "status" and table_sql == "`tabOpportunity`":
-		col_sql = f"IFNULL(NULLIF({table_sql}.`custom_status`, ''), {table_sql}.`status`)"
-	else:
-		col_sql = f"{table_sql}.`{col_name}`"
+	# status and custom_status are separate fields: each filters on its own column
+	col_sql = f"{table_sql}.`{col_name}`"
 	op_lower = str(op or "").strip().lower()
 	op_lower = OP_ALIAS_MAP.get(op_lower, op_lower)
 
@@ -3155,6 +3153,129 @@ def get_opportunity_history_logs(opportunity):
 	return logs
 
 
+# ----------------------------------------------------------------- renewal for a Closed Lost item
+
+LOST_RENEWAL_STATUS = "New Opp"  # the customer bought elsewhere: chase it when that term ends
+
+
+def _lost_item_renewal(opportunity, item_code, item_row):
+	"""Renewal already made for this lost item, if any. The same item can be lost on several rows."""
+	made = frappe.db.sql("""
+		SELECT DISTINCT r.name FROM `tabRenewal List` r
+		JOIN `tabRenewal Item` ri ON ri.parent = r.name AND ri.parenttype = 'Renewal List'
+		WHERE r.opportunity_id = %s AND ri.item_code = %s ORDER BY r.creation DESC
+	""", (opportunity, item_code))
+	others = frappe.db.count("Opportunity Item", {
+		"parent": opportunity, "item_code": item_code, "sales_stage": "Closed Lost", "name": ["!=", item_row or ""],
+	})
+	return made[0][0] if len(made) > others else None
+
+
+def _opp_customer(doc):
+	for value in (doc.party_name if doc.opportunity_from == "Customer" else None, doc.customer_name):
+		if value and frappe.db.exists("Customer", value):
+			return value
+	return None
+
+
+@frappe.whitelist()
+def get_lost_renewal_defaults(opportunity, item_code, item_row=None):
+	"""What the Closed Lost popup needs: the item's term, and why a renewal cannot be made, if so."""
+	doc = _opp_for(opportunity, "write")
+	term = frappe.db.get_value("Item", item_code, ["tenure", "years", "months"], as_dict=True) or {}
+	# Tenure says which number counts; the other one is often left filled in
+	months = cint(term.get("months")) if term.get("tenure") == "Months" else cint(term.get("years")) * 12
+	existing = _lost_item_renewal(doc.name, item_code, item_row)
+	blocked = ""
+	if not _opp_customer(doc):
+		blocked = frappe._("this opportunity has no customer record yet")
+	elif not frappe.has_permission("Renewal List", "create"):
+		blocked = frappe._("you do not have permission to create renewals")
+	reasons = frappe.get_meta("Opportunity Item").get_field("opp_lost")
+	return {
+		"reasons": [o.strip() for o in (reasons.options or "").split("\n") if o.strip()] if reasons else [],
+		"start_date": nowdate(),
+		"months": months or 12,
+		"existing": existing,
+		"blocked": blocked,
+	}
+
+
+def _create_lost_item_renewals(doc):
+	"""Create the renewals asked for in the Closed Lost popup.
+
+	Runs inside the opportunity save, so the item and its renewal are saved together or not at all.
+	"""
+	for it in doc.get("items") or []:
+		start, end = it.get("_renewal_start_date"), it.get("_renewal_end_date")
+		if not (start and end) or it.sales_stage != "Closed Lost":
+			continue
+		if getdate(end) <= getdate(start):
+			frappe.throw(frappe._("Renewal End Date must be after Start Date"))
+		if _lost_item_renewal(doc.name, it.item_code, it.name):
+			continue
+		customer = _opp_customer(doc)
+		if not customer:
+			frappe.throw(frappe._("A renewal needs a customer record. {0} has none yet.").format(doc.name))
+
+		from renewal_module.custom_module.page.renewals_v3.renewals_v3 import _log
+
+		cust = frappe.get_doc("Customer", customer)
+		teams = list(doc.get("sales_team") or []) + list(cust.get("sales_team") or [])
+		item = frappe.db.get_value("Item", it.item_code, ["item_name", "brand", "item_group", "stock_uom", "description"], as_dict=True) or {}
+		qty, rate = flt(it.qty) or 1, flt(it.rate)
+		amount = flt(it.amount) or qty * rate
+		name = it.item_name or item.get("item_name") or it.item_code
+
+		ren = frappe.new_doc("Renewal List")
+		if doc.company == "VAARAAHI CAPITALS PRIVATE LIMITED":
+			ren.naming_series = "VRN-.YYYY.-.####"
+		ren.update({
+			"customer_name": customer,
+			"company": doc.company,
+			"status": LOST_RENEWAL_STATUS,
+			"product_name": name,
+			"start_date": start,
+			"end_date": end,
+			"total_quantity": qty,
+			"total_amount": amount,
+			"opportunity_id": doc.name,
+			"renewal_owner": doc.opportunity_owner or cust.get("account_manager"),
+			"sales_user": next((t.sales_person for t in teams if t.sales_person), None),
+			"sales_team": next((t.get("team_name") for t in teams if t.get("team_name")), None),
+			"note": ": ".join(x for x in (it.get("opp_lost"), it.get("opp_lost_reason")) if x) or doc.get("opp_lost_reason"),
+		})
+		row = {
+			"item_code": it.item_code,
+			"item_name": name,
+			"description": it.description or item.get("description"),
+			"item_group": it.item_group or item.get("item_group"),
+			"brand": it.brand or item.get("brand"),
+			"item_brand": it.brand or item.get("brand"),
+			"qty": qty,
+			"uom": it.uom or item.get("stock_uom"),
+			"stock_uom": item.get("stock_uom"),
+			"conversion_factor": 1,
+			"stock_qty": qty,
+			"rate": rate,
+			"amount": amount,
+			"start_date": start,
+			"end_date": end,
+		}
+		cost_center = frappe.get_cached_value("Company", doc.company, "cost_center")
+		if cost_center:
+			row["cost_center"] = cost_center
+		ren.append("items", row)
+		for c in doc.get("contact_list") or []:
+			ren.append("contact_list", {f: c.get(f) for f in ("user_name", "mobile_no", "email_id", "designation", "poc")})
+		ren.insert()
+		_log(ren.name, "Renewal created", f"From Closed Lost item {name} in {doc.name}")
+		frappe.msgprint(
+			frappe._("Renewal {0} created for {1}").format(frappe.utils.get_link_to_form("Renewal List", ren.name), frappe.utils.escape_html(name)),
+			alert=True, indicator="green",
+		)
+
+
 def on_opportunity_update(doc, method=None):
 	"""
 	Hook called on Opportunity update.
@@ -3162,6 +3283,8 @@ def on_opportunity_update(doc, method=None):
 	deal value changes, owner reassignments, closure status changes, item additions,
 	item removals, and item edits, logging them into Opportunity Activity Log.
 	"""
+	_create_lost_item_renewals(doc)
+
 	# Always persist item discount percentages to tabOpportunity Item if present
 	try:
 		for it in doc.get("items", []):

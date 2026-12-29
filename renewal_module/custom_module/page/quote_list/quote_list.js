@@ -5037,6 +5037,7 @@ class QuoteListPage {
 			contact_person_label: "",
 			account_holder: "",
 			pan_number: "",
+			tds: { rate: 0.02, remaining: 15000 },
 			bankDetailsCache: [],
 			items: orcItems.map(it => {
 				const qty = Number(it.qty || 0);
@@ -5080,8 +5081,13 @@ class QuoteListPage {
 		const totalQty = () => state.items.reduce((s, it) => s + Number(it.qty || 0), 0);
 		const tdsAmount = () => {
 			const sub = totalCommission();
-			return sub > 15000 ? sub * 0.05 : 0;
+			return sub >= state.tds.remaining ? Math.round(sub * state.tds.rate * 100) / 100 : 0;
 		};
+		// TDS depends on what this PAN already earned in the financial year
+		const loadTds = () => frappe.call({
+			method: "renewal_module.custom_module.page.orc_list_v3.orc_list_v3.get_tds_context",
+			args: { pan_number: state.pan_number },
+		}).then((r) => { if (r.message) state.tds = r.message; });
 		const grandTotal = () => totalCommission() - tdsAmount();
 		const fmt = n => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
@@ -5121,7 +5127,7 @@ class QuoteListPage {
 			<span style="color:#9ca3af;">Sub Total</span><br><strong>${fmt(totalCommission())}</strong>
 		</div>
 		<div style="margin-top:8px;">
-			<span style="color:#9ca3af;">(-) TDS @ 5%</span><br><strong style="color:#dc2626;">${fmt(tdsAmount())}</strong>
+			<span style="color:#9ca3af;">(-) TDS @ 2%</span><br><strong style="color:#dc2626;">${fmt(tdsAmount())}</strong>
 		</div>
 		<div style="border-top:1px solid rgba(0,0,0,0.06);margin-top:8px;padding-top:8px;">
 			<span style="color:#9ca3af;">Grand Total</span><br><strong style="color:#16a34a;">${fmt(grandTotal())}</strong>
@@ -5254,7 +5260,7 @@ class QuoteListPage {
 					<strong>Sub Total</strong><strong>${fmt(totalCommission())}</strong>
 				</div>
 				<div style="display:flex;justify-content:space-between;padding-top:6px;font-size:13px;">
-					<span style="color:#dc2626;">(-) TDS @ 5%</span><span style="color:#dc2626;">${fmt(tdsAmount())}</span>
+					<span style="color:#dc2626;">(-) TDS @ 2%</span><span style="color:#dc2626;">${fmt(tdsAmount())}</span>
 				</div>
 				<div style="display:flex;justify-content:space-between;padding-top:10px;margin-top:6px;border-top:1px solid rgba(0,0,0,0.08);font-size:15px;">
 					<strong>Grand Total</strong><strong style="color:#16a34a;">${fmt(grandTotal())}</strong>
@@ -5512,6 +5518,7 @@ class QuoteListPage {
 					state.account_holder = row ? row.person || "" : "";
 					state.pan_number = row ? row.pan_number || "" : "";
 					repaint();
+					loadTds().then(repaint);
 				});
 
 				d.$wrapper.find("#qlOrcAddBankBtn").on("click", () => {
@@ -5529,6 +5536,7 @@ class QuoteListPage {
 								state.account_holder = newRow.person || "";
 								state.pan_number = newRow.pan_number || "";
 								repaint();
+								loadTds().then(repaint);
 							});
 						})
 						.catch(() => {
@@ -5585,7 +5593,7 @@ class QuoteListPage {
 						sales_partner: state.sales_partner,
 						opportunity_id: oppId,
 						customer_name: record.party_name || record.customer_name || oppDoc.customer_name,
-						account_holder: state.contact_person,
+						account_holder: state.account_holder || state.contact_person,
 						contact_person: state.contact_person,
 						pan_number: state.pan_number,
 						items: orcItemRows,

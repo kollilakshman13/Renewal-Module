@@ -2141,6 +2141,27 @@ def delete_supplier_quotation_attachment(file_name):
 
 
 @frappe.whitelist()
+def update_supplier_quotation_subject(name, subject):
+	"""
+	Add or change the subject of a Supplier Quotation (draft or submitted).
+	"""
+	doc = frappe.get_doc("Supplier Quotation", name)
+	if not has_sq_permission(doc, "write"):
+		frappe.throw(_("Not permitted to edit Supplier Quotation"), frappe.PermissionError)
+	if doc.docstatus == 2:
+		frappe.throw(_("Cannot change the subject of a cancelled Supplier Quotation"))
+
+	subject = (subject or "").strip()
+	if not subject:
+		frappe.throw(_("Subject is mandatory"))
+	if len(subject) > 140:
+		frappe.throw(_("Subject cannot be longer than 140 characters"))
+
+	frappe.db.set_value("Supplier Quotation", name, "subject", subject)
+	return {"subject": subject}
+
+
+@frappe.whitelist()
 def update_supplier_quotation_valid_till(name, valid_till):
 	"""
 	Update validity date for a Supplier Quotation.
@@ -2199,6 +2220,10 @@ def create_supplier_quotation(doc_data):
 	if not doc_data.get("supplier_attachment"):
 		frappe.throw(_("Supplier Attachment is mandatory"))
 
+	subject = (doc_data.get("subject") or "").strip()
+	if not subject:
+		frappe.throw(_("Subject is mandatory"))
+
 	supplier = str(raw_supp).strip()
 	# Resolve supplier docname if formatted as "Supplier Name (Supplier ID)" or supplier_name
 	if not frappe.db.exists("Supplier", supplier):
@@ -2218,6 +2243,7 @@ def create_supplier_quotation(doc_data):
 		frappe.throw(_("Supplier: {0} does not exists").format(raw_supp))
 
 	doc = frappe.new_doc("Supplier Quotation")
+	doc.subject = subject
 	doc.supplier = supplier
 	doc.supplier_name = frappe.db.get_value("Supplier", doc.supplier, "supplier_name") or doc.supplier
 	doc.transaction_date = doc_data.get("transaction_date") or nowdate()
@@ -2569,6 +2595,11 @@ def get_opportunity_supplier_quote_context(opportunity):
 	currency = opp.currency or "INR"
 	company = opp.company or frappe.defaults.get_user_default("Company") or ""
 
+	# Same rule as opp_list_v3: older opportunities keep their subject in the title
+	subject = (opp.get("subject") or "").strip()
+	if not subject and opp.title not in (opp.customer_name, opp.party_name):
+		subject = (opp.title or "").strip()
+
 	items = []
 	for it in (opp.items or []):
 		item_code = it.item_code
@@ -2640,6 +2671,7 @@ def get_opportunity_supplier_quote_context(opportunity):
 		"opportunity": opp.name,
 		"customer_name": cust_name,
 		"title": opp.title or "",
+		"subject": subject,
 		"status": opp.status,
 		"currency": currency,
 		"company": company,

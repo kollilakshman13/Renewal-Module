@@ -1805,6 +1805,13 @@ def get_quotation_detail(name):
 
 	# Item margins and dynamic buying rates resolution
 	items = d.get("items") or []
+
+	# Quotation Item has no ORC fields: read them from the opportunity's ORC
+	from renewal_module.custom_module.page.orc_list_v3.orc_list_v3 import match_orc_items
+	opp_id = doc.opportunity or next((it.get("prevdoc_docname") for it in items if it.get("prevdoc_docname")), None)
+	for it, orc_row in zip(items, match_orc_items(opp_id, items)):
+		if orc_row:
+			it.update(orc_row)
 	total_buying = 0.0
 
 	# Bulk pre-fetching for item buying rate lookups to eliminate N+1 queries
@@ -4900,7 +4907,12 @@ def get_opportunity_quote_context(opportunity):
 	# Items
 	items = []
 	sq_names_set = set()
-	for idx, it in enumerate(opp.get("items") or []):
+	from renewal_module.custom_module.page.orc_list_v3.orc_list_v3 import _commission_amount, match_orc_items
+	opp_items = opp.get("items") or []
+	orc_rows = match_orc_items(opp.name, [
+		{"opportunity_item": it.name, "item_code": it.item_code, "qty": it.qty} for it in opp_items
+	])
+	for idx, it in enumerate(opp_items):
 		qty = flt(it.qty) or 1.0
 		sell_rate = flt(it.rate) or 0.0
 		# Buying rate / spq_rate
@@ -4914,8 +4926,11 @@ def get_opportunity_quote_context(opportunity):
 		if sq_val:
 			sq_names_set.add(sq_val)
 
-		orc_flag = bool(it.get("orc"))
-		orc_amt = flt(it.get("rate_value")) or (round(sell_rate * 0.038, 2) if orc_flag else 0.0)
+		# The wizard works with ORC per unit: from the ORC if created, else the opportunity's terms
+		orc_row = orc_rows[idx]
+		orc_flag = bool(orc_row or cint(it.get("orc")))
+		orc_line = orc_row["orc_amount"] if orc_row else (_commission_amount(it.as_dict()) if orc_flag else 0.0)
+		orc_amt = flt(orc_line / qty, 2)
 
 		item_name = it.get("item_name") or it.get("item_code") or ""
 		raw_desc = it.get("description") or ""
@@ -4944,7 +4959,7 @@ def get_opportunity_quote_context(opportunity):
 			"buying_rate": buy_rate,
 			"orc": orc_flag,
 			"orc_amount": orc_amt,
-			"orc_id": it.get("orc_id") or ("ORC-26-0043" if orc_flag else ""),
+			"orc_id": orc_row["orc_id"] if orc_row else "",
 			"supplier_quotation": sq_val,
 			"renewal_id": it.get("renewal_id") or "",
 			"discount_percentage": flt(it.get("discount_percentage")) or 0.0,
