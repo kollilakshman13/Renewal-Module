@@ -183,6 +183,12 @@ function initOppInsights(root) {
 		return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
 	}
 
+	// Opportunity detail in Opp List V3
+	function oppUrl(id) {
+		const base = window.location.pathname.split('/opp-insights')[0]; // e.g. "/app"
+		return `${base}/opp-list-v3/${encodeURIComponent(id)}`;
+	}
+
 	function getUrlFilterParams() {
 		const params = new URLSearchParams(window.location.search);
 		return {
@@ -210,7 +216,7 @@ function initOppInsights(root) {
 		window.history.replaceState(null, '', newUrl);
 	}
 
-	const args = frappe.route_options || {};
+	let args = frappe.route_options || {};
 	frappe.route_options = null; // consume once, avoid stale reuse on next visit
 	const urlFilters = getUrlFilterParams(); // URL takes priority over route_options below
 
@@ -220,6 +226,8 @@ function initOppInsights(root) {
 		const raw = new URLSearchParams(window.location.search).get('dash');
 		dashFilter = raw ? JSON.parse(raw) : null;
 	} catch (e) { dashFilter = null; }
+	// the dash link is complete: route_options may still hold filters from the previous page's URL
+	if (dashFilter) args = {};
 	// First visit from the dashboard: copy its filters into this page's own filter controls.
 	// After that the controls are the source of truth (changing one updates the result);
 	// `dp=1` in the URL marks that the copy was done, so a refresh keeps the user's changes.
@@ -236,7 +244,9 @@ function initOppInsights(root) {
 		// Dashboard split: "New" = New only, "Renewal" = Renewal + Additional + Add-on + Upgrade
 		urlFilters.opp_type = d.opp_type === 'Renewal' ? '__renewal__' : (d.opp_type === 'New' ? '__new__' : ((d.opp_types || []).join(',') || null));
 		urlFilters.sales_person = sps.join(',') || null;
-		urlFilters.based_on = d.created_from ? 'creation' : 'expected';
+		// the dashboards count won and lost items by Closure Date; the Review Dashboard has its own date rules
+		const closedOnly = d.src !== 'review' && stages.length && stages.every(x => ['Closed Won', 'Closed Lost'].includes(x));
+		urlFilters.based_on = d.created_from ? 'creation' : (closedOnly ? 'closure' : 'expected');
 		urlFilters.forecast = (d.forecast === 'Include' || d.forecast === 'Exclude') ? d.forecast : null;
 		const rf = d.created_from || d.from || (d.no_dates ? null : d.range_from);
 		const rt = d.created_to || d.to || (d.no_dates ? null : d.range_to);
@@ -258,7 +268,7 @@ function initOppInsights(root) {
 			.concat(d.age_min != null || d.age_max != null ? [`Open, ${d.age_min != null ? d.age_min : 0}${d.age_max != null ? '–' + d.age_max : '+'} days old`] : (d.open_only ? ['Open only'] : []))
 			.concat(d.fixed || [])
 			.filter(Boolean);
-		el.innerHTML = `<span class="oi-dash-chip" title="${frappe.utils.escape_html(d.label || '')}">From Opportunity Dashboard · ${frappe.utils.escape_html(fixed.join(' · '))}
+		el.innerHTML = `<span class="oi-dash-chip" title="${frappe.utils.escape_html(d.label || '')}">From ${d.src === 'review' ? 'Review Dashboard' : 'Opportunity Dashboard'} · ${frappe.utils.escape_html(fixed.join(' · '))}
 			<a href="#" class="oi-dash-clear" title="Remove dashboard filter">&times;</a></span>`;
 		el.querySelector('.oi-dash-clear').addEventListener('click', (e) => {
 			e.preventDefault();
@@ -282,21 +292,27 @@ function initOppInsights(root) {
 		const keyField = OI_GROUP_KEY_FIELD[groupBy] || 'customer';
 		rows.forEach(r => {
 			const custKey = r[keyField] || 'Unknown';
-			if (!customers[custKey]) customers[custKey] = { opps: {}, total: 0, buyingTotal: 0, marginTotal: 0, salesPersons: new Set() };
+			if (!customers[custKey]) customers[custKey] = { opps: {}, total: 0, qtyTotal: 0, buyingTotal: 0, orcTotal: 0, marginTotal: 0, salesPersons: new Set() };
 			const oppKey = r.opportunity || 'Unknown';
-			if (!customers[custKey].opps[oppKey]) customers[custKey].opps[oppKey] = { items: [], total: 0, salesPerson: r.sales_person || '', subject: r.subject || '' };
+			if (!customers[custKey].opps[oppKey]) customers[custKey].opps[oppKey] = { items: [], total: 0, qtyTotal: 0, buyingTotal: 0, orcTotal: 0, marginTotal: 0, salesPerson: r.sales_person || '', subject: r.subject || '' };
 			customers[custKey].opps[oppKey].items.push(r);
 			customers[custKey].opps[oppKey].total += (r.amount || 0);
+			customers[custKey].opps[oppKey].qtyTotal += (r.qty || 0);
+			customers[custKey].opps[oppKey].buyingTotal += (r.buying_amount || 0);
+			customers[custKey].opps[oppKey].orcTotal += (r.orc_amount || 0);
+			customers[custKey].opps[oppKey].marginTotal += (r.margin || 0);
 			customers[custKey].total += (r.amount || 0);
+			customers[custKey].qtyTotal += (r.qty || 0);
 			customers[custKey].buyingTotal += (r.buying_amount || 0);
+			customers[custKey].orcTotal += (r.orc_amount || 0);
 			customers[custKey].marginTotal += (r.margin || 0);
 			(r.sales_person || '').split(',').map(s => s.trim()).filter(Boolean).forEach(sp => customers[custKey].salesPersons.add(sp));
 		});
 		return Object.entries(customers)
 			.map(([name, d]) => ({
-				name, total: d.total, buyingTotal: d.buyingTotal, marginTotal: d.marginTotal,
+				name, total: d.total, qtyTotal: d.qtyTotal, buyingTotal: d.buyingTotal, orcTotal: d.orcTotal, marginTotal: d.marginTotal,
 				salesPersons: Array.from(d.salesPersons).join(', '),
-				opps: Object.entries(d.opps).map(([oppName, od]) => ({ name: oppName, total: od.total, items: od.items, salesPerson: od.salesPerson, subject: od.subject }))
+				opps: Object.entries(d.opps).map(([oppName, od]) => ({ name: oppName, total: od.total, qtyTotal: od.qtyTotal, buyingTotal: od.buyingTotal, orcTotal: od.orcTotal, marginTotal: od.marginTotal, items: od.items, salesPerson: od.salesPerson, subject: od.subject }))
 			}))
 			.sort((a, b) => b.total - a.total);
 	}
@@ -387,7 +403,7 @@ function initOppInsights(root) {
 				linkEl.addEventListener('click', (e) => {
 					e.stopPropagation();
 					console.log('[opp-insights link] navigating with id:', el.dataset.oppId);
-					frappe.set_route('opp-list', el.dataset.oppId);
+					frappe.set_route('opp-list-v3', el.dataset.oppId);
 					setTimeout(() => console.log('[opp-insights link] route after navigate:', frappe.get_route()), 300);
 				});
 			}
@@ -679,14 +695,15 @@ function initOppInsights(root) {
 
 		function renderPagination() {
 		const el = root.querySelector('#oi-pagination');
-		const shownCustomers = groupRows(accumulatedRows).length;
+		const shownCustomers = groupRows(accumulatedRows, activeGroupBy).length;
+		const groupLabel = { customer: 'customers', brand: 'brands', sales_stage: 'sales stages' }[activeGroupBy];
 		el.innerHTML = `
 			<div>
 				<label style="margin-right:6px;">Show</label>
 				<select class="oi-page-size-select" id="oi-page-size">
 					${[20, 50, 100, 500, 1000].map(n => `<option value="${n}" ${n === currentPageSize ? 'selected' : ''}>${n}</option>`).join('')}
 				</select>
-				<span style="margin-left:10px;">Showing ${shownCustomers} of ${grandTotalCustomers} customers</span>
+				<span style="margin-left:10px;">Showing ${shownCustomers} of ${grandTotalCustomers} ${groupLabel}</span>
 			</div>
 			<button class="oi-load-more-btn" id="oi-load-more" ${shownCustomers >= grandTotalCustomers ? 'disabled' : ''}>Load More</button>
 		`;
@@ -700,6 +717,105 @@ function initOppInsights(root) {
 			currentOffset += currentPageSize;
 			fetchReport(true);
 		});
+	}
+
+	// Sales person cell: first name and a "+N" count; hover, focus or tap lists everyone
+	function salesPersonHtml(value) {
+		const esc = v => frappe.utils.escape_html(v);
+		const names = Array.from(new Set((value || '').split(',').map(n => n.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+		if (!names.length) return '';
+		const many = names.length > 1;
+		return `
+			<span class="omd-sp" ${many ? `data-sp-many tabindex="0" aria-label="${esc(names.length + ' sales persons: ' + names.join(', '))}"` : `title="${esc(names[0])}"`}>
+				<span class="omd-sp-name">${esc(names[0])}</span>
+				${many ? `<span class="omd-sp-more">+${names.length - 1}</span>
+				<span class="omd-sp-pop">
+					<span class="omd-sp-pop-title">${names.length} sales persons</span>
+					${names.map(n => `<span class="omd-sp-pop-row">${esc(n)}</span>`).join('')}
+				</span>` : ''}
+			</span>`;
+	}
+
+	// Labelled Qty / Amount / Buying / ORC / Margin, used on every row of all three tabs
+	function groupTotalsHtml(g) {
+		const cell = (label, value, cls) => `<span class="omd-dg-amt omd-dg-stat ${cls}"><span class="omd-dg-stat-label">${label}</span>${value}</span>`;
+		return [
+			cell('Qty', g.qtyTotal.toLocaleString('en-IN'), 'omd-dg-amt-qty'),
+			cell('Amount', fmtINR(g.total), 'omd-dg-amt-selling'),
+			cell('Buying', fmtINR(g.buyingTotal), 'omd-dg-amt-buying'),
+			cell('ORC', fmtINR(g.orcTotal), 'omd-dg-amt-orc'),
+			cell('Margin', fmtINR(g.marginTotal), 'omd-dg-amt-profit'),
+		].join('');
+	}
+
+	// Brand tab: Brand -> Item -> Opportunities
+	function groupItems(g) {
+		const items = new Map();
+		g.opps.forEach(o => o.items.forEach(r => {
+			const key = r.item_code || r.item_name || 'Unknown';
+			if (!items.has(key)) items.set(key, { code: r.item_code || '', name: r.item_name || key, lines: [], opps: new Set(), total: 0, qtyTotal: 0, buyingTotal: 0, orcTotal: 0, marginTotal: 0 });
+			const d = items.get(key);
+			d.lines.push(r);
+			d.opps.add(r.opportunity);
+			d.total += (r.amount || 0);
+			d.qtyTotal += (r.qty || 0);
+			d.buyingTotal += (r.buying_amount || 0);
+			d.orcTotal += (r.orc_amount || 0);
+			d.marginTotal += (r.margin || 0);
+		}));
+		return Array.from(items.values()).sort((a, b) => b.total - a.total);
+	}
+
+	function brandItemsHtml(items) {
+		const esc = v => frappe.utils.escape_html(String(v == null ? '' : v));
+		const badge = (v, cls) => v ? `<span class="omd-badge ${cls}">${esc(v)}</span>` : '';
+		return items.map(it => `
+			<div class="omd-dg-opp" data-opp-toggle>
+				<div class="omd-dg-opp-row omd-dg-opp-row-stats">
+					<span class="omd-dg-chevron-sm">▸</span>
+					<span class="omd-dg-opp-text">
+						<span class="omd-dg-item-name" title="${esc(it.name)}">${esc(it.name)} <span class="omd-dg-cust-count">(${it.opps.size} opp${it.opps.size === 1 ? '' : 's'})</span></span>
+						${it.code && it.code !== it.name ? `<span class="omd-dg-opp-id-sub">${esc(it.code)}</span>` : ''}
+					</span>
+					${groupTotalsHtml(it)}
+				</div>
+				<div class="omd-dg-items" style="display:none;">
+					<table class="omd-drill-table">
+						<thead>
+							<tr>
+								<th>Opportunity</th><th>Customer</th><th>Sales Person</th><th>Qty</th><th>Rate</th><th>Selling Amt</th>
+								<th>Buying Amt</th><th>ORC Amt</th><th>Margin</th><th>Net Profit</th><th>Expected Date</th>
+							</tr>
+						</thead>
+						<tbody>
+							${it.lines.slice().sort((a, b) => (b.amount || 0) - (a.amount || 0)).map(r => `
+								<tr>
+									<td>
+										<div>${esc(r.subject || r.opportunity)}</div>
+										<a class="omd-dg-opp-id-sub" href="${oppUrl(r.opportunity)}" target="_blank" title="Open ${esc(r.opportunity)}">${esc(r.opportunity)}</a>
+										<div class="omd-item-badges">
+											${badge(r.opportunity_type, 'omd-badge-opptype')}
+											${badge(r.sales_stage, 'omd-badge-stage')}
+											${badge(r.forecast, 'omd-badge-forecast')}
+										</div>
+									</td>
+									<td>${esc(r.customer)}</td>
+									<td>${esc(r.sales_person)}</td>
+									<td>${r.qty != null ? r.qty : ''}</td>
+									<td>${fmtINR(r.rate)}</td>
+									<td>${fmtINR(r.amount)}</td>
+									<td>${fmtINR(r.buying_amount)}</td>
+									<td>${fmtINR(r.orc_amount)}</td>
+									<td>${fmtINR(r.margin)}</td>
+									<td>${fmtINR(r.net_profit)}</td>
+									<td>${r.expected_date ? fmtDate(String(r.expected_date)) : ''}</td>
+								</tr>
+							`).join('')}
+						</tbody>
+					</table>
+				</div>
+			</div>
+		`).join('');
 	}
 
 		function render(resp, append) {
@@ -735,30 +851,31 @@ function initOppInsights(root) {
 			const initial = (g.name || '?').charAt(0).toUpperCase();
 			const color = OI_BRAND_COLORS[i % OI_BRAND_COLORS.length];
 			const oppCount = g.opps.length;
+			const brandItems = activeGroupBy === 'brand' ? groupItems(g) : null;
+			const itemCount = brandItems ? `${brandItems.length} item${brandItems.length === 1 ? '' : 's'} · ` : '';
 			return `
 				<div class="omd-dg-cust" data-cust-toggle>
 					<div class="omd-dg-cust-row">
 						<span class="omd-dg-rank">${i + 1}.</span>
 						<span class="omd-dg-avatar" style="background:${color}">${initial}</span>
-						<span class="omd-dg-cust-name">${g.name} <span class="omd-dg-cust-count">(${oppCount} opp${oppCount === 1 ? '' : 's'})</span></span>
-						${g.salesPersons ? `<span class="omd-dg-cust-sp"><i class="ti ti-user"></i> ${g.salesPersons}</span>` : ''}
-						<span class="omd-dg-amt omd-dg-amt-selling">${fmtINR(g.total)}</span>
-						<span class="omd-dg-amt omd-dg-amt-buying">${fmtINR(g.buyingTotal)}</span>
-						<span class="omd-dg-amt omd-dg-amt-profit">${fmtINR(g.marginTotal)}</span>
+						<span class="omd-dg-cust-name">${g.name} <span class="omd-dg-cust-count">(${itemCount}${oppCount} opp${oppCount === 1 ? '' : 's'})</span></span>
+						${salesPersonHtml(g.salesPersons)}
+						${groupTotalsHtml(g)}
 						<span class="omd-dg-chevron">▸</span>
 					</div>
 					<div class="omd-dg-bar-track"><div class="omd-dg-bar-fill" style="width:${pct}%;background:${color}"></div></div>
 					<div class="omd-dg-opps" style="display:none;">
-						${g.opps.map(o => `
+						${brandItems ? brandItemsHtml(brandItems) : g.opps.map(o => `
 														<div class="omd-dg-opp" data-opp-toggle data-opp-id="${o.name}">
-								<div class="omd-dg-opp-row">
+								<div class="omd-dg-opp-row omd-dg-opp-row-stats">
 									<span class="omd-dg-chevron-sm">▸</span>
 									<span class="omd-dg-opp-text omd-dg-opp-link">
 										<span class="omd-dg-opp-subject-main">${o.subject || o.name}</span>
-										<span class="omd-dg-opp-id-sub">${o.name}</span>
+										<a class="omd-dg-opp-id-sub" href="${oppUrl(o.name)}" target="_blank" title="Open ${o.name}">${o.name}</a>
+										${activeGroupBy === 'sales_stage' && o.items[0].customer ? `<span class="omd-dg-opp-customer"><i class="ti ti-building"></i> ${frappe.utils.escape_html(o.items[0].customer)}</span>` : ''}
 									</span>
-									${o.salesPerson ? `<span class="omd-dg-opp-sp"><i class="ti ti-user"></i> ${o.salesPerson}</span>` : ''}
-									<span class="omd-dg-opp-total">${fmtINR(o.total)}</span>
+									${salesPersonHtml(o.salesPerson)}
+									${groupTotalsHtml(o)}
 								</div>
 								<div class="omd-dg-items" style="display:none;">
 																	<table class="omd-drill-table">
@@ -802,6 +919,8 @@ function initOppInsights(root) {
 			`;
 		}).join('');
 
+		// Tapping a multi-person cell shows its list; it must not open or close the row
+		groupsEl.querySelectorAll('[data-sp-many]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
 		groupsEl.querySelectorAll('[data-cust-toggle]').forEach(el => {
 			el.querySelector('.omd-dg-cust-row').addEventListener('click', () => {
 				const oppsEl = el.querySelector('.omd-dg-opps');
@@ -824,9 +943,8 @@ function initOppInsights(root) {
 			if (linkEl) {
 				linkEl.addEventListener('click', (e) => {
 					e.stopPropagation();
-					const base = window.location.pathname.split('/opp-insights')[0]; // e.g. "/desk"
-					const url = `${window.location.origin}${base}/opp-list/${encodeURIComponent(el.dataset.oppId)}`;
-					window.open(url, '_blank');
+					if (e.target.closest('a')) return; // the ID is a real link, the browser opens it
+					window.open(oppUrl(el.dataset.oppId), '_blank');
 				});
 			}
 		});

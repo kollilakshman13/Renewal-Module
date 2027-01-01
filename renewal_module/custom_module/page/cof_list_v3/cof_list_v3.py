@@ -7,6 +7,9 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, getdate, nowdate, rounded
 from renewal_module import access
 from renewal_module.custom_module.page.opp_list_v3.opp_list_v3 import (
+	_add_contact_to_description,
+	_resolve_call_contact,
+	get_contact_full_names,
 	build_customer_search_or_filters,
 	get_customer_filter_meta_map,
 )
@@ -2175,10 +2178,14 @@ def save_cof_call(name, subject, start_date=None, start_timing=None, end_date=No
 	sp_email, sp_mobile = _get_sales_person_contact_info(sp) if sp else ("", "")
 
 	desc = (description or "").strip()
-	if contact:
-		contact_tag = f"Contact: {contact}"
-		if contact not in desc:
-			desc = f"{contact_tag}\n{desc}".strip() if desc else contact_tag
+	contact = contact.strip() if contact is not None else None
+	saved_contact = frappe.db.get_value("Call List", doc_id, "contact") if doc_id else None
+	if contact and contact == saved_contact:
+		contact_id = saved_contact
+	else:
+		contact_id = _resolve_call_contact(cof, contact, cof.customer, "Customer")
+	if contact and not contact_id:
+		desc = _add_contact_to_description(desc, contact)
 
 	if doc_id and frappe.db.exists("Call List", doc_id):
 		cl = frappe.get_doc("Call List", doc_id)
@@ -2193,6 +2200,8 @@ def save_cof_call(name, subject, start_date=None, start_timing=None, end_date=No
 		if hasattr(cl, "direction"):
 			cl.direction = direction or "Outbound"
 		cl.description = desc
+		if contact is not None:
+			cl.contact = contact_id
 		if not cl.name1 or not frappe.db.exists("Customer", cl.name1):
 			cl.related_to = "Customer"
 			cl.name1 = cust_name
@@ -2228,6 +2237,7 @@ def save_cof_call(name, subject, start_date=None, start_timing=None, end_date=No
 			"direction": direction or "Outbound",
 			"related_to": "Customer",
 			"name1": cust_name,
+			"contact": contact_id,
 			"description": desc,
 			"reference": "Customer Order Form",
 			"reference_to": name,
@@ -2393,7 +2403,7 @@ def get_cof_activities(name):
 	c_rows = []
 	if frappe.db.exists("DocType", "Call List"):
 		c_rows = frappe.db.sql("""
-			SELECT name, owner, creation, subject, status, start_date, start_timing, end_date, end_timing, description, direction, name1, custom_sales_person
+			SELECT name, owner, creation, subject, status, start_date, start_timing, end_date, end_timing, description, direction, name1, contact, custom_sales_person
 			FROM `tabCall List`
 			WHERE reference = 'Customer Order Form' AND reference_to = %(name)s
 			ORDER BY creation DESC
@@ -2463,6 +2473,7 @@ def get_cof_activities(name):
 		})
 
 	calls = []
+	contact_names = get_contact_full_names(cl.contact for cl in c_rows)
 	for cl in c_rows:
 		desc_text = cl.description or ""
 		call_contact = ""
@@ -2481,7 +2492,9 @@ def get_cof_activities(name):
 			"direction": cl.direction or "Outbound",
 			"duration": 15,
 			"name1": cl.name1 or "",
-			"contact": call_contact,
+			"contact": cl.contact or "",
+			# Calls logged before the contact was linked only have its name in the description
+			"contact_name": contact_names.get(cl.contact) or call_contact,
 			"description": desc_text,
 			"custom_sales_person": cl.get("custom_sales_person") or "",
 			"by": user_map.get(cl.owner) or cl.owner,

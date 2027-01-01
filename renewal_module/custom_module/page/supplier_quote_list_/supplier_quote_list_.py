@@ -5,6 +5,10 @@ import json
 import calendar
 import re
 from datetime import date, datetime, timedelta
+from renewal_module.custom_module.page.opp_list_v3.opp_list_v3 import (
+	_resolve_call_contact,
+	get_contact_full_names,
+)
 
 VALID_ADV_OPS = {
 	"=",
@@ -1753,6 +1757,12 @@ def get_supplier_quotation_detail(name):
 	return doc_dict
 
 
+def _contact_from_description(description):
+	"""Calls logged before the contact was linked only have its name in the description."""
+	m = re.search(r"(?:Contact Person|Contact):\s*([^\n\r]+)", description or "")
+	return m.group(1).strip() if m else ""
+
+
 @frappe.whitelist()
 def get_supplier_quotation_activities(name):
 	"""Returns all notes, calls, appointments, tasks, comments, and attachments for Supplier Quotation."""
@@ -1779,7 +1789,7 @@ def get_supplier_quotation_activities(name):
 	calls = []
 	if frappe.db.exists("DocType", "Call List"):
 		calls = frappe.db.sql("""
-			SELECT name, owner, creation, subject, status, start_date, start_timing, end_date, end_timing, description, direction, name1
+			SELECT name, owner, creation, subject, status, start_date, start_timing, end_date, end_timing, description, direction, name1, contact
 			FROM `tabCall List`
 			WHERE (reference = 'Supplier Quotation' AND reference_to = %(name)s)
 			   OR (reference_to = %(name)s)
@@ -1853,6 +1863,8 @@ def get_supplier_quotation_activities(name):
 		u_data = frappe.get_all("User", filters={"name": ["in", list(all_users)]}, fields=["name", "full_name"])
 		user_map = {u.name: (u.full_name or u.name) for u in u_data}
 
+	contact_names = get_contact_full_names(cl.contact for cl in calls)
+
 	return {
 		"notes": [{
 			"name": n.name,
@@ -1875,7 +1887,9 @@ def get_supplier_quotation_activities(name):
 			"end_timing": str(cl.end_timing or ""),
 			"description": cl.description or "",
 			"direction": cl.direction or "Outbound",
-			"contact": cl.name1 or "",
+			"name1": cl.name1 or "",
+			"contact": cl.contact or "",
+			"contact_name": contact_names.get(cl.contact) or _contact_from_description(cl.description),
 			"by": user_map.get(cl.owner) or cl.owner,
 			"owner": cl.owner,
 			"creation": str(cl.creation or ""),
@@ -1974,8 +1988,18 @@ def save_supplier_quotation_call(name, subject, start_date=None, start_timing=No
 	# name1 links to Supplier when related_to == 'Supplier'
 	target_supplier = supp_id if (supp_id and frappe.db.exists("Supplier", supp_id)) else (contact if frappe.db.exists("Supplier", contact or "") else supp_id)
 
+	contact = contact.strip() if contact is not None else None
+	saved_contact = frappe.db.get_value("Call List", doc_id, "contact") if doc_id else None
+	if contact and contact == saved_contact:
+		contact_id = saved_contact
+	else:
+		contact_id = _resolve_call_contact(
+			frappe.get_doc("Supplier Quotation", name), contact, target_supplier, "Supplier"
+		)
+
+	# A contact that has no Contact record is kept in the description, so it is not lost
 	full_desc = description or ""
-	if contact and contact != target_supplier and contact != supp_name:
+	if contact and not contact_id and contact not in (target_supplier, supp_name) and contact not in full_desc:
 		full_desc = f"Contact Person: {contact}\n" + full_desc
 
 	fields_to_set = {
@@ -1989,6 +2013,8 @@ def save_supplier_quotation_call(name, subject, start_date=None, start_timing=No
 		"name1": target_supplier,
 		"description": full_desc.strip(),
 	}
+	if contact is not None:
+		fields_to_set["contact"] = contact_id
 
 	if doc_id and frappe.db.exists("Call List", doc_id):
 		frappe.db.set_value("Call List", doc_id, fields_to_set)
@@ -2006,6 +2032,7 @@ def save_supplier_quotation_call(name, subject, start_date=None, start_timing=No
 			"direction": direction,
 			"related_to": "Supplier",
 			"name1": target_supplier,
+			"contact": contact_id,
 			"description": full_desc.strip(),
 			"reference": "Supplier Quotation",
 			"reference_to": name,
@@ -3331,6 +3358,111 @@ def update_supplier_quotation_address(sq_name, supplier_address=None):
 		"message": _("Address updated successfully"),
 		"doc": get_supplier_quotation_detail(sq_name)
 	}
+
+
+@frappe.whitelist()
+def get_supplier_contacts(supplier):
+	"""
+	Fetch all contacts linked to the given supplier (by name or supplier_name),
+	ignoring owner/user permissions so that all users (including sales persons)
+	can see all supplier contacts.
+	"""
+	if not supplier:
+		return []
+
+	supplier = str(supplier).strip()
+	if not supplier:
+		return []
+
+	# 1. Resolve canonical supplier docname & supplier_name
+	sup_names = frappe.get_all(
+		"Supplier",
+		filters={"name": supplier},
+		fields=["name", "supplier_name"],
+		limit=1,
+		ignore_permissions=True,
+	)
+	if not sup_names:
+		sup_names = frappe.get_all(
+			"Supplier",
+			filters={"supplier_name": supplier},
+			fields=["name", "supplier_name"],
+			limit=1,
+			ignore_permissions=True,
+		)
+	if not sup_names:
+		sup_names = frappe.get_all(
+			"Supplier",
+			filters=[["Supplier", "supplier_name", "like", f"%{supplier}%"]],
+			fields=["name", "supplier_name"],
+			limit=1,
+			ignore_permissions=True,
+		)
+
+	link_names = [supplier]
+	sup_name = supplier
+	canonical_name = supplier
+
+	if sup_names:
+		canonical_name = sup_names[0].name
+		sup_name = sup_names[0].supplier_name or canonical_name
+		if canonical_name not in link_names:
+			link_names.append(canonical_name)
+		if sup_name and sup_name not in link_names:
+			link_names.append(sup_name)
+
+	# 2. Query contacts linked to this supplier with ignore_permissions=True
+	contacts = frappe.get_all(
+		"Contact",
+		fields=["name", "first_name", "last_name", "email_id", "mobile_no", "designation", "company_name"],
+		filters=[
+			["Dynamic Link", "link_doctype", "=", "Supplier"],
+			["Dynamic Link", "link_name", "in", link_names],
+		],
+		limit_page_length=100,
+		ignore_permissions=True,
+	)
+
+	# Direct SQL fallback to guarantee all linked contacts are found
+	if not contacts:
+		contacts = frappe.db.sql(
+			"""
+			select distinct
+				c.name, c.first_name, c.last_name, c.email_id, c.mobile_no, c.designation, c.company_name
+			from `tabContact` c
+			inner join `tabDynamic Link` dl on dl.parent = c.name
+			where dl.link_doctype = 'Supplier' and dl.link_name in %s
+			order by c.creation desc
+			""",
+			(tuple(link_names),),
+			as_dict=True,
+		)
+
+	res = []
+	seen = set()
+	for c in (contacts or []):
+		c_name = c.get("name") if isinstance(c, dict) else c.name
+		if not c_name or c_name in seen:
+			continue
+		seen.add(c_name)
+		first_name = c.get("first_name") if isinstance(c, dict) else c.first_name
+		last_name = c.get("last_name") if isinstance(c, dict) else c.last_name
+		full_name = " ".join([p for p in [first_name, last_name] if p]).strip() or c_name
+		email_id = c.get("email_id") if isinstance(c, dict) else c.email_id
+		mobile_no = c.get("mobile_no") if isinstance(c, dict) else c.mobile_no
+		designation = c.get("designation") if isinstance(c, dict) else c.designation
+		company_name = c.get("company_name") if isinstance(c, dict) else c.company_name
+
+		res.append({
+			"docname": c_name,
+			"name": full_name,
+			"email": email_id or "",
+			"phone": mobile_no or "",
+			"role": designation or "",
+			"company": company_name or sup_name,
+		})
+
+	return res
 
 
 @frappe.whitelist()

@@ -1,0 +1,126 @@
+<div class="od4">
+	<header class="od4-head">
+		<div>
+			<div class="od4-mut">Reports › Opportunity</div>
+			<h1>Opportunity Dashboard</h1>
+			<div class="od4-mut" data-ref="sub">Loading…</div>
+		</div>
+		<div class="od4-acts">
+			<div class="od4-seg od4-scope" data-ref="scope" role="group" aria-label="Whose opportunities"></div>
+			<button type="button" class="od4-btn" data-ref="export" hidden>Export Excel</button>
+		</div>
+	</header>
+
+	<div class="od4-card od4-filters">
+		<div class="od4-f"><label>Period</label><button type="button" class="od4-in" data-pick="period"></button></div>
+		<div class="od4-f" data-ref="custom" hidden><label for="od4-from">From</label><input type="date" id="od4-from"
+				class="od4-in"></div>
+		<div class="od4-f" data-ref="custom" hidden><label for="od4-to">To</label><input type="date" id="od4-to"
+				class="od4-in"></div>
+		<div class="od4-f"><label>Sales person</label><button type="button" class="od4-in"
+				data-pick="sales_person"></button></div>
+		<div class="od4-f"><label>Brand</label><button type="button" class="od4-in" data-pick="brand"></button></div>
+		<div class="od4-f"><label>Customer</label><button type="button" class="od4-in" data-pick="customer"></button>
+		</div>
+		<div class="od4-f"><label>Type</label><button type="button" class="od4-in" data-pick="opp_type"></button></div>
+		<div class="od4-f"><label>Forecast</label><button type="button" class="od4-in" data-pick="forecast"></button>
+		</div>
+		<button type="button" class="od4-btn od4-reset" data-ref="reset" disabled>Reset filters</button>
+	</div>
+
+	<div class="od4-body" data-ref="body">
+		<div class="od4-kpis" data-ref="kpis"></div>
+		<div class="od4-row">
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Target vs achieved</h2><span data-ref="achsub"></span>
+					<div class="od4-seg" data-ref="achseg"></div>
+				</div>
+				<div data-ref="achieved"></div>
+			</section>
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Period breakdown</h2><span data-ref="pbsub"></span>
+					<div class="od4-seg" data-ref="pbseg"></div>
+				</div>
+				<div data-ref="breakdown"></div>
+			</section>
+		</div>
+		<div class="od4-row od4-row-a">
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2 data-ref="mtitle">Won and lost value by month</h2><span>this FY vs last FY</span>
+					<div class="od4-seg" data-ref="mseg"></div>
+				</div>
+				<div data-ref="months"></div>
+			</section>
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Sales funnel by stage</h2><span class="od4-right" data-ref="funsub"></span>
+				</div>
+				<div class="od4-funnel" data-ref="funnel"></div>
+				<div class="od4-outs" data-ref="outs"></div>
+			</section>
+		</div>
+		<div class="od4-row">
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Opportunity aging</h2><span>open today, days since created, any period</span>
+				</div>
+				<div data-ref="aging"></div>
+			</section>
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Why deals were lost</h2><span data-ref="lostsub"></span><button type="button"
+						class="od4-link od4-right od4-red" data-ref="lostall"></button>
+				</div>
+				<div data-ref="lost"></div>
+			</section>
+		</div>
+		<div class="od4-row">
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Item group mix</h2><span>opportunity value by item group</span><button type="button"
+						class="od4-link od4-right" data-ref="groupsall" hidden></button>
+				</div>
+				<div data-ref="groups"></div>
+			</section>
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Brand mix</h2><span>opportunity value by brand</span><button type="button"
+						class="od4-link od4-right" data-ref="brandsall" hidden></button>
+				</div>
+				<div data-ref="brands"></div>
+			</section>
+		</div>
+		<section class="od4-card">
+			<div class="od4-h">
+				<h2>Comparison by</h2><span data-ref="tablesub"></span>
+				<div class="od4-seg" data-ref="gseg"></div>
+			</div>
+			<div data-ref="table"></div>
+		</section>
+		<div class="od4-row">
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Chase today</h2><span data-ref="chasesub"></span><button type="button"
+						class="od4-link od4-right od4-amber" data-ref="chaseall"></button>
+				</div>
+				<div data-ref="chase"></div>
+			</section>
+			<section class="od4-card">
+				<div class="od4-h">
+					<h2>Closing in the next 45 days</h2><span data-ref="soonsub"></span><button type="button"
+						class="od4-link od4-right od4-green" data-ref="soonall"></button>
+				</div>
+				<div data-ref="soon"></div>
+			</section>
+		</div>
+		<section class="od4-card">
+			<div class="od4-h">
+				<h2>Activity</h2><span data-ref="actsub"></span>
+			</div>
+			<div class="od4-acts4" data-ref="activity"></div>
+		</section>
+	</div>
+</div>

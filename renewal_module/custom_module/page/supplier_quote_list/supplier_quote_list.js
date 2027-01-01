@@ -1221,7 +1221,8 @@ class SupplierQuoteListPage {
 								callback: rd => resDoc(rd.message || row),
 								error: () => resDoc(row),
 							}))
-						)).then(docs => {
+						)).then(async docs => {
+							const names = await me._contactNames(docs);
 							res(docs.map(c => ({
 								id: c.name,
 								title: c.subject || c.name,
@@ -1229,8 +1230,10 @@ class SupplierQuoteListPage {
 								owner: c.owner || "",
 								created: me.formatActivityTime(c.creation),
 								status: (c.status === "Scheduled" ? "scheduled" : "completed"),
-								meta: c.start_date
-									? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : "",
+								meta: [
+									c.start_date ? `${c.start_date}${c.start_timing ? " " + c.start_timing : ""}` : "",
+									c.contact ? (names[c.contact] || c.contact) : "",
+								].filter(Boolean).join(" · "),
 							})));
 						});
 					},
@@ -3452,6 +3455,12 @@ class SupplierQuoteListPage {
 					if (!me.$content.find("#callEndDate").val()) me.$content.find("#callEndDate").val(today);
 					me.$content.find("#callRelatedTo").val(supLabel).attr("data-docname", supDocname);
 
+					me._callContact = null;
+					me._createContactField(me.$content.find("#callContactHost"), supDocname, "act-input").then((field) => {
+						me._callContact = field;
+						field.set(record?.contact_person, record?.contact_display);
+					});
+
 					const quotationId = record?.quotation_id || "";
 					me._callSP = null;
 					me.$content.find("#callSalesTeam").val("").removeAttr("data-docname");
@@ -3578,7 +3587,7 @@ class SupplierQuoteListPage {
 		});
 
 		// ── Save Call ───────────────────────────────────────
-		this.$content.on("click.sqD", "[data-action='save-call']", () => {
+		this.$content.on("click.sqD", "[data-action='save-call']", async () => {
 			const record = me.detailRecord || me.selectedRecord;
 			const $btn = me.$content.find("[data-action='save-call']");
 			if ($btn.prop("disabled")) return;
@@ -3595,6 +3604,9 @@ class SupplierQuoteListPage {
 
 			if (!subject) { frappe.show_alert({ message: "Subject is required.", indicator: "orange" }); return; }
 			$btn.prop("disabled", true);
+
+			const picked = me._callContact ? await me._callContact.resolve() : { ok: true, value: "", label: "" };
+			if (!picked.ok) { $btn.prop("disabled", false); return; }
 
 			const sp = me._callSP || {};
 			const salesTeamRow = spName ? [{
@@ -3619,6 +3631,7 @@ class SupplierQuoteListPage {
 						end_timing: endTime,
 						related_to: "Supplier",
 						name1: relatedTo,
+						contact: picked.value,
 						status: status,
 						description: description,
 						sales_team: salesTeamRow,
@@ -3632,7 +3645,7 @@ class SupplierQuoteListPage {
 							id: r.message.name, title: subject, type: "Call", tab: "calls",
 							owner: frappe.session.user, created: "Just now",
 							status: (status === "Scheduled" ? "scheduled" : "completed"),
-							meta: startDate ? `${startDate}${startTime ? " " + startTime : ""}` : ""
+							meta: [startDate ? `${startDate}${startTime ? " " + startTime : ""}` : "", picked.label].filter(Boolean).join(" · ")
 						});
 						me.injectDetailActivities();
 						frappe.show_alert({ message: "Call logged!", indicator: "green" });
@@ -3933,6 +3946,29 @@ class SupplierQuoteListPage {
 		loadUsers().then(() => { updateLabel(); renderChips(); });
 	}
 
+	_loadContactField() {
+		return new Promise((resolve) => frappe.require(["/assets/renewal_module/js/issue_themes/shared/call_contact_field.js"], () => resolve(renewal_module.call_contact_field)));
+	}
+
+	async _createContactField($host, supplier, inputClass) {
+		const lib = await this._loadContactField();
+		return lib.create({ $host, inputClass, parties: [{ type: "Supplier", name: supplier }] });
+	}
+
+	/* {Contact ID: full name} for the contacts used in these Call List docs */
+	async _contactNames(calls) {
+		const linked = calls.filter((c) => c.contact && c.name1);
+		if (!linked.length) return {};
+		try {
+			const lib = await this._loadContactField();
+			const suppliers = [...new Set(linked.map((c) => c.name1))];
+			const contacts = await lib.load(suppliers.map((name) => ({ type: "Supplier", name })));
+			return Object.fromEntries(contacts.map((c) => [c.name, c.full_name]));
+		} catch (e) {
+			return {};
+		}
+	}
+
 	_openActivityEditModal(type, docname) {
 		const me = this;
 		if (!type || !docname) return;
@@ -4014,6 +4050,8 @@ class SupplierQuoteListPage {
 					<div class="sq-field"><label class="sq-field-label">End Time</label>
 						<input type="time" class="sq-field-input" id="aeEndTime" value="${esc(doc.end_timing || "")}"></div>
 				</div>
+				<div class="sq-field" style="margin-top:10px;"><label class="sq-field-label">Contact Person</label>
+					<div id="aeContactHost"></div></div>
 				<div class="sq-field" style="margin-top:10px;"><label class="sq-field-label">Description</label>
 					<textarea class="sq-field-input" id="aeDesc" rows="3" style="resize:vertical;">${esc(doc.description || "")}</textarea></div>`;
 		} else if (type === "Appointment") {
@@ -4108,11 +4146,22 @@ class SupplierQuoteListPage {
 			});
 		}
 
+		let editContact = null;
+		if (type === "Call") {
+			const supplier = doc.name1 || me.detailRecord?.supplier || "";
+			me._createContactField($ov.find("#aeContactHost"), supplier, "sq-field-input").then((field) => {
+				editContact = field;
+				// Calls logged before the contact was linked only have its name in the description
+				const old = (doc.description || "").match(/Contact(?: Person)?:\s*([^\n\r]+)/);
+				field.set(doc.contact, !doc.contact && old ? old[1].trim() : "");
+			});
+		}
+
 		const close = () => $ov.remove();
 		$ov.on("click", "#aeClose, #aeCancel", close);
 		$ov.on("click", (e) => { if ($(e.target).is($ov)) close(); });
 
-		$ov.on("click", "#aeSave", () => {
+		$ov.on("click", "#aeSave", async () => {
 			const updates = {};
 			if (type === "Note") {
 				updates.note = $ov.find("#aeNote").val().trim().replace(/\n/g, "<br>");
@@ -4124,6 +4173,11 @@ class SupplierQuoteListPage {
 				updates.end_date = $ov.find("#aeEndDate").val();
 				updates.end_timing = $ov.find("#aeEndTime").val();
 				updates.description = $ov.find("#aeDesc").val().trim();
+				if (editContact) {
+					const picked = await editContact.resolve();
+					if (!picked.ok) return;
+					updates.contact = picked.value;
+				}
 			} else if (type === "Appointment") {
 				updates.subject = $ov.find("#aeSubject").val().trim();
 				updates.scheduled_time = ($ov.find("#aeSched").val() || "").replace("T", " ");
@@ -6324,6 +6378,10 @@ frappe.supplier_quote_list_page_template = {
 							<option value="Not Responding">Not Responding</option>
 							<option value="Cancelled">Cancelled</option>
 						</select>
+					</div>
+					<div class="sq-field" style="margin-top:10px;">
+						<label class="sq-field-label">Contact Person</label>
+						<div id="callContactHost"></div>
 					</div>
 					<div class="sq-field" style="margin-top:10px;">
 						<label class="sq-field-label">Description</label>

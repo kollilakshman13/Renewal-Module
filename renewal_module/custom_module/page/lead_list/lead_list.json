@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2027-01-01 12:42:39.033318",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2027-01-01 12:42:39.033318",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "lead-list",
+ "owner": "Administrator",
+ "page_name": "lead-list",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Lead List"
+}

@@ -1,4 +1,4 @@
-<div class="pg">
+<div class="pg" data-board="review_dashboard">
 	<div class="crumb">
 		<span>‹ {{ __("Opportunities") }} › <b>{{ __("Review Dashboard") }}</b></span>
 	</div>
@@ -13,11 +13,7 @@
 		</div>
 		<div class="pctrl rf-bar" id="rfBar">
 			<div class="rf-f"><label>{{ __("Period") }}</label>
-				<div class="rf-pnav">
-					<button type="button" class="rf-step" id="pPrev" aria-label="{{ __("Previous period") }}" title="{{ __("Previous period") }}">‹</button>
-					<button type="button" class="rf-in" data-rf="period"></button>
-					<button type="button" class="rf-step" id="pNext" aria-label="{{ __("Next period") }}" title="{{ __("Next period") }}">›</button>
-				</div>
+				<button type="button" class="rf-in" data-rf="period"></button>
 			</div>
 			<div class="rf-f rf-cdate" style="display:none"><label>{{ __("From") }}</label><div class="rf-date" data-date="s"></div></div>
 			<div class="rf-f rf-cdate" style="display:none"><label>{{ __("To") }}</label><div class="rf-date" data-date="e"></div></div>

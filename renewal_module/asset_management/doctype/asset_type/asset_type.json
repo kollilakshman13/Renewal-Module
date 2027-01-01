@@ -1,0 +1,233 @@
+{
+ "doctype": "DocType",
+ "name": "Asset Type",
+ "module": "Asset Management",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-24 10:30:00.000000",
+ "modified": "2026-12-24 10:30:00.000000",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "links": [],
+ "field_order": [
+  "asset_type_name",
+  "color",
+  "column_break_1",
+  "enabled",
+  "applies_to",
+  "description",
+  "behaviour_section",
+  "id_label",
+  "track_individually",
+  "has_seats",
+  "billing_model",
+  "column_break_2",
+  "is_depreciable",
+  "physical_audit",
+  "has_components",
+  "has_expiry",
+  "expiry_label",
+  "holders_section",
+  "allow_employee",
+  "allow_department",
+  "allow_location",
+  "column_break_3",
+  "allow_customer_site",
+  "allow_project"
+ ],
+ "fields": [
+  {
+   "fieldname": "asset_type_name",
+   "fieldtype": "Data",
+   "label": "Asset Type",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "color",
+   "fieldtype": "Color",
+   "label": "Colour",
+   "description": "Used for chips and charts on the AssetIQ pages"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "applies_to",
+   "fieldtype": "Select",
+   "label": "Applies To",
+   "options": "Internal and External\nInternal only\nExternal only",
+   "default": "Internal and External",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "description": "Examples, e.g. Laptops, desktops, servers, switches"
+  },
+  {
+   "fieldname": "behaviour_section",
+   "fieldtype": "Section Break",
+   "label": "Behaviour"
+  },
+  {
+   "fieldname": "id_label",
+   "fieldtype": "Data",
+   "label": "Unique ID Label",
+   "default": "Serial no.",
+   "description": "Serial no., IMEI, Instance ID, Licence key, Contract no., Domain name"
+  },
+  {
+   "fieldname": "track_individually",
+   "fieldtype": "Check",
+   "label": "Tracked Individually",
+   "default": "1",
+   "description": "One asset per unit with its own ID. Untick for counted items (accessories)."
+  },
+  {
+   "fieldname": "has_seats",
+   "fieldtype": "Check",
+   "label": "Has Seats"
+  },
+  {
+   "fieldname": "billing_model",
+   "fieldtype": "Select",
+   "label": "Billing Model",
+   "options": "One-time\nOne-time + renewals\nRecurring fixed\nPay per use\nRecurring fixed / Pay per use",
+   "default": "One-time"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "is_depreciable",
+   "fieldtype": "Check",
+   "label": "Depreciates"
+  },
+  {
+   "fieldname": "physical_audit",
+   "fieldtype": "Check",
+   "label": "Physical Audit"
+  },
+  {
+   "fieldname": "has_components",
+   "fieldtype": "Check",
+   "label": "Has Components",
+   "description": "Device plus licences / support with their own dates"
+  },
+  {
+   "fieldname": "has_expiry",
+   "fieldtype": "Check",
+   "label": "Has Expiry",
+   "default": "1"
+  },
+  {
+   "fieldname": "expiry_label",
+   "fieldtype": "Data",
+   "label": "Expiry Label",
+   "depends_on": "eval:doc.has_expiry",
+   "description": "Warranty, Subscription end, Contract end, Certificate expiry"
+  },
+  {
+   "fieldname": "holders_section",
+   "fieldtype": "Section Break",
+   "label": "Who Can Hold It"
+  },
+  {
+   "fieldname": "allow_employee",
+   "fieldtype": "Check",
+   "label": "Employee",
+   "default": "1"
+  },
+  {
+   "fieldname": "allow_department",
+   "fieldtype": "Check",
+   "label": "Department",
+   "default": "1"
+  },
+  {
+   "fieldname": "allow_location",
+   "fieldtype": "Check",
+   "label": "Location / Store",
+   "default": "1"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "allow_customer_site",
+   "fieldtype": "Check",
+   "label": "Customer Site",
+   "default": "1"
+  },
+  {
+   "fieldname": "allow_project",
+   "fieldtype": "Check",
+   "label": "Project"
+  }
+ ],
+ "autoname": "field:asset_type_name",
+ "naming_rule": "By fieldname",
+ "title_field": "asset_type_name",
+ "search_fields": "description",
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  }
+ ]
+}

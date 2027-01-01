@@ -1708,10 +1708,13 @@ def get_orc_activities(parent):
 
 	# Calls: either Call List referencing ORC List, or Communication phone/call
 	calls = frappe.db.sql("""
-		SELECT name, owner, creation, subject, status, start_date, start_timing, direction, name1 as contact, description
-		FROM `tabCall List`
-		WHERE (reference = 'ORC List' AND reference_to = %(parent)s)
-		ORDER BY creation DESC
+		SELECT cl.name, cl.owner, cl.creation, cl.subject, cl.status, cl.start_date, cl.start_timing,
+			cl.direction, cl.name1, cl.contact, cl.description,
+			CONCAT_WS(' ', NULLIF(c.first_name, ''), NULLIF(c.last_name, '')) AS contact_name
+		FROM `tabCall List` cl
+		LEFT JOIN `tabContact` c ON c.name = cl.contact
+		WHERE cl.reference = 'ORC List' AND cl.reference_to = %(parent)s
+		ORDER BY cl.creation DESC
 		LIMIT 100
 	""", {"parent": parent_str}, as_dict=True)
 

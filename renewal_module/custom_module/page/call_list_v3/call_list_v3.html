@@ -1,0 +1,259 @@
+<div class="clv3">
+    <div data-ref="list-page">
+        <header class="clv3-top">
+            <div class="clv3-top-in">
+                <h1 class="clv3-h1">Calls</h1>
+                <div class="clv3-seg" role="tablist" aria-label="View">
+                    <button class="clv3-seg-btn" data-view="list" role="tab">All calls</button>
+                    <button class="clv3-seg-btn" data-view="sch" role="tab">Scheduled <span class="clv3-seg-badge" data-ref="sch-badge">0</span></button>
+                </div>
+                <div class="clv3-top-actions">
+                    <button class="clv3-btn" data-act="schedule">Schedule a call</button>
+                    <button class="clv3-btn clv3-btn-primary" data-act="log"><i class="ti ti-plus"></i> Log a call</button>
+                </div>
+            </div>
+        </header>
+    
+        <main class="clv3-main">
+            <div class="clv3-kpis" data-ref="kpis"></div>
+    
+            <!-- ALL CALLS -->
+            <section class="clv3-card" data-ref="list-view">
+                <div class="clv3-tabs" data-ref="tabs"></div>
+                <!-- filter bar (same as opp-list) -->
+                <div class="clvf-lbar">
+                    <div class="clvf-lgrp clvf-lgrp-quick">
+                        <span class="clvf-fbtns" data-ref="fbtns"></span>
+                    </div>
+                    <div class="clvf-lgrp clvf-lgrp-adv">
+                        <span class="clvf-fbtns-more" data-ref="fmore"></span>
+                        <span class="rc" data-ref="rc"></span>
+                    </div>
+                </div>
+                <div class="clvf-lchips" data-ref="chips" style="display:none"></div>
+                <div class="clvf-sel-bar" data-ref="selbar" style="display:none">
+                    <div class="clvf-sel-info"><span data-ref="selcount">0</span> calls selected</div>
+                    <div class="clvf-sel-actions">
+                        <button class="clv3-btn clv3-btn-sm" data-act="bulk-cancel">Mark cancelled</button>
+                        <button class="clv3-btn clv3-btn-sm clvf-btn-danger" data-act="bulk-delete">Delete</button>
+                        <button class="clv3-btn clv3-btn-sm" data-act="bulk-clear">Deselect all</button>
+                    </div>
+                </div>
+                <div class="clv3-table-wrap">
+                    <table class="clv3-table">
+                        <thead>
+                            <tr><th class="clvf-ck"><input type="checkbox" class="clvf-chk" data-ref="chk-all" aria-label="Select all"></th><th>CALL</th><th>CUSTOMER · CONTACT</th><th>WHEN</th><th>STATUS</th><th>OUTCOME</th><th>CALL LOGGED BY</th><th></th></tr>
+                        </thead>
+                        <tbody data-ref="rows"></tbody>
+                    </table>
+                </div>
+                <div class="clvf-ft" data-ref="foot"></div>
+            </section>
+    
+            <!-- SCHEDULED: agenda -->
+            <div data-ref="sch-view" style="display:none">
+                <div class="clv3-filters clv3-filters-bare">
+                    <input class="clv3-in clv3-search" data-ref="sch-search" placeholder="Search scheduled calls" aria-label="Search scheduled calls">
+                    <select class="clv3-in clv3-sel" data-filter="sch-scope" aria-label="Owner">
+                        <option value="My">My calls</option>
+                        <option value="Team">My team</option>
+                    </select>
+                    <div class="clv3-seg">
+                        <button class="clv3-seg-btn" data-range="week">This week</button>
+                        <button class="clv3-seg-btn" data-range="next">Next week</button>
+                        <button class="clv3-seg-btn" data-range="month">This month</button>
+                    </div>
+                </div>
+                <div data-ref="groups"></div>
+            </div>
+        </main>
+    </div>
+    
+    <!-- =================== PART 3 · CALL PAGE (filled by JS) =================== -->
+    <div data-ref="detail-page" style="display:none"></div>
+    
+    <!-- =================== PART 2 · NEW CALL FORM =================== -->
+    <div data-ref="form-page" style="display:none">
+        <header class="clv3-top">
+            <div class="clv3-top-in">
+                <div class="clv3-crumb"><a href="#" data-act="back">‹ Calls</a><span>/</span><b>New call</b></div>
+                <div class="clv3-seg clv3-seg-center" role="tablist" aria-label="Call type">
+                    <button class="clv3-seg-btn clv3-seg-wide" data-mode="log" role="tab">Log a call</button>
+                    <button class="clv3-seg-btn clv3-seg-wide" data-mode="sch" role="tab">Schedule a call</button>
+                </div>
+                <div class="clv3-top-actions">
+                    <button class="clv3-btn" data-act="back">Cancel</button>
+                    <button class="clv3-btn clv3-btn-primary" data-act="save" data-ref="save-top">Save call</button>
+                </div>
+            </div>
+        </header>
+    
+        <main class="clv3-main clv3-form-grid">
+            <div class="clv3-form-col">
+                <div class="clv3-ftitle">
+                    <span class="clv3-ftitle-ic"><i class="ti ti-phone"></i></span>
+                    <div><h1 class="clv3-h1" data-ref="f-title">Log a call</h1><div class="clv3-ftitle-sub" data-ref="f-titlesub">A call that already happened — one page, fill top to bottom</div></div>
+                </div>
+    
+                <!-- 01 WHO -->
+                <section class="clv3-sec">
+                    <div class="clv3-sec-head"><span class="clv3-sec-no">01</span><div><h2>Who</h2><div class="clv3-sec-sub">Customer and the person you spoke to</div></div></div>
+                    <div class="clv3-sec-body">
+                        <div class="clv3-field">
+                            <label class="clv3-lab" for="clv3-cust">Customer *</label>
+                            <div data-ref="cust-picked" style="display:none"></div>
+                            <div class="clv3-rel" data-ref="cust-search">
+                                <input id="clv3-cust" class="clv3-in clv3-w100" data-ref="cust-q" autocomplete="off" placeholder="Type company, contact name, phone or email">
+                                <div class="clv3-pop" data-ref="cust-pop" style="display:none"></div>
+                            </div>
+                            <div class="clv3-newbox" data-ref="np-box" style="display:none">
+                                <div class="clv3-newbox-head"><b>New prospect</b><span>Adds the company, contact and address — becomes a customer when the deal is confirmed</span><button class="clv3-link" data-act="np-cancel">Cancel</button></div>
+                                <div class="clv3-g2">
+                                    <div class="clv3-field clv3-span2"><label class="clv3-lab">Company name *</label><input class="clv3-in" data-np="company"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">First name *</label><input class="clv3-in" data-np="first"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Last name</label><input class="clv3-in" data-np="last"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Phone no *</label><input class="clv3-in" data-np="phone"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Email id</label><input class="clv3-in" data-np="email"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Designation</label><input class="clv3-in" data-np="role"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">City *</label><input class="clv3-in" data-np="city"></div>
+                                    <div class="clv3-field clv3-span2"><label class="clv3-lab">Address *</label><input class="clv3-in" data-np="addr"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">State</label><input class="clv3-in" data-np="state"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Pincode</label><input class="clv3-in" data-np="pin"></div>
+                                </div>
+                            </div>
+                        </div>
+    
+                        <div class="clv3-field" data-ref="con-field">
+                            <div class="clv3-row-flex"><label class="clv3-lab" data-ref="con-label">Who did you speak to? *</label><button class="clv3-link clv3-ml-auto" data-act="nc-open">＋ New contact</button></div>
+                            <div data-ref="con-picked" style="display:none"></div>
+                            <div class="clv3-rel" data-ref="con-empty">
+                                <button class="clv3-in clv3-sel clv3-w100 clv3-placeholder" data-act="con-toggle">Select contact — type name, phone or email</button>
+                                <div class="clv3-pop" data-ref="con-pop" style="display:none"></div>
+                            </div>
+                            <div class="clv3-newbox" data-ref="nc-box" style="display:none">
+                                <div class="clv3-newbox-head"><b>New contact</b><span>Added to this customer</span><button class="clv3-link" data-act="nc-cancel">Cancel</button></div>
+                                <div class="clv3-g2">
+                                    <div class="clv3-field"><label class="clv3-lab">First name *</label><input class="clv3-in" data-nc="first"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Last name</label><input class="clv3-in" data-nc="last"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Phone no *</label><input class="clv3-in" data-nc="phone"></div>
+                                    <div class="clv3-field"><label class="clv3-lab">Email id</label><input class="clv3-in" data-nc="email"></div>
+                                    <div class="clv3-field clv3-span2"><label class="clv3-lab">Designation</label><input class="clv3-in" data-nc="role"></div>
+                                </div>
+                            </div>
+                        </div>
+    
+                        <div class="clv3-related" data-ref="related" style="display:none"></div>
+                    </div>
+                </section>
+    
+                <!-- 02 CALL -->
+                <section class="clv3-sec">
+                    <div class="clv3-sec-head"><span class="clv3-sec-no">02</span><div><h2>Call</h2><div class="clv3-sec-sub">When, about what, and who was on it</div></div></div>
+                    <div class="clv3-sec-body">
+                        <div class="clv3-row-flex">
+                            <span class="clv3-lab">Direction</span>
+                            <div class="clv3-seg">
+                                <button class="clv3-seg-btn clv3-seg-wide" data-dir="Outbound"><i class="ti ti-arrow-up-right"></i> Outbound</button>
+                                <button class="clv3-seg-btn clv3-seg-wide" data-dir="Inbound"><i class="ti ti-arrow-down-left"></i> Inbound</button>
+                            </div>
+                        </div>
+                        <div class="clv3-g3">
+                            <div class="clv3-field clv3-rel">
+                                <label class="clv3-lab">Date *</label>
+                                <button class="clv3-in clv3-date-btn" data-act="cal-toggle"><i class="ti ti-calendar"></i><span data-ref="date-label"></span></button>
+                                <div class="clv3-cal" data-ref="cal" style="display:none"></div>
+                            </div>
+                            <div class="clv3-field"><label class="clv3-lab" for="clv3-st">Start time *</label><select id="clv3-st" class="clv3-in clv3-sel" data-ref="start"></select></div>
+                            <div class="clv3-field"><label class="clv3-lab" for="clv3-et">End time</label><select id="clv3-et" class="clv3-in clv3-sel" data-ref="end"></select></div>
+                        </div>
+                        <div class="clv3-row-flex clv3-durs">
+                            <span class="clv3-mini">Quick duration</span>
+                            <span data-ref="durs"></span>
+                            <span class="clv3-dur-text" data-ref="dur-text"></span>
+                            <button class="clv3-link clv3-ml-auto" data-act="enddate-toggle" data-ref="enddate-link">Ends on another day?</button>
+                        </div>
+                        <div class="clv3-field" data-ref="enddate-box" style="display:none;max-width:260px"><label class="clv3-lab">End date</label><input type="date" class="clv3-in" data-ref="end-date"></div>
+                        <div class="clv3-field"><label class="clv3-lab" for="clv3-sub">Subject *</label><input id="clv3-sub" class="clv3-in" data-ref="subject"></div>
+                        <div class="clv3-g2">
+                            <div class="clv3-field" data-team="our">
+                                <div class="clv3-row-flex clv3-team-lab"><label class="clv3-lab" for="clv3-our">In call member <span class="clv3-opt">— from our company</span></label></div>
+                                <div class="clv3-rel">
+                                    <button type="button" id="clv3-our" class="clv3-in clv3-sel clv3-w100 clv3-placeholder" data-act="team-open">Select people of our company</button>
+                                    <div class="clv3-pop clv3-team-pop" data-ref="our-pop" style="display:none">
+                                        <div class="clv3-pop-search"><i class="ti ti-search"></i><input data-ref="our-q" autocomplete="off" placeholder="Search name, designation or phone" aria-label="Search name, designation or phone"></div>
+                                        <div class="clv3-pop-list" data-ref="our-list"></div>
+                                    </div>
+                                </div>
+                                <div class="clv3-chips" data-ref="our-chips"></div>
+                            </div>
+                            <div class="clv3-field" data-team="mem">
+                                <div class="clv3-row-flex clv3-team-lab"><label class="clv3-lab" for="clv3-mem">Customer member <span class="clv3-opt">— from the customer</span></label><button class="clv3-link clv3-ml-auto" data-act="nm-open">＋ New contact</button></div>
+                                <div class="clv3-rel">
+                                    <button type="button" id="clv3-mem" class="clv3-in clv3-sel clv3-w100 clv3-placeholder" data-act="team-open">Select contacts of this customer</button>
+                                    <div class="clv3-pop clv3-team-pop" data-ref="mem-pop" style="display:none">
+                                        <div class="clv3-pop-search"><i class="ti ti-search"></i><input data-ref="mem-q" autocomplete="off" placeholder="Search name, designation, phone or email" aria-label="Search name, designation, phone or email"></div>
+                                        <div class="clv3-pop-list" data-ref="mem-list"></div>
+                                    </div>
+                                </div>
+                                <div class="clv3-chips" data-ref="mem-chips"></div>
+                            </div>
+                        </div>
+                        <div class="clv3-newbox" data-ref="nm-box" style="display:none">
+                            <div class="clv3-newbox-head"><b>New contact</b><span>Added to this customer when the call is saved</span><button class="clv3-link" data-act="nm-cancel">Cancel</button></div>
+                            <div class="clv3-g2">
+                                <div class="clv3-field"><label class="clv3-lab">First name *</label><input class="clv3-in" data-nm="first"></div>
+                                <div class="clv3-field"><label class="clv3-lab">Last name</label><input class="clv3-in" data-nm="last"></div>
+                                <div class="clv3-field"><label class="clv3-lab">Phone no *</label><input class="clv3-in" data-nm="phone"></div>
+                                <div class="clv3-field"><label class="clv3-lab">Email id</label><input class="clv3-in" data-nm="email"></div>
+                                <div class="clv3-field"><label class="clv3-lab">Designation</label><input class="clv3-in" data-nm="role"></div>
+                                <div class="clv3-field clv3-nm-add"><button class="clv3-btn clv3-btn-primary" data-act="nm-add">Add to call</button></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+    
+                <!-- 03 HOW IT WENT / REMINDER -->
+                <section class="clv3-sec">
+                    <div class="clv3-sec-head"><span class="clv3-sec-no">03</span><div><h2 data-ref="s3-title">How it went</h2><div class="clv3-sec-sub" data-ref="s3-sub">Outcome, notes and what happens next</div></div></div>
+                    <div class="clv3-sec-body">
+                        <div class="clv3-row-flex clv3-align-end" data-ref="log-only-outcome">
+                            <div class="clv3-field" style="width:340px;max-width:100%"><label class="clv3-lab" for="clv3-out">Outcome *</label><select id="clv3-out" class="clv3-in clv3-sel" data-ref="outcome"></select></div>
+                            <span data-ref="out-pill"></span>
+                            <span class="clv3-mini" data-ref="out-nr" style="display:none;margin-bottom:10px">Saved as <b>Not Responding</b></span>
+                        </div>
+                        <div class="clv3-g2" data-ref="sch-only-rem" style="display:none">
+                            <div class="clv3-field"><label class="clv3-lab">Popup reminder</label>
+                                <select class="clv3-in clv3-sel" data-ref="reminder"></select></div>
+                            <div class="clv3-field"><label class="clv3-lab">Email reminder</label>
+                                <select class="clv3-in clv3-sel" data-ref="email-rem"></select></div>
+                        </div>
+                        <div class="clv3-field"><label class="clv3-lab" data-ref="notes-label">Notes</label><textarea class="clv3-ta" rows="3" data-ref="notes" placeholder="What did the customer say?"></textarea></div>
+                        <div class="clv3-field" data-ref="log-only-next">
+                            <span class="clv3-lab">Next step <span class="clv3-opt">— optional</span></span>
+                            <div class="clv3-g2">
+                                <button class="clv3-tile" data-next="fu"><span class="clv3-tick"></span><span><b>Follow-up call</b><span>Schedules the next call</span></span></button>
+                                <button class="clv3-tile" data-next="apt"><span class="clv3-tick"></span><span><b>Book a visit</b><span>Opens the appointment form after saving</span></span></button>
+                            </div>
+                            <div class="clv3-fu" data-ref="fu-box" style="display:none">
+                                <div class="clv3-field"><label class="clv3-lab">Follow-up date *</label><input type="date" class="clv3-in" data-ref="fu-date"></div>
+                                <div class="clv3-field"><label class="clv3-lab">Time *</label><select class="clv3-in clv3-sel" data-ref="fu-time"></select></div>
+                                <div class="clv3-field"><label class="clv3-lab">Subject</label><input class="clv3-in" data-ref="fu-subject"></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+    
+            <aside class="clv3-slip-wrap">
+                <div class="clv3-slip">
+                    <div class="clv3-slip-head" data-ref="slip-head"></div>
+                    <div class="clv3-slip-body"><div data-ref="slip-rows"></div><div class="clv3-will" data-ref="slip-will"></div></div>
+                    <div class="clv3-slip-foot">
+                        <div class="clv3-missing" data-ref="missing" style="display:none"></div>
+                        <button class="clv3-btn clv3-btn-primary clv3-btn-block" data-act="save" data-ref="save-side">Save call</button>
+                    </div>
+                </div>
+            </aside>
+        </main>
+    </div>
+    </div>

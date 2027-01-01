@@ -1,0 +1,19 @@
+{
+ "content": null,
+ "creation": "2027-01-01 12:35:58.578986",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2027-01-01 12:35:58.578986",
+ "modified_by": "Administrator",
+ "module": "Custom Module",
+ "name": "appointment-list",
+ "owner": "Administrator",
+ "page_name": "appointment-list",
+ "roles": [],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Appointment List"
+}

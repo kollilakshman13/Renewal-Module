@@ -271,6 +271,7 @@ permission_query_conditions = {
     "Renewal List": "renewal_module.access.pqc_renewal_list",
     "Supplier Quotation": "renewal_module.access.pqc_supplier_quotation",
     "Issue": "renewal_module.access.pqc_issue",
+    "Call List": "renewal_module.access.pqc_call_list",
 }
  
 has_permission = {
@@ -283,6 +284,7 @@ has_permission = {
     "Renewal List": "renewal_module.access.has_perm",
     "Supplier Quotation": "renewal_module.access.has_perm",
     "Issue": "renewal_module.access.has_perm",
+    "Call List": "renewal_module.access.has_perm",
 }
 
 # automatically create page for each record of this doctype

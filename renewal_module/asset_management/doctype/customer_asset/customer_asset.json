@@ -1,0 +1,344 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Asset",
+ "module": "Asset Management",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-24 10:30:00.000000",
+ "modified": "2026-12-24 10:30:00.000000",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "links": [],
+ "field_order": [
+  "naming_series",
+  "asset_name",
+  "item_code",
+  "asset_type",
+  "asset_category",
+  "column_break_1",
+  "status",
+  "serial_no",
+  "seats",
+  "has_seats",
+  "brand",
+  "customer_section",
+  "customer",
+  "site_address",
+  "column_break_2",
+  "site_contact",
+  "location_in_site",
+  "source_section",
+  "sales_invoice",
+  "sales_order",
+  "cof_reference",
+  "column_break_3",
+  "sale_date",
+  "sold_value",
+  "currency",
+  "supplier",
+  "coverage_section",
+  "warranty_start",
+  "column_break_4",
+  "warranty_end",
+  "next_expiry",
+  "components_section",
+  "has_components",
+  "components",
+  "notes_section",
+  "notes",
+  "decommissioned_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "CA-.#####",
+   "default": "CA-.#####",
+   "reqd": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "asset_name",
+   "fieldtype": "Data",
+   "label": "Asset Name",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "asset_type",
+   "fieldtype": "Link",
+   "label": "Asset Type",
+   "options": "Asset Type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "asset_category",
+   "fieldtype": "Link",
+   "label": "Asset Category",
+   "options": "Asset Category",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Active\nExpiring\nExpired\nIn Repair\nDecommissioned",
+   "default": "Active",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "description": "Set automatically from the nearest expiry date. Decommissioned is set from Disposal."
+  },
+  {
+   "fieldname": "serial_no",
+   "fieldtype": "Data",
+   "label": "Serial / Unique ID",
+   "in_list_view": 1,
+   "description": "Label follows the Asset Type (serial, licence key, domain, contract no.)"
+  },
+  {
+   "fieldname": "seats",
+   "fieldtype": "Int",
+   "label": "Seats",
+   "depends_on": "eval:doc.has_seats"
+  },
+  {
+   "fieldname": "has_seats",
+   "fieldtype": "Check",
+   "label": "Has Seats",
+   "fetch_from": "asset_type.has_seats",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "brand",
+   "fieldtype": "Link",
+   "label": "Brand",
+   "options": "Brand",
+   "fetch_from": "item_code.brand",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_section",
+   "fieldtype": "Section Break",
+   "label": "Customer & Site"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "site_address",
+   "fieldtype": "Link",
+   "label": "Site Address",
+   "options": "Address"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "site_contact",
+   "fieldtype": "Link",
+   "label": "Site Contact",
+   "options": "Contact"
+  },
+  {
+   "fieldname": "location_in_site",
+   "fieldtype": "Data",
+   "label": "Location in Site",
+   "description": "e.g. Server room, Block A"
+  },
+  {
+   "fieldname": "source_section",
+   "fieldtype": "Section Break",
+   "label": "Sale & Source"
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice"
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order"
+  },
+  {
+   "fieldname": "cof_reference",
+   "fieldtype": "Data",
+   "label": "COF Reference"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sale_date",
+   "fieldtype": "Date",
+   "label": "Sale Date"
+  },
+  {
+   "fieldname": "sold_value",
+   "fieldtype": "Currency",
+   "label": "Sold Value",
+   "options": "currency"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "default": "INR",
+   "hidden": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Bought From (Supplier)",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "coverage_section",
+   "fieldtype": "Section Break",
+   "label": "Coverage & Expiry"
+  },
+  {
+   "fieldname": "warranty_start",
+   "fieldtype": "Date",
+   "label": "Warranty / Term Start"
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "warranty_end",
+   "fieldtype": "Date",
+   "label": "Warranty / Term End"
+  },
+  {
+   "fieldname": "next_expiry",
+   "fieldtype": "Date",
+   "label": "Next Expiry",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Nearest end date across warranty and components"
+  },
+  {
+   "fieldname": "components_section",
+   "fieldtype": "Section Break",
+   "label": "Components & Licences",
+   "depends_on": "eval:doc.has_components"
+  },
+  {
+   "fieldname": "has_components",
+   "fieldtype": "Check",
+   "label": "Has Components",
+   "fetch_from": "asset_type.has_components",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "components",
+   "fieldtype": "Table",
+   "label": "Components",
+   "options": "Customer Asset Component"
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Notes",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "decommissioned_on",
+   "fieldtype": "Date",
+   "label": "Decommissioned On",
+   "read_only": 1,
+   "depends_on": "eval:doc.status=='Decommissioned'"
+  }
+ ],
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "title_field": "asset_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "asset_name,customer,serial_no",
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  }
+ ]
+}

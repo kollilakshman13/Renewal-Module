@@ -3646,7 +3646,7 @@ async loadActivity() {
 			type: "Call", id: c.name, title: c.subject || c.call_subject || "Call", body: plain(c.description || c.notes || ""),
 			when: c.start_date ? (c.start_date + (c.start_timing ? " " + c.start_timing : "")) : (c.custom_date || c.date || c.creation),
 			by: c.owner, status: st === "Scheduled" ? "Scheduled" : "Completed",
-			chips: [c.name1 || c.contact || c.contact_person, c.direction || c.call_direction, st].filter(Boolean),
+			chips: [c.contact_name || c.name1 || c.contact || c.contact_person, c.direction || c.call_direction, st].filter(Boolean),
 			_from_comm: c._from_comm
 		});
 	});
@@ -3843,6 +3843,10 @@ async openActForm(type, docId = null, opts = {}) {
 	const custSalesTeam = (this.detail && this.detail.customer_sales_team) || [];
 	const spDisplay = custSalesPerson || (custSalesTeam[0] ? custSalesTeam[0].sales_person : "") || frappe.session.user_fullname || frappe.session.user;
 
+	if (type === "Call") {
+		await new Promise((resolve) => frappe.require(["/assets/renewal_module/js/issue_themes/shared/call_contact_field.js"], resolve));
+	}
+
 	const BODY = {
 		Note: `<div><div class="sec">NOTE <span style="color:#be123c">*</span></div><textarea data-k="text" style="height:140px" placeholder="Write a note about this ORC…"></textarea></div>`,
 		Call: `
@@ -3861,7 +3865,7 @@ async openActForm(type, docId = null, opts = {}) {
 				<div><div class="sec">REFERENCE TO</div><input value="${esc(doc.name)}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 				<div><div class="sec">SALES TEAM / PERSON</div><input data-k="sales_team_sp" value="${esc(spDisplay)}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 			</div>
-			<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div><input data-k="contact" value="${esc(contact)}" placeholder="Contact name or phone"></div>
+			<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div><div data-contact-host></div></div>
 			<div style="margin-top:8px"><div class="sec">DESCRIPTION / SUMMARY</div><textarea data-k="body" placeholder="Call notes, discussion summary, next steps…"></textarea></div>`,
 		Appointment: `
 			<div><div class="sec">SUBJECT <span style="color:#be123c">*</span></div><input data-k="text" placeholder="e.g. Partner meeting, ORC verification"></div>
@@ -4129,6 +4133,16 @@ async openActForm(type, docId = null, opts = {}) {
 		});
 	}
 
+	let callContact = null;
+	if (type === "Call") {
+		// An ORC's contact can belong to the customer or to the sales partner
+		callContact = renewal_module.call_contact_field.create({
+			$host: $ov.find("[data-contact-host]"),
+			parties: [{ type: "Customer", name: doc.customer_name }, { type: "Sales Partner", name: doc.sales_partner }],
+		});
+		if (!isEdit) callContact.set(doc.contact_person);
+	}
+
 	// Pre-populate fields in Edit Mode
 	if (isEdit) {
 		if (type === "Note") {
@@ -4148,7 +4162,7 @@ async openActForm(type, docId = null, opts = {}) {
 					if (c.start_timing) $ov.find('[data-k="time"]').val(c.start_timing);
 					if (c.end_date) $ov.find('[data-k="end_date"]').val(c.end_date);
 					if (c.end_timing) $ov.find('[data-k="end_time"]').val(c.end_timing);
-					if (c.name1 || c.contact) $ov.find('[data-k="contact"]').val(c.name1 || c.contact);
+					callContact.set(c.contact);
 					if (c.description) $ov.find('[data-k="body"]').val(c.description);
 					if (c.status) {
 						$ov.find('[data-seg="callSt"] button').removeClass("on").filter(`[data-v="${c.status}"]`).addClass("on");
@@ -4240,17 +4254,15 @@ async openActForm(type, docId = null, opts = {}) {
 				}
 			}
 			if (type === "Call") {
+				const picked = await callContact.resolve();
+				if (!picked.ok) { $btn.prop("disabled", false); return; }
 				const startDate = val("date") || today;
 				const startTime = val("time") || (window.moment ? moment().format("HH:mm") : "10:00");
 				const endDate = val("end_date") || startDate;
 				const endTime = val("end_time") || (window.moment ? moment().add(15, "minutes").format("HH:mm") : "10:15");
 				const relTo = doc.customer_name ? "Customer" : (doc.contact_person ? "Contact" : "Customer");
 				const custName = doc.customer_name || doc.contact_person || doc.sales_partner || "";
-				const contactVal = (val("contact") || "").trim();
-				let callDesc = val("body") || "";
-				if (contactVal && contactVal !== custName) {
-					callDesc = callDesc ? `${callDesc}\nContact: ${contactVal}` : `Contact: ${contactVal}`;
-				}
+				const callDesc = val("body") || "";
 
 				// Resolve Customer Sales Team and Sales Person
 				let custSalesTeam = (this.detail && this.detail.customer_sales_team) || [];
@@ -4306,6 +4318,7 @@ async openActForm(type, docId = null, opts = {}) {
 								duration: 15,
 								related_to: relTo,
 								name1: custName,
+								contact: picked.value,
 								description: callDesc,
 								reference: "ORC List",
 								reference_to: doc.name,
@@ -4353,6 +4366,7 @@ async openActForm(type, docId = null, opts = {}) {
 								direction: seg("dir") || "Outbound",
 								related_to: relTo,
 								name1: custName,
+								contact: picked.value,
 								description: callDesc,
 								reference: "ORC List",
 								reference_to: doc.name,

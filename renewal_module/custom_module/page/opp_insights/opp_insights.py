@@ -16,6 +16,7 @@ NEW_TYPE_VALUE = "New"
 
 WON_STAGE = "Closed Won"
 LOST_STAGES = ["Closed Lost", "Dead"]
+CLOSURE_STAGES = [WON_STAGE, "Closed Lost"]  # the stages that have a Closure Date
 
 SUPPORT_PCT = 0.10
 MDF_PCT = 0.10
@@ -238,6 +239,19 @@ def _timespan_range(today, timespan):
 	frappe.throw(f"Unknown timespan: {timespan}")
 
 
+def _closure_item_names(start, end, stages=None):
+	"""Based On = Closure Date: won and lost items by Closure Date, or by Expected Date when it is empty.
+	Same rule as Opportunity Dashboard V3 / V4: an item with no stage of its own has the opportunity's."""
+	stages = [s for s in stages or CLOSURE_STAGES if s in CLOSURE_STAGES]
+	if not stages:
+		return []  # only open stages picked: they have no Closure Date
+	return frappe.db.sql_list("""
+		select oi.name from `tabOpportunity Item` oi join `tabOpportunity` o on o.name = oi.parent
+		where oi.parenttype = 'Opportunity' and coalesce(nullif(oi.sales_stage, ''), o.sales_stage) in %s
+			and coalesce(oi.custom_closure_date, oi.expected_date, o.expected_closing, o.transaction_date, date(o.creation)) between %s and %s
+	""", (stages, getdate(start), getdate(end)))
+
+
 @frappe.whitelist()
 def get_full_report(scope="team", brand=None, period=None, segment=None,
                      opp_type=None, wk=None, stage=None, sales_person=None,
@@ -276,12 +290,29 @@ def get_full_report(scope="team", brand=None, period=None, segment=None,
 			d["from"], d["to"], d["no_dates"] = str(rng[0]), str(rng[1]), 0
 		else:
 			d["no_dates"] = 1
+		review, expected_only, no_match = d.get("src") == "review", False, False
+		if not review and based_on == "closure":
+			# the dashboards already count won and lost items by Closure Date; other stages have none
+			d["stages"] = [s for s in d["stages"] or CLOSURE_STAGES if s in CLOSURE_STAGES]
+			no_match = not d["stages"]  # only open stages picked
+		elif not review and rng and based_on == "expected" and d["stages"] and set(d["stages"]) <= set(CLOSURE_STAGES):
+			# a won / lost click opens on Closure Date, so Expected Date was picked by the user: use that date itself
+			expected_only, d["no_dates"] = True, 1
 		if d.get("src") == "v3":  # Opportunity Dashboard V3 counts by its own rules
 			from renewal_module.custom_module.page.opportunity_dashboard_v3.opportunity_dashboard_v3 import get_item_names
 			names = get_item_names(d)
+		elif d.get("src") == "review":  # Review Dashboard: commits, slips and wins by its date history
+			from renewal_module.custom_module.page.review_dashboard.review_dashboard import get_insight_item_names
+			names = get_insight_item_names(d)
 		else:
 			names = get_dashboard_item_names(d)
+		if review and based_on == "closure" and rng:
+			names = list(set(names) & set(_closure_item_names(*rng)))
+		if no_match:
+			names = []
 		filters = {"name": ["in", names or ["__none__"]]}
+		if expected_only:
+			filters[DATE_FIELD] = ["between", [getdate(rng[0]), getdate(rng[1])]]
 		brand = item_group = sales_stage = None  # already applied above
 	else:
 		scope_filters = _oi_scope_filters(scope, sales_person)
@@ -304,7 +335,11 @@ def get_full_report(scope="team", brand=None, period=None, segment=None,
 		else:
 			today = getdate(frappe.utils.nowdate())
 			start, end = _period_bounds(today, "this_month")
-		filters[date_field] = ["between", [start, end]]
+		if based_on == "closure":
+			filters["name"] = ["in", _closure_item_names(start, end, _parse_multi(sales_stage)) or ["__none__"]]
+			sales_stage = None  # already applied
+		else:
+			filters[date_field] = ["between", [start, end]]
 
 	elif stage:
 		today = getdate(frappe.utils.nowdate())

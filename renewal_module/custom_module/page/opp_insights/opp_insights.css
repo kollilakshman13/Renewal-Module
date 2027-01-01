@@ -104,7 +104,20 @@
     background: #fff;
     border: 1px solid var(--oi-line);
     border-radius: 12px;
-    overflow: hidden;
+}
+
+/* Rounded here, not clipped on .oi-groups, so the sales person list can overflow */
+.oi-groups > .omd-dg-cust:first-child {
+    border-radius: 11px 11px 0 0;
+}
+
+.oi-groups > .omd-dg-cust:last-child {
+    border-bottom: 0;
+    border-radius: 0 0 11px 11px;
+}
+
+.oi-groups > .omd-dg-cust:only-child {
+    border-radius: 11px;
 }
 
 /* Reuse the same customer/opportunity/item block styles as the dashboard's
@@ -163,10 +176,31 @@
 
 .omd-dg-chevron,
 .omd-dg-chevron-sm {
-    font-size: 11px;
-    color: var(--oi-sub);
-    width: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    font-size: 20px;
+    line-height: 1;
+    color: #3b7ef8;
+    background: #eef2ff;
+    border: 1px solid #c9d3f5;
+    border-radius: 6px;
     flex-shrink: 0;
+}
+
+.omd-dg-chevron-sm {
+    width: 22px;
+    height: 22px;
+    font-size: 17px;
+}
+
+.omd-dg-cust-row:hover .omd-dg-chevron,
+.omd-dg-opp-row:hover .omd-dg-chevron-sm {
+    color: #fff;
+    background: #3b7ef8;
+    border-color: #3b7ef8;
 }
 
 .omd-dg-bar-track {
@@ -676,6 +710,105 @@
     color: #1fb17a;
 }
 
+.omd-dg-amt-qty {
+    color: var(--oi-ink);
+}
+
+.omd-dg-amt-orc {
+    color: #e6584f;
+}
+
+/* Customer tab totals: small label above each value, in aligned columns */
+.omd-dg-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    min-width: 84px;
+    line-height: 1.3;
+}
+
+.omd-dg-stat.omd-dg-amt-qty {
+    min-width: 44px;
+}
+
+/* Sales person cell: fixed width so it lines up down the list */
+.omd-sp {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 150px;
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--oi-ink);
+    border-radius: 6px;
+}
+
+.omd-sp-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.omd-sp-more {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f1ebfd;
+    color: #6d3fd1;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.omd-sp-pop {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 20;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 150px;
+    padding: 10px 12px;
+    background: #fff;
+    border: 1px solid var(--oi-line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(28, 35, 51, .14);
+    cursor: default;
+}
+
+.omd-sp:hover .omd-sp-pop,
+.omd-sp:focus .omd-sp-pop {
+    display: flex;
+}
+
+.omd-sp-pop-title {
+    color: var(--oi-sub);
+    font-size: 11px;
+}
+
+.omd-sp-pop-row {
+    white-space: nowrap;
+}
+
+/* Right padding = customer row chevron + gap, so both rows' columns line up */
+.omd-dg-opp-row-stats {
+    gap: 8px;
+    padding-right: 34px;
+}
+
+.omd-dg-opp-row-stats .omd-dg-opp-sp {
+    flex-shrink: 0;
+}
+
+.omd-dg-stat-label {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--oi-sub);
+}
+
 .omd-dg-opp-subject {
     color: var(--oi-sub);
     font-size: 11.5px;
@@ -702,6 +835,24 @@
     white-space: nowrap;
 }
 
+.omd-dg-opp-customer {
+    color: var(--oi-sub);
+    font-size: 11px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.omd-dg-item-name {
+    color: var(--oi-ink);
+    font-weight: 700;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .omd-dg-opp-id-sub {
     color: var(--oi-sub);
     font-size: 10.5px;
@@ -716,77 +867,342 @@
 .omd-dg-opp-link:hover .omd-dg-opp-subject-main {
     text-decoration: underline;
 }
+
 /* Filter chip when opened from the Opportunity Dashboard */
-.oi-dash-chip { display: inline-flex; align-items: center; gap: 8px; background: #eef2ff; color: #2f4de0; border: 1px solid #c9d3f5; border-radius: 999px; padding: 3px 6px 3px 12px; font-size: 12px; font-weight: 600; }
-.oi-dash-clear { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: #2f4de0; text-decoration: none; font-size: 14px; line-height: 1; }
-.oi-dash-clear:hover { background: #dbe3ff; text-decoration: none; }
+.oi-dash-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #eef2ff;
+    color: #2f4de0;
+    border: 1px solid #c9d3f5;
+    border-radius: 999px;
+    padding: 3px 6px 3px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.oi-dash-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    color: #2f4de0;
+    text-decoration: none;
+    font-size: 14px;
+    line-height: 1;
+}
+
+.oi-dash-clear:hover {
+    background: #dbe3ff;
+    text-decoration: none;
+}
 
 /* Clear filters button */
-.oi-clear-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 29px; margin-left: auto; border: 1px solid var(--oi-line); border-radius: 6px; background: #fff; color: #e6584f; font-size: 15px; cursor: pointer; flex-shrink: 0; }
-.oi-clear-btn:hover { background: #fdecea; border-color: #f5c2bd; }
+.oi-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 29px;
+    margin-left: auto;
+    border: 1px solid var(--oi-line);
+    border-radius: 6px;
+    background: #fff;
+    color: #e6584f;
+    font-size: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.oi-clear-btn:hover {
+    background: #fdecea;
+    border-color: #f5c2bd;
+}
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
-    .oi-page { padding: 20px 16px 48px; }
-    .oi-tab-bar { overflow-x: auto; }
-    .oi-tab { white-space: nowrap; }
+    .oi-page {
+        padding: 20px 16px 48px;
+    }
+
+    .oi-tab-bar {
+        overflow-x: auto;
+    }
+
+    .oi-tab {
+        white-space: nowrap;
+    }
 }
 
 @media (max-width: 640px) {
-    .oi-page { padding: 14px 12px 32px; }
-    .oi-header h1 { font-size: 20px; }
-    .oi-dash-chip { max-width: 100%; white-space: normal; }
+    .oi-page {
+        padding: 14px 12px 32px;
+    }
+
+    .oi-header h1 {
+        font-size: 20px;
+    }
+
+    .oi-dash-chip {
+        max-width: 100%;
+        white-space: normal;
+    }
 
     /* Filters: two per row, full-width controls */
-    .oi-filter-bar { padding: 12px; gap: 10px; }
-    .oi-filter-bar > .oi-filter-item { flex: 1 1 calc(50% - 5px); min-width: 0; }
-    .oi-select, .oi-custom-range input[type="date"] { width: 100%; min-width: 0; }
-    .omd-multiselect-btn { width: 100%; max-width: none; }
-    .omd-multiselect-label { max-width: none; }
-    .oi-filter-bar > .oi-custom-range { flex: 1 1 100%; gap: 10px; }
-    .oi-custom-range > .oi-filter-item { flex: 1 1 0; min-width: 0; }
-    .oi-clear-btn { margin-left: 0; }
+    .oi-filter-bar {
+        padding: 12px;
+        gap: 10px;
+    }
+
+    .oi-filter-bar>.oi-filter-item {
+        flex: 1 1 calc(50% - 5px);
+        min-width: 0;
+    }
+
+    .oi-select,
+    .oi-custom-range input[type="date"] {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .omd-multiselect-btn {
+        width: 100%;
+        max-width: none;
+    }
+
+    .omd-multiselect-label {
+        max-width: none;
+    }
+
+    .oi-filter-bar>.oi-custom-range {
+        flex: 1 1 100%;
+        gap: 10px;
+    }
+
+    .oi-custom-range>.oi-filter-item {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .oi-clear-btn {
+        margin-left: 0;
+    }
 
     /* Dropdowns open as a bottom panel */
-    .omd-multiselect-panel { position: fixed; top: auto; left: 10px; right: 10px; bottom: 10px; min-width: 0; max-height: 75vh; z-index: 1050; }
-    .omd-ms-list { max-height: 50vh; }
+    .omd-multiselect-panel {
+        position: fixed;
+        top: auto;
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        min-width: 0;
+        max-height: 75vh;
+        z-index: 1050;
+    }
+
+    .omd-ms-list {
+        max-height: 50vh;
+    }
 
     /* Summary cards: two per row */
-    .oi-card { flex: 1 1 calc(50% - 5px); min-width: 0; padding: 10px 12px; }
-    .oi-card-value { font-size: 15px; }
+    .oi-card {
+        flex: 1 1 calc(50% - 5px);
+        min-width: 0;
+        padding: 10px 12px;
+    }
+
+    .oi-card-value {
+        font-size: 15px;
+    }
 
     /* Group row: name + chevron on top, sales person and amounts below */
-    .omd-dg-cust-row { flex-wrap: wrap; padding: 10px 12px 4px; row-gap: 6px; }
-    .omd-dg-cust-name { flex: 1 1 calc(100% - 84px); min-width: 0; }
-    .omd-dg-chevron { order: 1; }
-    .omd-dg-cust-sp, .omd-dg-amt { order: 2; }
-    .omd-dg-cust-name + .omd-dg-cust-sp, .omd-dg-cust-name + .omd-dg-amt { margin-left: 56px; }
-    .omd-dg-cust-sp { white-space: normal; flex-shrink: 1; }
-    .omd-dg-bar-track { margin: 4px 12px 8px; }
-    .omd-dg-opps { padding: 0 12px 10px; }
+    .omd-dg-cust-row {
+        flex-wrap: wrap;
+        padding: 10px 12px 4px;
+        row-gap: 6px;
+    }
+
+    .omd-dg-cust-name {
+        flex: 1 1 calc(100% - 98px);
+        min-width: 0;
+    }
+
+    .omd-dg-chevron {
+        order: 1;
+    }
+
+    .omd-dg-cust-sp,
+    .omd-dg-amt {
+        order: 2;
+    }
+
+    .omd-dg-cust-name+.omd-dg-cust-sp,
+    .omd-dg-cust-name+.omd-dg-amt {
+        margin-left: 56px;
+    }
+
+    .omd-dg-cust-sp {
+        white-space: normal;
+        flex-shrink: 1;
+    }
+
+    .omd-dg-stat,
+    .omd-dg-stat.omd-dg-amt-qty {
+        min-width: 0;
+        align-items: flex-start;
+    }
+
+    .omd-dg-bar-track {
+        margin: 4px 12px 8px;
+    }
+
+    .omd-dg-opps {
+        padding: 0 12px 10px;
+    }
+
+    /* Sales person on its own line, totals below it */
+    .omd-sp {
+        order: 2;
+        width: auto;
+        flex: 1 1 calc(100% - 56px);
+        margin-left: 56px;
+    }
+
+    .omd-dg-opp-row .omd-sp {
+        flex-basis: calc(100% - 30px);
+        margin-left: 30px;
+    }
+
+    .omd-dg-opp-row .omd-sp,
+    .omd-dg-opp-row .omd-dg-amt {
+        order: 0;
+    }
 
     /* Opportunity row: title on top, sales person and total below */
-    .omd-dg-opp-row { flex-wrap: wrap; row-gap: 4px; }
-    .omd-dg-opp-text { flex: 1 1 calc(100% - 20px); }
-    .omd-dg-opp-text + .omd-dg-opp-sp, .omd-dg-opp-text + .omd-dg-opp-total { margin-left: 18px; }
-    .omd-dg-items { padding-left: 0; }
-    .omd-drill-table th:first-child, .omd-drill-table td:first-child { min-width: 180px; }
+    .omd-dg-opp-row {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
 
-    .oi-pagination { flex-wrap: wrap; gap: 10px; }
+    .omd-dg-opp-text {
+        flex: 1 1 calc(100% - 30px);
+    }
+
+    .omd-dg-opp-text+.omd-dg-opp-sp,
+    .omd-dg-opp-text+.omd-dg-opp-total {
+        margin-left: 30px;
+    }
+
+    .omd-dg-opp-row-stats {
+        padding-right: 0;
+    }
+
+    .omd-dg-opp-row-stats .omd-dg-opp-sp {
+        white-space: normal;
+        flex-shrink: 1;
+    }
+
+    .omd-dg-opp-text+.omd-dg-stat {
+        margin-left: 30px;
+    }
+
+    .omd-dg-items {
+        padding-left: 0;
+    }
+
+    .omd-drill-table th:first-child,
+    .omd-drill-table td:first-child {
+        min-width: 180px;
+    }
+
+    .oi-pagination {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
 }
 
 @media (max-width: 400px) {
-    .oi-filter-bar > .oi-filter-item, .oi-card { flex-basis: 100%; }
-    .oi-custom-range { flex-wrap: wrap; }
-    .oi-custom-range > .oi-filter-item { flex-basis: 100%; }
+
+    .oi-filter-bar>.oi-filter-item,
+    .oi-card {
+        flex-basis: 100%;
+    }
+
+    .oi-custom-range {
+        flex-wrap: wrap;
+    }
+
+    .oi-custom-range>.oi-filter-item {
+        flex-basis: 100%;
+    }
 }
 
 /* Dropdown footer: Clear / Done */
-.omd-ms-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--oi-line); margin-top: 6px; padding: 8px 4px 2px; position: sticky; bottom: -8px; background: #fff; }
-.omd-ms-count { font-size: 11.5px; color: var(--oi-sub); }
-.omd-ms-actions { display: flex; gap: 6px; }
-.omd-ms-clear, .omd-ms-done { font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 7px; cursor: pointer; }
-.omd-ms-clear { border: 1px solid var(--oi-line); background: #fff; color: #3a4256; }
-.omd-ms-clear:hover { background: var(--oi-bg); }
-.omd-ms-done { border: 0; background: var(--oi-indigo); color: #fff; font-weight: 700; }
-.omd-ms-done:hover { filter: brightness(1.05); }
+.omd-ms-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    border-top: 1px solid var(--oi-line);
+    margin-top: 6px;
+    padding: 8px 4px 2px;
+    position: sticky;
+    bottom: -8px;
+    background: #fff;
+}
+
+.omd-ms-count {
+    font-size: 11.5px;
+    color: var(--oi-sub);
+}
+
+.omd-ms-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.omd-ms-clear,
+.omd-ms-done {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.omd-ms-clear {
+    border: 1px solid var(--oi-line);
+    background: #fff;
+    color: #3a4256;
+}
+
+.omd-ms-clear:hover {
+    background: var(--oi-bg);
+}
+
+.omd-ms-done {
+    border: 0;
+    background: var(--oi-indigo);
+    color: #fff;
+    font-weight: 700;
+}
+
+.omd-ms-done:hover {
+    filter: brightness(1.05);
+}
+
+/* Opportunity ID link to Opp List V3 */
+a.omd-dg-opp-id-sub {
+    color: #2f4de0;
+    text-decoration: none;
+    align-self: flex-start;
+}
+
+a.omd-dg-opp-id-sub:hover,
+a.omd-dg-opp-id-sub:focus-visible {
+    text-decoration: underline;
+}

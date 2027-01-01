@@ -11827,7 +11827,7 @@ class quotelistv3page {
 				when: c.start_date ? (c.start_date + (c.start_timing ? " " + c.start_timing : "")) : (c.custom_date || c.date || c.creation),
 				by: c.by || c.owner,
 				status: sched ? "Scheduled" : "Completed",
-				chips: [c.contact || c.contact_person, c.direction || c.call_direction, c.duration ? c.duration + " min" : "", st].filter(Boolean)
+				chips: [c.contact_name || c.contact || c.contact_person, c.direction || c.call_direction, c.duration ? c.duration + " min" : "", st].filter(Boolean)
 			});
 		});
 
@@ -12326,6 +12326,10 @@ class quotelistv3page {
 			} catch (e) {}
 		}
 
+		if (type === "Call") {
+			await new Promise((resolve) => frappe.require(["/assets/renewal_module/js/issue_themes/shared/call_contact_field.js"], resolve));
+		}
+
 		const BODY = {
 			Note: `<div><div class="sec">NOTE <span style="color:#be123c">*</span></div><textarea data-k="text" style="height:140px" placeholder="Write a note about this quotation..."></textarea></div>`,
 			Call: `
@@ -12344,7 +12348,7 @@ class quotelistv3page {
 					<div><div class="sec">RELATED TO (CUSTOMER)</div><input value="${esc(doc.customer_name || doc.party_name || "")}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 					<div><div class="sec">SALES TEAM</div><input data-k="sales_team" value="${esc(currentSP || doc._sales_person || doc.custom_sales_person || frappe.session.user_fullname || frappe.session.user)}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 				</div>
-				<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div><input data-k="contact" value="${esc(contact)}" placeholder="Contact name or phone"></div>
+				<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div><div data-contact-host></div></div>
 				<div style="margin-top:8px"><div class="sec">DESCRIPTION / SUMMARY</div><textarea data-k="body" placeholder="Call notes, discussion summary, next steps…"></textarea></div>`,
 			Appointment: `
 				<div><div class="sec">SUBJECT <span style="color:#be123c">*</span></div><input data-k="text" placeholder="e.g. Solution demo, Proposal review meeting"></div>
@@ -12425,6 +12429,15 @@ class quotelistv3page {
 			if (type === "Task") as = me.userPicker($ov.find('[data-ms="as"]'), users, as, "Search & select users");
 		}
 
+		let callContact = null;
+		if (type === "Call") {
+			callContact = renewal_module.call_contact_field.create({
+				$host: $ov.find("[data-contact-host]"),
+				parties: [{ type: doc.quotation_to || "Customer", name: doc.party_name || doc.customer_name }],
+			});
+			if (!isEdit) callContact.set(doc.contact_person, doc.contact_display);
+		}
+
 		// Pre-populate fields in Edit mode
 		if (isEdit) {
 			const acts = doc._activities || {};
@@ -12440,7 +12453,7 @@ class quotelistv3page {
 					if (c.start_timing) $ov.find('[data-k="time"]').val(c.start_timing);
 					if (c.end_date) $ov.find('[data-k="end_date"]').val(c.end_date);
 					if (c.end_timing) $ov.find('[data-k="end_time"]').val(c.end_timing);
-					if (c.contact) $ov.find('[data-k="contact"]').val(c.contact);
+					callContact.set(c.contact, c.contact_name);
 					if (c.custom_sales_person || c.sales_person) {
 						$ov.find('[data-k="sales_team"]').val(c.custom_sales_person || c.sales_person);
 					}
@@ -12511,6 +12524,8 @@ class quotelistv3page {
 						args: { name: doc.name, note: text, doc_id: docId }
 					});
 				} else if (type === "Call") {
+					const picked = await callContact.resolve();
+					if (!picked.ok) { $btn.prop("disabled", false); return; }
 					const startDate = val("date") || today;
 					const startTime = val("time") || moment().format("HH:mm");
 					const endDate = val("end_date") || startDate;
@@ -12527,7 +12542,7 @@ class quotelistv3page {
 							status: seg("callSt") || "Held",
 							direction: seg("dir") || "Outbound",
 							duration: 15,
-							contact: val("contact") || "",
+							contact: picked.value,
 							description: val("body") || "",
 							doc_id: docId,
 							sales_person: currentSP || val("sales_team") || undefined

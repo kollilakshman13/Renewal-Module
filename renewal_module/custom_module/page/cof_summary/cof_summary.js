@@ -178,6 +178,11 @@ class cofsummarypage {
 		}
 	}
 
+	// second line of a customer option: account manager · territory (empty for sales person / brand)
+	optSub(x) {
+		return [x.account_manager, x.territory].filter(Boolean).join(" · ");
+	}
+
 	// After a refresh only the IDs are in the URL: look up their display names (sales person / customer name)
 	loadLabels() {
 		["sales_person", "customer"].forEach((k) => this.state[k].forEach((v) => {
@@ -186,7 +191,7 @@ class cofsummarypage {
 				method: CS_METHOD + "search_options", args: { kind: k, txt: v },
 				callback: (r) => {
 					const hit = (r.message || []).find((x) => x.value === v);
-					if (hit) { this.labels[k + ":" + v] = hit.label; this.renderFilterBar(); }
+					if (hit) { this.labels[k + ":" + v] = hit.label; this.optInfo[k + ":" + v] = this.optSub(hit); this.renderFilterBar(); }
 				},
 			});
 		}));
@@ -199,6 +204,7 @@ class cofsummarypage {
 
 	initSummary() {
 		this.labels = this.labels || {};
+		this.optInfo = this.optInfo || {};
 		this.loadLabels();
 		this.renderSegments();
 		this.makeFilters();
@@ -355,8 +361,8 @@ class cofsummarypage {
 			const all = top.concat(rows.filter((r) => !pinned.includes(r.value)));
 			const hint = short ? `<div class="cs-hint">${__("Type {0}+ letters to search", [cfg.min])}</div>` : "";
 			$list.html(all.length ? all.map((r) => {
-				const on = sel.includes(r.value);
-				return `<div class="cs-opt ${on ? "sel" : ""}" data-v="${esc(r.value)}"><span class="cs-ck">${on ? "✓" : ""}</span><span class="lbl">${esc(r.label)}</span>${r.label !== r.value ? `<small>${esc(r.value)}</small>` : ""}</div>`;
+				const on = sel.includes(r.value), info = this.optInfo[key + ":" + r.value];
+				return `<div class="cs-opt ${on ? "sel" : ""}" data-v="${esc(r.value)}"><span class="cs-ck">${on ? "✓" : ""}</span><span class="lbl" title="${esc(r.label + (info ? "\n" + info : ""))}">${esc(r.label)}${info ? `<span class="sub">${esc(info)}</span>` : ""}</span>${r.label !== r.value ? `<small>${esc(r.value)}</small>` : ""}</div>`;
 			}).join("") + hint : hint || `<div class="cs-hint">${__("No match")}</div>`);
 		};
 		const $q = $d.find(".cs-dd-q");
@@ -369,7 +375,10 @@ class cofsummarypage {
 				callback: (r) => {
 					if (this.$drop !== $d) return;
 					rows = r.message || [];
-					rows.forEach((x) => (this.labels[key + ":" + x.value] = x.label));
+					rows.forEach((x) => {
+						this.labels[key + ":" + x.value] = x.label;
+						this.optInfo[key + ":" + x.value] = this.optSub(x);
+					});
 					drawList();
 				},
 			});

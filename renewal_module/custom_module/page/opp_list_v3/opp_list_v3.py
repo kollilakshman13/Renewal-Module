@@ -2741,10 +2741,12 @@ def get_opportunity_activities(parent):
     )
 
     calls = frappe.db.sql("""
-        SELECT name, owner, creation, subject, status, start_date, start_timing
-        FROM `tabCall List`
-        WHERE reference = 'Opportunity' AND reference_to = %(parent)s
-        ORDER BY creation DESC
+        SELECT cl.name, cl.owner, cl.creation, cl.subject, cl.status, cl.start_date, cl.start_timing, cl.contact,
+               CONCAT_WS(' ', NULLIF(c.first_name, ''), NULLIF(c.last_name, '')) AS contact_name
+        FROM `tabCall List` cl
+        LEFT JOIN `tabContact` c ON c.name = cl.contact
+        WHERE cl.reference = 'Opportunity' AND cl.reference_to = %(parent)s
+        ORDER BY cl.creation DESC
         LIMIT 100
     """, {"parent": parent_str}, as_dict=True)
 
@@ -2807,6 +2809,119 @@ def get_user_sales_person(user=None):
 	return None
 
 
+def _resolve_call_contact(opp_doc, value, party=None, party_type=None):
+	"""
+	Resolve what the user typed (Contact ID, full name, phone or email) to a Contact ID.
+
+	Call List.contact is a Link to Contact, so a display name cannot be stored in it.
+	opp_doc may be any document with contact_person / contact_list; pass party and
+	party_type when it has no party_name / opportunity_from.
+	Only contacts of this document / its party are considered, so that a common
+	name never links to a contact of another company. Returns None when nothing matches.
+	"""
+	value = (value or "").strip()
+	if not value:
+		return None
+
+	def digits(txt):
+		return "".join(ch for ch in str(txt or "") if ch.isdigit())[-10:]
+
+	# Priority: primary contact, then the opportunity's contact list, then the party's contacts
+	party = party or opp_doc.get("party_name")
+	party_type = party_type or opp_doc.get("opportunity_from") or "Customer"
+	ids = [opp_doc.get("contact_person")]
+	ids += [row.user_name for row in (opp_doc.get("contact_list") or opp_doc.get("contacts_list") or [])]
+	ids += [
+		c["name"]
+		for c in get_customer_available_contacts(party, party_type)
+	]
+	ids = list(dict.fromkeys(i for i in ids if i))
+	if not ids:
+		return None
+
+	rows = {
+		r.name: r
+		for r in frappe.get_all(
+			"Contact",
+			filters={"name": ["in", ids]},
+			fields=["name", "first_name", "middle_name", "last_name", "email_id", "phone", "mobile_no"],
+		)
+	}
+	contacts = [rows[i] for i in ids if i in rows]
+
+	needle = " ".join(value.lower().split())
+	for c in contacts:
+		if c.name.lower() == value.lower():
+			return c.name
+	if contacts and contacts[0].name == opp_doc.get("contact_person"):
+		if needle == " ".join((opp_doc.get("contact_display") or "").lower().split()):
+			return contacts[0].name
+	for c in contacts:
+		names = (
+			" ".join(filter(None, [c.first_name, c.last_name])),
+			" ".join(filter(None, [c.first_name, c.middle_name, c.last_name])),
+		)
+		if needle in [" ".join(n.lower().split()) for n in names] or needle == (c.email_id or "").lower():
+			return c.name
+
+	number = digits(value)
+	if len(number) == 10:
+		for c in contacts:
+			if number in (digits(c.mobile_no), digits(c.phone)):
+				return c.name
+	return None
+
+
+def get_contact_full_names(contact_ids):
+	"""Returns {Contact ID: full name} for the given IDs."""
+	ids = list({c for c in contact_ids if c})
+	if not ids:
+		return {}
+	rows = frappe.get_all("Contact", filters={"name": ["in", ids]}, fields=["name", "first_name", "last_name"])
+	return {r.name: " ".join(filter(None, [r.first_name, r.last_name])) or r.name for r in rows}
+
+
+def _add_contact_to_description(description, contact_text):
+	"""Keep a contact that has no Contact record in the description, so it is not lost."""
+	desc = (description or "").strip()
+	if contact_text and contact_text not in desc:
+		desc = f"Contact: {contact_text}\n{desc}".strip()
+	return desc
+
+
+@frappe.whitelist()
+def update_opportunity_call(name, opportunity, subject, start_date=None, start_timing=None, end_date=None, end_timing=None, status="Held", direction="Outbound", description="", contact=None):
+	if not subject:
+		frappe.throw(_("Subject is required"))
+
+	call_doc = frappe.get_doc("Call List", name)
+	call_doc.check_permission("write")
+	if opportunity not in (call_doc.reference_to, call_doc.custom_opportunity):
+		frappe.throw(_("Call {0} does not belong to Opportunity {1}").format(name, opportunity))
+
+	contact = (contact or "").strip()
+	if contact and contact == call_doc.contact:
+		contact_id = call_doc.contact
+	else:
+		contact_id = _resolve_call_contact(frappe.get_doc("Opportunity", opportunity), contact)
+	if contact and not contact_id:
+		description = _add_contact_to_description(description, contact)
+
+	call_doc.update({
+		"subject": subject,
+		"start_date": start_date or call_doc.start_date,
+		"start_timing": start_timing or call_doc.start_timing,
+		"end_date": end_date or call_doc.end_date,
+		"end_timing": end_timing or call_doc.end_timing,
+		"status": status or "Held",
+		"direction": direction or "Outbound",
+		"description": description or "",
+		"contact": contact_id,
+	})
+	call_doc.save()
+	return call_doc.as_dict()
+
+
 @frappe.whitelist()
 def add_opportunity_call(opportunity, subject, start_date=None, start_timing=None, end_date=None, end_timing=None, status="Held", direction="Outbound", description="", contact=None):
 	if not opportunity:
@@ -2837,12 +2952,14 @@ def add_opportunity_call(opportunity, subject, start_date=None, start_timing=Non
 	else:
 		cust_name = ""
 
-	contact_val = contact or opp_doc.contact_person or opp_doc.contact_display or ""
+	# Not passed: use the opportunity's primary contact. Passed as "": the user cleared the field.
+	if contact is None:
+		contact = opp_doc.contact_person or opp_doc.contact_display
+	contact_val = (contact or "").strip()
+	contact_id = _resolve_call_contact(opp_doc, contact_val)
 	desc = (description or "").strip()
-	if contact_val:
-		contact_tag = f"Contact: {contact_val}"
-		if contact_val not in desc:
-			desc = f"{contact_tag}\n{desc}".strip() if desc else contact_tag
+	if contact_val and not contact_id:
+		desc = _add_contact_to_description(desc, contact_val)
 
 	# Resolve valid Sales Person
 	sp = get_user_sales_person(user)
@@ -2868,6 +2985,7 @@ def add_opportunity_call(opportunity, subject, start_date=None, start_timing=Non
 		"direction": direction or "Outbound",
 		"related_to": rel_to,
 		"name1": cust_name,
+		"contact": contact_id,
 		"description": desc,
 		"reference": "Opportunity",
 		"reference_to": opp_doc.name,

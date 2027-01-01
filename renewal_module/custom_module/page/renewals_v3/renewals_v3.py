@@ -13,7 +13,11 @@ from frappe import _
 from frappe.utils import add_days, add_months, cint, flt, get_first_day, get_last_day, getdate, now_datetime, nowdate, strip_html
 
 from renewal_module.custom_module.page.opp_list_v3.opp_list_v3 import (
+	_add_contact_to_description,
+	_resolve_call_contact,
+	get_contact_full_names,
 	get_customer_filter_meta_map,
+	get_user_sales_person,
 	search_customer_names_by_query,
 )
  
@@ -918,6 +922,16 @@ def _source_label(source_value, invoice_no, opportunity):
 	return "Manual"
  
  
+def _call_sales_person(doc):
+	"""Sales Person for a call logged on this renewal: the user's own, else the renewal's."""
+	sp = get_user_sales_person(frappe.session.user)
+	if not sp and doc.get("sales_user") and frappe.db.exists("Sales Person", doc.get("sales_user")):
+		sp = doc.get("sales_user")
+	if not sp and doc.get("renewal_owner"):
+		sp = get_user_sales_person(doc.get("renewal_owner"))
+	return sp or ""
+
+
 def _view(doc):
 
 	cfg = _cfg()
@@ -1013,6 +1027,8 @@ def _view(doc):
 		"owner": doc.owner,
 
 		"owner_user": owner_user,
+
+		"call_sales_person": _call_sales_person(doc),
 
 		"renewal_owner": doc.get("renewal_owner"),
 
@@ -1113,7 +1129,7 @@ def _get_activity(name):
 		has_status = meta_dt.has_field("status")
 
 		extra_candidates = {
-			"Call": ("direction", "name1", "start_date", "start_timing"),
+			"Call": ("direction", "name1", "contact", "start_date", "start_timing"),
 			"Appointment": ("customer_name", "customer_phone_number", "customer_email"),
 			"Task": ("priority",),
 		}.get(kind, ())
@@ -1137,6 +1153,8 @@ def _get_activity(name):
 
 			continue
 
+		contact_names = get_contact_full_names(r.get("contact") for r in rows) if kind == "Call" else {}
+
 		for r in rows:
 
 			status = r.get("status")
@@ -1146,7 +1164,7 @@ def _get_activity(name):
 
 			chips = []
 			if kind == "Call":
-				chips = [x for x in (r.get("name1"), r.get("direction"), status) if x]
+				chips = [x for x in (contact_names.get(r.get("contact")) or r.get("name1"), r.get("direction"), status) if x]
 			elif kind == "Appointment":
 				chips = [x for x in (r.get("customer_name"), r.get("customer_phone_number"), r.get("customer_email")) if x]
 			elif kind == "Task":
@@ -1736,6 +1754,20 @@ def save_renewal_activity(name, activity_type, payload):
 			act.related_to = "Customer"
 		if meta.has_field("name1") and not act.get("name1") and doc.get("customer_name"):
 			act.name1 = doc.get("customer_name")
+		if meta.has_field("contact") and data.get("contact") is not None:
+			contact = data.get("contact").strip()
+			if contact != (act.get("contact") or ""):
+				act.contact = _resolve_call_contact(doc, contact, doc.get("customer_name"), "Customer")
+			if contact and not act.contact and text_f:
+				act.set(text_f, _add_contact_to_description(act.get(text_f), contact))
+		if meta.has_field("custom_sales_person") and not act.get("custom_sales_person"):
+			act.custom_sales_person = _call_sales_person(doc) or None
+		if meta.has_field("sales_team") and act.get("custom_sales_person") and not act.get("sales_team"):
+			act.append("sales_team", {
+				"sales_person": act.custom_sales_person,
+				"team_name": act.custom_sales_person,
+				"allocated_percentage": 100,
+			})
 	elif activity_type == "Appointment":
 		sched = f"{data.get('date') or nowdate()} {data.get('time') or '11:00'}:00"
 		if meta.has_field("scheduled_time"):

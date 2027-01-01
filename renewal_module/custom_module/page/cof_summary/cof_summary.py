@@ -371,9 +371,13 @@ def search_options(kind, txt="", limit=20):
     elif kind == "customer":
         if len(txt) < 2:
             return []
-        rows = frappe.db.sql("""select name value, customer_name label from `tabCustomer`
-            where disabled = 0 and (name like %s or customer_name like %s)
-            order by (customer_name like %s) desc, customer_name limit %s""", (like, like, f"{txt}%", limit), as_dict=True)
+        rows = frappe.db.sql("""select c.name value, c.customer_name label, c.territory,
+                coalesce(nullif(u.full_name, ''), c.account_manager) account_manager
+            from `tabCustomer` c left join `tabUser` u on u.name = c.account_manager
+            where c.disabled = 0 and (c.name like %s or c.customer_name like %s)
+            order by (c.customer_name like %s) desc, c.customer_name limit %s""", (like, like, f"{txt}%", limit), as_dict=True)
+        return [{"value": r.value, "label": r.label or r.value, "account_manager": r.account_manager or "",
+                 "territory": r.territory or ""} for r in rows]
     else:
         return []
     return [{"value": r.value, "label": r.label or r.value} for r in rows]

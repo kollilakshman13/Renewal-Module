@@ -1,0 +1,123 @@
+<div class="apl-page" id="apl-main">
+
+    <div class="apl-head">
+        <div class="apl-title">
+            <h1>Appointments</h1>
+            <span class="apl-sub" id="apl-count">—</span>
+        </div>
+        <div class="apl-actions">
+            <div class="apl-seg" aria-label="View">
+                <button class="apl-seg-btn active" data-view="list"><i class="ti ti-list"></i> List</button>
+                <button class="apl-seg-btn" data-view="calendar"><i class="ti ti-calendar"></i> Calendar</button>
+            </div>
+            <button class="apl-btn-primary" id="apl-new"><i class="ti ti-plus"></i> New Appointment</button>
+        </div>
+    </div>
+
+    <div class="apl-kpis">
+        <div class="apl-kpi apl-kpi--indigo">
+            <div class="apl-kpi-v" data-kpi="today">0</div>
+            <div class="apl-kpi-l">Today</div>
+            <div class="apl-kpi-s">scheduled for today</div>
+        </div>
+        <div class="apl-kpi apl-kpi--teal">
+            <div class="apl-kpi-v" data-kpi="upcoming">0</div>
+            <div class="apl-kpi-l">Upcoming</div>
+            <div class="apl-kpi-s">next 7 days</div>
+        </div>
+        <div class="apl-kpi apl-kpi--rose">
+            <div class="apl-kpi-v" data-kpi="notupdated">0</div>
+            <div class="apl-kpi-l">Not Updated</div>
+            <div class="apl-kpi-s">past time, no outcome</div>
+        </div>
+        <div class="apl-kpi apl-kpi--amber">
+            <div class="apl-kpi-v" data-kpi="opp">0</div>
+            <div class="apl-kpi-l">Opportunity Pending</div>
+            <div class="apl-kpi-s">visit done, no lead / opp</div>
+        </div>
+        <div class="apl-kpi apl-kpi--green">
+            <div class="apl-kpi-v" data-kpi="completed">0</div>
+            <div class="apl-kpi-l">Completed</div>
+            <div class="apl-kpi-s">this month</div>
+        </div>
+    </div>
+
+    <div class="apl-card" id="apl-list">
+        <div class="apl-tabs" id="apl-tabs">
+            <button class="apl-tab active" data-tab="today"><span class="apl-dot"
+                    style="background:#2f4de0"></span>Today <span class="apl-tab-count"
+                    data-count="today">0</span></button>
+            <button class="apl-tab" data-tab="upcoming"><span class="apl-dot" style="background:#0d9488"></span>Upcoming
+                <span class="apl-tab-count" data-count="upcoming">0</span></button>
+            <button class="apl-tab" data-tab="notupdated"><span class="apl-dot" style="background:#e11d48"></span>Not
+                updated <span class="apl-tab-count" data-count="notupdated">0</span></button>
+            <button class="apl-tab" data-tab="opp"><span class="apl-dot" style="background:#f59e0b"></span>Opp pending
+                <span class="apl-tab-count" data-count="opp">0</span></button>
+            <button class="apl-tab" data-tab="completed"><span class="apl-dot"
+                    style="background:#10b981"></span>Completed <span class="apl-tab-count"
+                    data-count="completed">0</span></button>
+            <button class="apl-tab" data-tab="all"><span class="apl-dot" style="background:#6d28d9"></span>All <span
+                    class="apl-tab-count" data-count="all">0</span></button>
+        </div>
+
+        <div class="apl-toolbar">
+            <label class="apl-search">
+                <i class="ti ti-search"></i>
+                <input type="search" id="apl-search" placeholder="Search customer, contact, ID"
+                    aria-label="Search appointments">
+            </label>
+            <select class="apl-select" id="apl-type" aria-label="Type">
+                <option value="">All types</option>
+                <option>Sales Visit</option>
+                <option>Product Demo</option>
+                <option>Support Visit</option>
+            </select>
+            <select class="apl-select" id="apl-rep" aria-label="Sales person">
+                <option value="">All sales persons</option>
+            </select>
+            <span class="apl-results" id="apl-results"></span>
+        </div>
+
+        <div class="apl-table-wrap">
+            <div class="apl-table">
+                <div class="apl-tr apl-th">
+                    <span>Appointment</span><span>Customer</span><span>Type</span><span>When</span>
+                    <span>Sales person</span><span>Location</span><span>Outcome</span><span>Status</span>
+                </div>
+                <div id="apl-rows">
+                    <div class="apl-empty">Loading appointments…</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="apl-foot"><span id="apl-showing"></span></div>
+    </div>
+
+    <div class="apl-card apl-calendar" id="apl-calendar" style="display:none">
+        <div class="apl-cal-head">
+            <div class="apl-cal-nav">
+                <button class="apl-icon-btn" data-cal="prev" aria-label="Previous"><i
+                        class="ti ti-chevron-left"></i></button>
+                <button class="apl-icon-btn" data-cal="next" aria-label="Next"><i
+                        class="ti ti-chevron-right"></i></button>
+                <button class="apl-ghost" data-cal="today">Today</button>
+                <h2 id="apl-cal-title"></h2>
+            </div>
+            <div class="apl-seg" aria-label="Calendar view">
+                <button class="apl-seg-btn" data-calmode="day">Day</button>
+                <button class="apl-seg-btn" data-calmode="week">Week</button>
+                <button class="apl-seg-btn active" data-calmode="month">Month</button>
+            </div>
+            <div class="apl-legend">
+                <span><i class="apl-dot" style="background:#2f4de0"></i>Sales visit</span>
+                <span><i class="apl-dot" style="background:#6d28d9"></i>Product demo</span>
+                <span><i class="apl-dot" style="background:#0369a1"></i>Support visit</span>
+            </div>
+        </div>
+        <div id="apl-cal-body"></div>
+    </div>
+
+</div>
+
+<div class="apl-page" id="apl-new-view" style="display:none"></div>
+<div class="apl-page" id="apl-detail-view" style="display:none"></div>

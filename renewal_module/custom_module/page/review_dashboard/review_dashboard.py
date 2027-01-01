@@ -1,6 +1,6 @@
 import frappe
 
-from frappe.utils import add_months, nowdate, flt, getdate
+from frappe.utils import add_days, add_months, date_diff, nowdate, flt, getdate
 from frappe.utils import add_months, nowdate, flt
 
 MANAGER_ROLES = ("Sales Manager", "System Manager")
@@ -10,24 +10,71 @@ def _is_manager():
 	return bool(set(frappe.get_roles()) & set(MANAGER_ROLES))
 
 
+# ---------------------------------------------------------------------
+# Who may see what: the same rule as Opportunity Dashboard V4.
+#   1. the Opportunity permission rule (renewal_module.access), as in the Opportunity list
+#   2. the user's scope: Organization for ORG_ROLES, My Team for sales managers.
+#      Everyone else sees only their own deals on the review pages.
+# Everything on Review Dashboard and Opp Review Report reads its deals through _visible().
+# ---------------------------------------------------------------------
+def _scope_names():
+	"""Sales Person names (and user ids) this user may review; None = everybody."""
+	from renewal_module.custom_module.page.opportunity_dashboard_v3.opportunity_dashboard_v3 import _scope
+
+	names = _scope(None if _is_manager() else "my").names
+	# a manager always keeps their own deals, also when they are in no team
+	return names if names is None else names | _scope("my").names
+
+
+def _visible(opps=None, since=None):
+	"""{opportunity: {"sp": user id, "sp_name": Sales Person}} for the deals this user may see,
+	out of `opps` or of those changed since a date. The person is the deal's sales person, as on V4,
+	and its owner when no sales person is filled in."""
+	from renewal_module.access import pqc_opportunity
+	from renewal_module.custom_module.page.opportunity_dashboard_v3.opportunity_dashboard_v3 import _people_names
+
+	if opps is not None and not opps:
+		return {}
+	# the permission SQL can hold % signs
+	conds = [f"({(pqc_opportunity(frappe.session.user) or '1=1').replace('%', '%%')})"]
+	if opps is not None:
+		conds.append("`tabOpportunity`.name in %(opps)s")
+	if since:
+		conds.append("`tabOpportunity`.modified >= %(since)s")
+	rows = frappe.db.sql(f"""
+		select `tabOpportunity`.name, coalesce(nullif(`tabOpportunity`.custom_sales_person, ''), nullif(`tabOpportunity`.sales_person, ''),
+			nullif(`tabOpportunity`.opportunity_owner, ''), `tabOpportunity`.owner) person
+		from `tabOpportunity` where {" and ".join(conds)}
+	""", {"opps": tuple(opps or ()), "since": since}, as_dict=True)
+
+	names, by_user = _scope_names(), _people_names()
+	user_of = {sp: user for user, sp in by_user.items()}
+	out = {}
+	for r in rows:
+		name = by_user.get(r.person, r.person)
+		if names is None or name in names:
+			user = user_of.get(name, r.person)
+			out[r.name] = {"sp": user, "sp_name": name if user in by_user else (frappe.utils.get_fullname(user) or name)}
+	return out
+
+
+def _check_visible(opportunity):
+	if opportunity not in _visible([opportunity]):
+		frappe.throw(frappe._("You are not allowed to review {0}.").format(opportunity), frappe.PermissionError)
+
+
 @frappe.whitelist()
 def get_team():
 	"""
 	People for the Team strip.
-	Managers see every opportunity owner active in the last 12 months.
+	Managers see the people of their scope with a deal changed in the last 12 months.
 	Everyone else sees only themselves.
 	"""
-	me = frappe.session.user
 	if not _is_manager():
-		users = [me]
+		users = [frappe.session.user]
 	else:
-		since = add_months(nowdate(), -12)
-		rows = frappe.db.sql("""
-			SELECT DISTINCT COALESCE(NULLIF(o.opportunity_owner, ''), o.owner) AS user
-			FROM `tabOpportunity` o
-			WHERE o.modified >= %s
-		""", (since,), as_dict=True)
-		users = [r.user for r in rows if r.user and r.user not in ("Administrator", "Guest")]
+		found = _visible(since=add_months(nowdate(), -12)).values()
+		users = list({v["sp"] for v in found if v["sp"] not in ("Administrator", "Guest")})
 
 	if not users:
 		return {"is_manager": _is_manager(), "people": []}
@@ -44,8 +91,34 @@ def get_team():
 	return {"is_manager": _is_manager(), "people": people}
 
 
+@frappe.whitelist()
+def get_filter_options():
+	"""Every choice of the filters on Opp Review Report, keyed by the field of a review line.
+	Customers are those of the opportunities this user may see; the rest are the site's own lists."""
+	visible = _visible()
+	customers = set()
+	for o in frappe.get_all("Opportunity", fields=["name", "customer_name", "party_name"], limit_page_length=0):
+		if o.name in visible:
+			customers.add(o.customer_name or o.party_name or o.name)
 
-	# ---------------------------------------------------------------------
+	def select(field):
+		df = frappe.get_meta("Opportunity Item").get_field(field)
+		return [v.strip() for v in (df.options or "").split("\n") if v.strip()] if df else []
+
+	def names(doctype, root):
+		return [n for n in frappe.get_all(doctype, pluck="name", order_by="name", limit_page_length=0) if n != root]
+
+	return {
+		"cust": sorted(customers, key=str.lower),
+		"stage": select("sales_stage"),
+		"group": names("Item Group", "All Item Groups"),
+		"brand": names("Brand", None),
+		"terr": names("Territory", "All Territories"),
+		"type": select("opportunity_type"),
+	}
+
+
+# ---------------------------------------------------------------------
 # Part 2: line-level data for the review board
 # ---------------------------------------------------------------------
 CLOSED_STAGES = ("Closed Won", "Closed Lost", "Dead")
@@ -69,8 +142,7 @@ def get_review_lines(from_date, to_date, who="all"):
 		who = frappe.session.user
 
 	has_row_id = frappe.db.has_column("Opportunity Activity Log", "item_row_id")
-	owner_sql = "COALESCE(NULLIF(o.opportunity_owner, ''), o.owner)"
-	params = {"f": from_date, "t": to_date, "who": who, "closed": CLOSED_STAGES}
+	params = {"f": from_date, "t": to_date, "closed": CLOSED_STAGES}
 
 	touch = """(
 		(l.event_type = 'Date Change' AND (l.old_date BETWEEN %(f)s AND %(t)s OR l.new_date BETWEEN %(f)s AND %(t)s))
@@ -88,21 +160,18 @@ def get_review_lines(from_date, to_date, who="all"):
 	params["rids"] = tuple(row_ids) or ("",)
 	params["popps"] = tuple({p[0] for p in pairs}) or ("",)
 
-	who_cond = "" if who == "all" else f"AND {owner_sql} = %(who)s"
-
 	# 2. item lines: expected in the window, or named by the log rows above
-	lines = frappe.db.sql(f"""
+	lines = frappe.db.sql("""
 		SELECT
 			oi.name AS row_id, oi.idx, oi.parent AS opp,
 			oi.item_code, oi.item_name, oi.brand, oi.item_group,
 			oi.sales_stage, oi.qty, oi.rate, oi.amount, oi.spq_rate,
 			oi.expected_date, oi.opportunity_type,
-			o.customer_name, o.party_name, {owner_sql} AS owner_user,
+			o.customer_name, o.party_name,
 			o.sales_stage AS opp_stage, o.creation AS opp_created, o.expected_closing, o.territory
 		FROM `tabOpportunity Item` oi
 		JOIN `tabOpportunity` o ON o.name = oi.parent
 		WHERE oi.parenttype = 'Opportunity'
-			{who_cond}
 			AND (oi.expected_date BETWEEN %(f)s AND %(t)s
 				OR oi.name IN %(rids)s
 				OR oi.parent IN %(popps)s)
@@ -118,13 +187,45 @@ def get_review_lines(from_date, to_date, who="all"):
 		or (ln.opp, str(ln.idx)) in pairs
 	]
 
+	# only deals this user may see, and of them the chosen person's
+	seen = _visible({ln.opp for ln in lines})
+	lines = [ln for ln in lines if ln.opp in seen and who in ("all", seen[ln.opp]["sp"])]
+	return {"lines": _with_history(lines, seen)}
 
 
+@frappe.whitelist()
+def get_older_open_lines(before, who="all"):
+	"""Lines still open whose expected date is before `before`, in the shape of get_review_lines
+	(the older deals under the Date passed tab of Opp Review Report)."""
+	if not _is_manager():
+		who = frappe.session.user
+
+	lines = frappe.db.sql("""
+		SELECT
+			oi.name AS row_id, oi.idx, oi.parent AS opp,
+			oi.item_code, oi.item_name, oi.brand, oi.item_group,
+			oi.sales_stage, oi.qty, oi.rate, oi.amount, oi.spq_rate,
+			oi.expected_date, oi.opportunity_type,
+			o.customer_name, o.party_name,
+			o.sales_stage AS opp_stage, o.creation AS opp_created, o.expected_closing, o.territory
+		FROM `tabOpportunity Item` oi
+		JOIN `tabOpportunity` o ON o.name = oi.parent
+		WHERE oi.parenttype = 'Opportunity' AND oi.expected_date < %(before)s
+		ORDER BY oi.parent, oi.idx
+	""", {"before": getdate(before)}, as_dict=True)
+	lines = [ln for ln in lines if (ln.sales_stage or ln.opp_stage or "").strip() not in CLOSED_STAGES]
+
+	seen = _visible({ln.opp for ln in lines})
+	lines = [ln for ln in lines if ln.opp in seen and who in ("all", seen[ln.opp]["sp"])]
+	return {"lines": _with_history(lines, seen)}
 
 
+def _with_history(lines, seen):
+	"""Item rows -> review lines with their log. `seen` is _visible() of their opportunities."""
 	if not lines:
-		return {"lines": []}
+		return []
 
+	has_row_id = frappe.db.has_column("Opportunity Activity Log", "item_row_id")
 	opps = tuple({l.opp for l in lines})
 	row_id_col = "l.item_row_id" if has_row_id else "NULL"
 	logs = frappe.db.sql(f"""
@@ -184,8 +285,6 @@ def get_review_lines(from_date, to_date, who="all"):
 			close_on = min(max(close_on, last_on), nowdate())
 			log.append([stage, None, close_on, "", close_on])
 
-		if ln.owner_user not in user_names:
-			user_names[ln.owner_user] = frappe.utils.get_fullname(ln.owner_user) or ln.owner_user
 		profit = None
 		if ln.spq_rate:
 			profit = flt(ln.qty) * (flt(ln.rate) - flt(ln.spq_rate))
@@ -195,8 +294,8 @@ def get_review_lines(from_date, to_date, who="all"):
 			"opp": ln.opp,
 			"row": ln.idx,
 			"cust": ln.customer_name or ln.party_name or ln.opp,
-			"sp": ln.owner_user,
-			"sp_name": user_names[ln.owner_user],
+			"sp": seen[ln.opp]["sp"],
+			"sp_name": seen[ln.opp]["sp_name"],
 			"item": ln.item_name or ln.item_code,
 			"brand": ln.brand or "",
 			"group": ln.item_group or "",
@@ -208,13 +307,140 @@ def get_review_lines(from_date, to_date, who="all"):
 			"log": log,
 		})
 
-	return {"lines": out}
+	return out
+
+
+# ---------------------------------------------------------------------
+# Opp Insights click-through: the same rules as opdE in review_dashboard.js.
+# Keep the two in step.
+# ---------------------------------------------------------------------
+REVIEW_STAGES = ("Initial Analysis", "POC/Demos/Webinar/Session", "Prospecting", "Proposal", "Negotiation", "Order Committed")
+REVIEW_OUT = {"Closed Won": "won", "Closed Lost": "lost", "Dead": "dead"}
+
+
+def _bucket(gran, day):
+	"""First day of the week / month / quarter / year (FY from 1 April; W1 ends on the first Sunday)."""
+	d = getdate(day)
+	fy = getdate(f"{d.year if d.month >= 4 else d.year - 1}-04-01")
+	if gran == "year":
+		return fy
+	if gran == "quarter":
+		return d.replace(month=(d.month - 1) // 3 * 3 + 1, day=1)
+	if gran == "month":
+		return d.replace(day=1)
+	return max(fy, getdate(add_days(d, -d.weekday())))
+
+
+def _state_at(log, day, strict=False):
+	exp, closed, seen = None, None, False
+	for e in log:
+		if e[4] >= day if strict else e[4] > day:
+			break
+		seen = True
+		if e[0] in ("Created", "Date Change"):
+			exp = e[2]
+		else:
+			closed = (e[0], e[4])
+	return (exp, closed) if seen else None
+
+
+def _eval_period(start, end, gran, lines):
+	today = nowdate()
+	if start > today:
+		return []
+	ref, rows = min(end, today), []
+	for ln in lines:
+		before, now = _state_at(ln["log"], start, strict=True), _state_at(ln["log"], ref)
+		if not now or (now[1] and now[1][1] < start):
+			continue
+		committed = bool(before and not before[1] and start <= before[0] <= end)
+		exp, closed = now
+		if not committed and not (closed[1] <= end if closed else start <= exp <= end):
+			continue
+		rows.append(frappe._dict(
+			ln=ln, committed=committed, first=ln["log"][0][2],
+			out=REVIEW_OUT[closed[0]] if closed else ("slip" if exp > end else "open"),
+			slips=sum(1 for e in ln["log"] if e[0] == "Date Change" and e[4] <= ref and _bucket(gran, e[2]) > _bucket(gran, e[1])),
+		))
+	return rows
+
+
+def get_insight_item_names(dash):
+	"""For Opp Insights: the Opportunity Item names behind a clicked number on this page.
+	Not whitelisted: opp_insights.get_full_report calls it. `set`, `period`, `who`, `terr`, `first` and `keep`
+	come from the click; stages, brands, item_group, opp_types, sps and the dates come from the report's own
+	filter controls, which start with what was clicked."""
+	p = dash.get("period") or {}
+	start, end, kind = str(getdate(p.get("s"))), str(getdate(p.get("e"))), p.get("type")
+	# other dates chosen in the report: the same question, asked for those dates
+	if not dash.get("no_dates") and dash.get("from") and (dash["from"], dash["to"]) != (start, end):
+		start, end, kind = str(getdate(dash["from"])), str(getdate(dash["to"])), "custom"
+	if kind not in ("week", "month", "quarter", "year"):
+		kind = "week" if date_diff(end, start) <= 55 else "month"
+
+	# same loading window as the page, so the same lines are looked at
+	win = dash.get("window") or [start, end]
+	lines = get_review_lines(min(str(getdate(win[0])), start), max(str(getdate(win[1])), end), dash.get("who") or "all")["lines"]
+
+	keep = dash.get("keep") or {}
+	for field, values in (
+		("stage", dash.get("stages")), ("brand", dash.get("brands")), ("group", dash.get("item_group")),
+		("type", dash.get("opp_types")), ("terr", dash.get("terr")), ("brand", keep.get("brand")), ("group", keep.get("group")),
+	):
+		if values:
+			lines = [ln for ln in lines if ln[field] in values]
+
+	sets = {
+		"committed": lambda r: r.committed and r.slips < 2,
+		"low_trust": lambda r: r.committed and r.slips >= 2,
+		"commits": lambda r: r.committed,
+		"commits_won": lambda r: r.committed and r.out == "won",
+		"commits_lost": lambda r: r.committed and r.out in ("lost", "dead"),
+		"slipped": lambda r: r.committed and r.out == "slip",
+		"moved_out": lambda r: r.out == "slip",
+		"won": lambda r: r.out == "won",
+		"open": lambda r: r.out == "open",
+		"lost": lambda r: r.out in ("lost", "dead"),
+		"no_stage": lambda r: r.out == "open" and r.ln["stage"] not in REVIEW_STAGES,
+		"active": lambda r: r.out in ("won", "open"),
+		"due": lambda r: r.out != "slip",
+		"fresh": lambda r: r.out != "slip" and start <= r.first <= end,
+		"slip_in": lambda r: r.out != "slip" and r.first < start,
+		"pull_in": lambda r: r.out != "slip" and r.first > end,
+	}
+	test = sets.get(dash.get("set"))
+	if not test:
+		frappe.throw(frappe._("Unknown Review Dashboard filter"))
+	rows = [r for r in _eval_period(start, end, kind, lines) if test(r)]
+	if dash.get("first"):
+		rows = [r for r in rows if dash["first"][0] <= r.first <= dash["first"][1]]
+	names = [r.ln["key"] for r in rows]
+
+	extra = {}
+	if dash.get("sps"):
+		extra["parent"] = ["in", frappe.get_all("Sales Team", filters={"parenttype": "Opportunity", "sales_person": ["in", dash["sps"]]}, pluck="parent") or [""]]
+	if dash.get("created_from"):
+		extra["creation"] = ["between", [dash["created_from"], dash["created_to"]]]
+	if names and extra:
+		names = frappe.get_all("Opportunity Item", filters={"name": ["in", names], **extra}, pluck="name")
+	return names
+
 
 # ---------------------------------------------------------------------
 # Part 5: review verdicts and notes (Opportunity Review doctype)
 # ---------------------------------------------------------------------
 VERDICT_TO_DOC = {"go": "Confident", "risk": "At Risk", "drop": "Drop"}
 VERDICT_FROM_DOC = {v: k for k, v in VERDICT_TO_DOC.items()}
+
+
+def _sales_person_for_user(user):
+	"""Sales Person linked to a user through Employee, or None when there is no link."""
+	if not user:
+		return None
+	employees = frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
+	if not employees:
+		return None
+	return frappe.db.get_value("Sales Person", {"employee": ["in", employees]}, "name", order_by="enabled desc")
 
 
 @frappe.whitelist()
@@ -225,19 +451,115 @@ def get_reviews(period_type, period_start, who="all"):
 	if not _is_manager():
 		who = frappe.session.user
 	filters = {"period_type": (period_type or "").title(), "period_start": period_start}
-	if who != "all":
-		filters["sales_person"] = who
 	rows = frappe.get_all(
 		"Opportunity Review",
 		filters=filters,
 		fields=["opportunity", "item_row_id", "verdict", "note"],
 	)
+	seen = _visible({r.opportunity for r in rows})
+	rows = [r for r in rows if r.opportunity in seen and who in ("all", seen[r.opportunity]["sp"])]
 	return [{
 		"opportunity": r.opportunity,
 		"item_row_id": r.item_row_id or "",
 		"verdict": VERDICT_FROM_DOC.get(r.verdict or "", ""),
 		"note": r.note or "",
 	} for r in rows]
+
+
+@frappe.whitelist()
+def get_discussions(who="all"):
+	"""Every saved discussion of the deals this user may see, latest first: one row per answered line,
+	with the deal's next follow-up of the same period. A deal with only a follow-up gets one row (item empty)."""
+	if not frappe.db.exists("DocType", "Opportunity Review"):
+		return []
+	if not _is_manager():
+		who = frappe.session.user
+
+	saved = frappe.get_all(
+		"Opportunity Review",
+		fields=["name", "opportunity", "item_row_id", "item_name", "period_type", "period_start", "period_end",
+			"verdict", "note", "reviewed_by", "reviewed_on", "modified"],
+		limit_page_length=0,
+	)
+	seen = _visible({r.opportunity for r in saved})
+	saved = [r for r in saved if r.opportunity in seen and who in ("all", seen[r.opportunity]["sp"])]
+	if not saved:
+		return []
+
+	opps = list({r.opportunity for r in saved})
+	deals = {o.name: o for o in frappe.get_all("Opportunity", filters={"name": ["in", opps]},
+		fields=["name", "customer_name", "party_name", "territory", "sales_stage"], limit_page_length=0)}
+	items = {}
+	for it in frappe.get_all("Opportunity Item", filters={"parent": ["in", opps], "parenttype": "Opportunity"},
+			fields=["name", "parent", "item_name", "item_code", "brand", "item_group", "sales_stage", "opportunity_type", "amount"],
+			order_by="idx", limit_page_length=0):
+		items.setdefault(it.parent, []).append(it)
+
+	talks = {}
+	for r in saved:
+		t = talks.setdefault((r.opportunity, r.period_type, str(r.period_start)), {"deal": None, "lines": []})
+		if r.item_row_id:
+			t["lines"].append(r)
+		else:
+			t["deal"] = r
+
+	out = []
+	for (opp, period_type, start), t in talks.items():
+		deal, o, all_items = t["deal"], deals[opp], items.get(opp, [])
+		for r in t["lines"] or [deal]:
+			is_line = r is not deal
+			own = [it for it in all_items if it.name == r.item_row_id] if is_line else all_items
+			of = own or all_items  # the line was deleted from the deal: filter it by the rest of the deal
+			last = max([x for x in (r, deal) if x], key=lambda x: x.reviewed_on or x.modified)
+			out.append({
+				"id": r.name,
+				"opp": opp,
+				"cust": o.customer_name or o.party_name or opp,
+				"sp": seen[opp]["sp"],
+				"sp_name": seen[opp]["sp_name"],
+				"terr": o.territory or "",
+				"item": ((own and (own[0].item_name or own[0].item_code)) or r.item_name or "") if is_line else "",
+				"amt": sum(flt(it.amount) for it in own),
+				# lists: a deal's row matches a filter when one of its items does
+				"brand": list({it.brand or "" for it in of}) or [""],
+				"group": list({it.item_group or "" for it in of}) or [""],
+				"stage": list({(it.sales_stage or o.sales_stage or "").strip() for it in of}) or [(o.sales_stage or "").strip()],
+				"type": list({it.opportunity_type or "" for it in of}) or [""],
+				"ptype": (period_type or "").lower(),
+				"start": _d(r.period_start),
+				"end": _d(r.period_end),
+				"answer": VERDICT_FROM_DOC.get(r.verdict or "", "") if is_line else "",
+				"note": (r.note or "") if is_line else "",
+				"next": (deal.note or "") if deal else "",
+				"by": frappe.utils.get_fullname(last.reviewed_by) if last.reviewed_by else "",
+				"on": str(last.reviewed_on or last.modified)[:16],
+			})
+	return sorted(out, key=lambda x: (x["on"], x["id"]), reverse=True)
+
+
+@frappe.whitelist()
+def download_discussions(ids):
+	"""Excel file of the discussions listed on the page (ids, in their order). Read again here, so nobody
+	gets a deal they may not see."""
+	from frappe.desk.utils import provide_binary_file
+	from frappe.utils.xlsxutils import make_xlsx
+
+	rows = {r["id"]: r for r in get_discussions()}
+	answers = {"go": frappe._("Yes"), "risk": frappe._("Not sure"), "drop": frappe._("No")}
+
+	def text(v):
+		return "'" + v if v.startswith("=") else v  # typed text, never a formula
+
+	data = [[frappe._(h) for h in ("Reviewed On", "Reviewed By", "Period", "From", "To", "Customer", "Opportunity", "Item",
+		"Amount", "Sales Person", "Answer", "Blocker / Reason", "Next Follow-up")]]
+	for r in (rows[i] for i in frappe.parse_json(ids) if i in rows):
+		data.append([
+			frappe.utils.get_datetime(r["on"]), text(r["by"]), frappe._(r["ptype"].title()), getdate(r["start"]), getdate(r["end"]) if r["end"] else None,
+			text(r["cust"]), r["opp"], text(r["item"] or frappe._("Whole deal")), r["amt"], text(r["sp_name"]),
+			answers.get(r["answer"], ""), text(r["note"]), text(r["next"]),
+		])
+	xlsx = make_xlsx(data, "Discussions", column_widths=[18, 20, 10, 12, 12, 34, 16, 40, 14, 22, 10, 40, 40])
+	provide_binary_file(f"Review Discussions {nowdate()}", "xlsx", xlsx.getvalue())
 
 
 @frappe.whitelist()
@@ -248,12 +570,14 @@ def save_review(opportunity, period_type, period_start, period_end, item_row_id=
 	"""
 	if not _is_manager():
 		frappe.throw(frappe._("Only sales managers can record review verdicts."))
+	_check_visible(opportunity)
 
 	period_type = (period_type or "").title()
 	item_row_id = item_row_id or ""
 	filters = {"opportunity": opportunity, "period_type": period_type, "period_start": period_start}
 	filters["item_row_id"] = item_row_id if item_row_id else ["is", "not set"]
-	name = frappe.db.get_value("Opportunity Review", filters, "name")
+	# get_all treats "not set" as NULL or empty; db.get_value only matches NULL
+	name = next(iter(frappe.get_all("Opportunity Review", filters=filters, pluck="name", limit=1)), None)
 
 	if name:
 		doc = frappe.get_doc("Opportunity Review", name)
@@ -265,7 +589,7 @@ def save_review(opportunity, period_type, period_start, period_end, item_row_id=
 		doc.period_start = period_start
 		doc.period_end = period_end
 		owner = frappe.db.get_value("Opportunity", opportunity, ["opportunity_owner", "owner"], as_dict=True) or {}
-		doc.sales_person = owner.get("opportunity_owner") or owner.get("owner")
+		doc.sales_person = _sales_person_for_user(owner.get("opportunity_owner") or owner.get("owner"))
 		if item_row_id:
 			doc.item_name = frappe.db.get_value("Opportunity Item", item_row_id, "item_name")
 
@@ -312,6 +636,7 @@ def move_line_dates(opportunity, lines, category, reason=None,
 	"""
 	if not _is_manager():
 		frappe.throw(frappe._("Only sales managers can move dates from the review."))
+	_check_visible(opportunity)
 
 	lines = frappe.parse_json(lines) if isinstance(lines, str) else (lines or [])
 	if not lines:
@@ -353,7 +678,8 @@ def move_line_dates(opportunity, lines, category, reason=None,
 		doc.expected_closing = min(open_dates)
 
 	# Picked up by on_opportunity_update (shared reason for every moved line)
-	doc.flags.date_change_reason = {"category": category, "reason": reason or category}
+	doc._date_change_reason_category = category
+	doc._date_change_reason = reason or category
 	doc.save()
 
 	if period_type and period_start:

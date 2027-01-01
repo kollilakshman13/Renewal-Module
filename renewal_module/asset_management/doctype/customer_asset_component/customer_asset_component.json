@@ -1,0 +1,73 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Asset Component",
+ "module": "Asset Management",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-24 10:30:00.000000",
+ "modified": "2026-12-24 10:30:00.000000",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "links": [],
+ "field_order": [
+  "component_name",
+  "kind",
+  "serial_or_key",
+  "start_date",
+  "end_date",
+  "renewal"
+ ],
+ "fields": [
+  {
+   "fieldname": "component_name",
+   "fieldtype": "Data",
+   "label": "Component",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Hardware\nSupport\nLicence\nWarranty\nAMC",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "serial_or_key",
+   "fieldtype": "Data",
+   "label": "Serial / Licence Key",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "start_date",
+   "fieldtype": "Date",
+   "label": "Start",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "end_date",
+   "fieldtype": "Date",
+   "label": "End",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "renewal",
+   "fieldtype": "Link",
+   "label": "Renewal",
+   "options": "Renewal List",
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

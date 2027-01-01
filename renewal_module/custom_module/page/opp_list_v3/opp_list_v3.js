@@ -4760,7 +4760,7 @@ class opplistv3page {
 				type: "Call", id: c.name, title: c.subject || c.call_subject || "Call", body: plain(c.description || c.notes || ""),
 				when: c.start_date ? (c.start_date + (c.start_timing ? " " + c.start_timing : "")) : (c.custom_date || c.date || c.creation),
 				by: c.owner, status: st === "Scheduled" ? "Scheduled" : "Completed",
-				chips: [c.name1 || c.contact || c.contact_person, c.direction || c.call_direction, st].filter(Boolean)
+				chips: [c.contact_name || c.name1 || c.contact || c.contact_person, c.direction || c.call_direction, st].filter(Boolean)
 			});
 		});
 		apptsList.forEach((a) => A.push({
@@ -4972,6 +4972,125 @@ class opplistv3page {
 		}
 	}
 
+	/* Link-style Contact Person field: shows the full name, keeps the Contact ID for saving.
+	   Returns { set(id), resolve() }, where resolve() gives { ok, value: Contact ID }. */
+	setupCallContactField($ov, doc) {
+		const esc = frappe.utils.escape_html;
+		const $in = $ov.find('[data-k="contact"]'), $dd = $ov.find(".contact-dropdown");
+		const norm = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+		const ini = (n) => (n || "?").split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+		let shown = [], active = -1, failed = false;
+		let selectedId = "";	// Contact ID behind the displayed name; "" once the user types
+
+		const loading = new Promise((resolve) => {
+			frappe.call({
+				method: "renewal_module.custom_module.page.opp_list_v3.opp_list_v3.get_customer_available_contacts",
+				args: { customer_name: doc.party_name || doc.customer_name, party_type: doc.opportunity_from || "Customer" },
+				callback: (r) => resolve((r && r.message) || []),
+				error: () => { failed = true; resolve([]); }
+			});
+		});
+
+		const hide = () => { $dd.addClass("hidden"); $in.attr("aria-expanded", "false"); active = -1; };
+		const mark = () => {
+			const $items = $dd.find(".mention-item").removeClass("active");
+			if (active >= 0 && $items[active]) {
+				$items.eq(active).addClass("active");
+				$items[active].scrollIntoView({ block: "nearest" });
+			}
+		};
+		const pick = (c) => { selectedId = c.name; $in.val(c.full_name || c.name); hide(); };
+		const set = async (id) => {
+			selectedId = id || "";
+			const isPrimary = id && id === doc.contact_person;
+			$in.val((isPrimary && doc.contact_display) || id || "");
+			if (!id) return;
+			const hit = (await loading).find((c) => c.name === id);
+			let label = hit && hit.full_name;
+			if (!label) {
+				// Contact no longer linked to this customer: read its name directly
+				try {
+					const r = await frappe.db.get_value("Contact", id, ["first_name", "last_name"]);
+					const m = (r && r.message) || {};
+					label = [m.first_name, m.last_name].filter(Boolean).join(" ");
+				} catch (e) {}
+			}
+			// Skip if the user changed the field meanwhile
+			if (label && selectedId === id) $in.val(label);
+		};
+
+		const show = async (query) => {
+			const all = await loading;
+			// The user may have left the field while contacts were loading
+			if (document.activeElement !== $in[0]) return;
+			const q = norm(query);
+			shown = all.filter((c) => !q || norm([c.full_name, c.name, c.email, c.phone, c.designation].join(" ")).includes(q));
+			const empty = failed ? __("Could not load contacts") : (all.length ? __("No matching contact") : __("No contacts found for this customer"));
+			$dd.html(shown.length ? shown.map((c, i) => `
+				<div class="mention-item" role="option" data-ci="${i}">
+					<div class="mention-avatar">${esc(ini(c.full_name || c.name))}</div>
+					<div style="flex-grow:1;min-width:0">
+						<div class="mention-name">${esc(c.full_name || c.name)}</div>
+						<div class="mention-role">${esc([c.designation, c.phone, c.email].filter(Boolean).join(" · ") || c.name)}</div>
+					</div>
+				</div>`).join("") : `<div class="mention-role" style="padding:8px 10px">${esc(empty)}</div>`);
+			active = q && shown.length ? 0 : -1;
+			$dd.removeClass("hidden");
+			$in.attr("aria-expanded", "true");
+			mark();
+			$dd[0].scrollIntoView({ block: "nearest" });
+		};
+
+		// On focus list everyone, even when a contact is already selected; typing filters
+		$in.on("focus click", () => { if ($dd.hasClass("hidden")) show(""); });
+		$in.on("input", () => { selectedId = ""; show($in.val()); });
+		$in.on("blur", hide);
+		$in.on("keydown", (e) => {
+			if ($dd.hasClass("hidden")) {
+				if (e.key === "ArrowDown") { e.preventDefault(); show(""); }
+				return;
+			}
+			if ((e.key === "ArrowDown" || e.key === "ArrowUp") && shown.length) {
+				e.preventDefault();
+				const step = e.key === "ArrowDown" ? 1 : -1;
+				active = active < 0 ? (step > 0 ? 0 : shown.length - 1) : (active + step + shown.length) % shown.length;
+				mark();
+			} else if (e.key === "Enter" && shown[active]) {
+				e.preventDefault();
+				pick(shown[active]);
+			} else if (e.key === "Escape") {
+				// Close only the list, not the whole form
+				e.stopPropagation();
+				hide();
+			}
+		});
+		// mousedown + preventDefault keeps focus in the input, so blur does not close the list first
+		$dd.on("mousedown", (e) => {
+			e.preventDefault();
+			const c = shown[$(e.target).closest(".mention-item").data("ci")];
+			if (c) pick(c);
+		});
+		$ov.find('[data-act="contact-clear"]').on("mousedown", (e) => e.preventDefault()).on("click", () => {
+			selectedId = "";
+			$in.val("").trigger("focus");
+			show("");
+		});
+
+		const resolve = async () => {
+			if (selectedId) return { ok: true, value: selectedId };
+			const v = ($in.val() || "").trim();
+			if (!v) return { ok: true, value: "" };
+			const all = await loading;
+			if (failed) return { ok: true, value: v };
+			const hit = all.find((c) => norm(c.name) === norm(v));
+			if (hit) return { ok: true, value: hit.name };
+			const byName = all.filter((c) => norm(c.full_name) === norm(v));
+			return byName.length === 1 ? { ok: true, value: byName[0].name } : { ok: false, value: v };
+		};
+
+		return { set, resolve };
+	}
+
 	async openActForm(type, docId = null, opts = {}) {
 		const isEdit = Boolean(docId);
 		const esc = frappe.utils.escape_html, AT = this.actTypes(), t = AT[type], doc = this.doc;
@@ -5014,7 +5133,12 @@ class opplistv3page {
 					<div><div class="sec">RELATED TO (CUSTOMER)</div><input value="${esc(doc.customer_name || doc.party_name || "")}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 					<div><div class="sec">SALES TEAM</div><input value="${esc(currentSP || doc.custom_sales_person || frappe.session.user_fullname || frappe.session.user)}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
 				</div>
-				<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div><input data-k="contact" value="${esc(contact)}" placeholder="Contact name or phone"></div>
+				<div style="margin-top:8px"><div class="sec">CONTACT PERSON</div>
+					<div class="rel-wrap">
+						<input data-k="contact" placeholder="Select a contact of this customer" autocomplete="off" role="combobox" aria-expanded="false" style="padding-right:34px">
+						<button type="button" data-act="contact-clear" title="Clear contact" aria-label="Clear contact" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:none;color:#94a3b8;font-size:18px;line-height:1;cursor:pointer;padding:2px 6px">×</button>
+						<div class="mention-dropdown contact-dropdown hidden" role="listbox" style="top:calc(100% + 4px);left:0;right:0;width:auto"></div>
+					</div></div>
 				<div style="margin-top:8px"><div class="sec">DESCRIPTION / SUMMARY</div><textarea data-k="body" placeholder="Call notes, discussion summary, next steps…"></textarea></div>`,
 			Appointment: `
 				<div><div class="sec">SUBJECT <span style="color:#be123c">*</span></div><input data-k="text" placeholder="e.g. Product demo, Renewal discussion"></div>
@@ -5183,6 +5307,13 @@ class opplistv3page {
 
 		$ov.find('[data-k="text"]').trigger("focus");
 
+		// Contact Person link field: lists every contact of the opportunity's customer
+		let callContact = null;
+		if (type === "Call") {
+			callContact = this.setupCallContactField($ov, doc);
+			if (!isEdit) callContact.set(doc.contact_person);
+		}
+
 		// @-mention autocomplete for Comment
 		const mentionMap = {};
 		if (type === "Comment") {
@@ -5315,7 +5446,7 @@ class opplistv3page {
 						if (c.start_timing) $ov.find('[data-k="time"]').val(c.start_timing);
 						if (c.end_date) $ov.find('[data-k="end_date"]').val(c.end_date);
 						if (c.end_timing) $ov.find('[data-k="end_time"]').val(c.end_timing);
-						if (c.contact) $ov.find('[data-k="contact"]').val(c.contact);
+						callContact.set(c.contact);
 						if (c.description) $ov.find('[data-k="body"]').val(c.description);
 						if (c.status) {
 							$ov.find('[data-seg="callSt"] button').removeClass("on").filter(`[data-v="${c.status}"]`).addClass("on");
@@ -5472,6 +5603,13 @@ class opplistv3page {
 					}
 				}
 				if (type === "Call") {
+					const picked = await callContact.resolve();
+					if (!picked.ok) {
+						frappe.show_alert({ message: __("Please select a Contact Person from the list"), indicator: "orange" });
+						$btn.prop("disabled", false);
+						$ov.find('[data-k="contact"]').trigger("focus");
+						return;
+					}
 					const startDate = val("date") || today;
 					const startTime = val("time") || moment().format("HH:mm");
 					const endDate = val("end_date") || startDate;
@@ -5479,22 +5617,19 @@ class opplistv3page {
 					const custName = doc.party_name || doc.customer_name || "";
 					if (isEdit) {
 						await frappe.call({
-							method: "frappe.client.set_value",
+							method: "renewal_module.custom_module.page.opp_list_v3.opp_list_v3.update_opportunity_call",
 							args: {
-								doctype: "Call List",
 								name: docId,
-								fieldname: {
-									subject: text,
-									start_date: startDate,
-									start_timing: startTime,
-									end_date: endDate,
-									end_timing: endTime,
-									status: seg("callSt") || "Held",
-									direction: seg("dir") || "Outbound",
-									duration: 15,
-									contact: val("contact") || "",
-									description: val("body") || "",
-								}
+								opportunity: doc.name,
+								subject: text,
+								start_date: startDate,
+								start_timing: startTime,
+								end_date: endDate,
+								end_timing: endTime,
+								status: seg("callSt") || "Held",
+								direction: seg("dir") || "Outbound",
+								contact: picked.value,
+								description: val("body") || "",
 							}
 						});
 					} else {
@@ -5511,7 +5646,7 @@ class opplistv3page {
 									status: seg("callSt") || "Held",
 									direction: seg("dir") || "Outbound",
 									description: val("body") || "",
-									contact: val("contact") || contact || "",
+									contact: picked.value,
 								},
 								callback: (r) => {
 									if (r && r.message) {
@@ -5549,8 +5684,7 @@ class opplistv3page {
 										reference_to: doc.name,
 										custom_opportunity: doc.name,
 										duration: 15,
-										contact: val("contact") || contact || "",
-										contact_person: doc.contact_person || "",
+										contact: picked.value,
 									};
 									if (salesTeamRow.length) {
 										callDoc.sales_team = salesTeamRow;

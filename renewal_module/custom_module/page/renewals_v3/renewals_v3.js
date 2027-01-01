@@ -66,7 +66,7 @@ const RN_API = "renewal_module.custom_module.page.renewals_v3.renewals_v3";
 const RN_ROUTES = {
 	"Opportunity": "opp-list-v3",
 	"Quotation": "quote-list-v3",
-	"Sales Order": "cof-list-v3",
+	"Sales Order": "sales-order",
 	"COF": "cof-list-v3",
 };
 const RN_BADGE = {
@@ -4061,6 +4061,9 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 
 		const nowTime = (typeof moment === "function") ? moment().format("HH:mm") : "10:00";
 		const endTimeDef = (typeof moment === "function") ? moment().add(15, "minutes").format("HH:mm") : "10:15";
+		if (type === "Call") {
+			await new Promise((resolve) => frappe.require(["/assets/renewal_module/js/issue_themes/shared/call_contact_field.js"], resolve));
+		}
 		const BODY = {
 			Note: `<div><div class="sec">${__("NOTE")} <span style="color:#be123c">*</span></div><textarea data-k="text" style="height:140px" placeholder="${__("Write a note about this renewal...")}"></textarea></div>`,
 			Call: `
@@ -4075,6 +4078,11 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 					<div><div class="sec">${__("END DATE")}</div><input type="date" data-k="end_date" value="${today}"></div>
 					<div><div class="sec">${__("END TIME")}</div><input type="time" data-k="end_time" value="${endTimeDef}"></div>
 				</div>
+				<div class="g2" style="margin-top:8px">
+					<div><div class="sec">${__("RELATED TO (CUSTOMER)")}</div><input data-k="related_to" value="${esc(v.customer_name || "")}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
+					<div><div class="sec">${__("SALES TEAM")}</div><input data-k="sales_team" value="${esc(v.call_sales_person || "")}" placeholder="${__("No sales person")}" readonly style="background:#f8fafc;color:#6b7280;cursor:default;"></div>
+				</div>
+				<div style="margin-top:8px"><div class="sec">${__("CONTACT PERSON")}</div><div data-contact-host></div></div>
 				<div style="margin-top:8px"><div class="sec">${__("DESCRIPTION / SUMMARY")}</div><textarea data-k="body" placeholder="${__("Call notes, discussion summary, next steps…")}"></textarea></div>`,
 			Appointment: `
 				<div><div class="sec">${__("SUBJECT")} <span style="color:#be123c">*</span></div><input data-k="text" placeholder="${__("e.g. Renewal discussion")}"></div>
@@ -4151,6 +4159,15 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 			if (type === "Task") as = this.userPicker($ov.find('[data-ms="as"]'), users, as, __("Search & select users"));
 		}
 
+		let callContact = null;
+		if (type === "Call") {
+			callContact = renewal_module.call_contact_field.create({
+				$host: $ov.find("[data-contact-host]"),
+				parties: [{ type: "Customer", name: v.customer_name }],
+			});
+			if (!isEdit && poc) callContact.set(poc.contact, poc.full_name);
+		}
+
 		// Pre-populate edit values
 		if (isEdit) {
 			if (type === "Note") {
@@ -4169,6 +4186,9 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 						if (c.end_date) $ov.find('[data-k="end_date"]').val(c.end_date);
 						if (c.end_timing) $ov.find('[data-k="end_time"]').val(String(c.end_timing).slice(0, 5));
 						if (c.description) $ov.find('[data-k="body"]').val(c.description);
+						if (c.name1) $ov.find('[data-k="related_to"]').val(c.name1);
+						if (c.custom_sales_person) $ov.find('[data-k="sales_team"]').val(c.custom_sales_person);
+						callContact.set(c.contact);
 						if (c.status) $ov.find('[data-seg="callSt"] button').removeClass("on").filter(`[data-v="${c.status}"]`).addClass("on");
 						if (c.direction) $ov.find('[data-seg="dir"] button').removeClass("on").filter(`[data-v="${c.direction}"]`).addClass("on");
 						syncWhen();
@@ -4293,7 +4313,7 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 
 		$ov.find('[data-k="text"]').trigger("focus");
 
-		$ov.on("click", '[data-act="save"]', () => {
+		$ov.on("click", '[data-act="save"]', async () => {
 			const text = val("text");
 			if (!text) {
 				this.toast(__("Please enter a subject"), "orange");
@@ -4316,8 +4336,16 @@ ${x.detail ? `<div class="rd-ev-text">${this.esc(x.detail)}</div>` : ""}
 				return;
 			}
 
+			let contact;
+			if (type === "Call") {
+				const picked = await callContact.resolve();
+				if (!picked.ok) { $btn.prop("disabled", false); return; }
+				contact = picked.value;
+			}
+
 			const payload = {
 				doc_id: docId,
+				contact,
 				text,
 				body: val("body"),
 				date: val("date"),

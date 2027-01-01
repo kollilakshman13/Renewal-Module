@@ -61,6 +61,7 @@ class OppDashboardV3 {
 		this.markMenu();
 		this.readUrl();
 		this.bind();
+		this.setActiveSidebar();
 		this.drawFilters();
 		this.load();
 	}
@@ -72,6 +73,39 @@ class OppDashboardV3 {
 		$(".side-nav-link").removeClass("active-menu");
 		$(".side-nav-item").removeClass("active-menu-item");
 		$('.side-nav-link[data-page="opportunity-dashboard-v3"]').addClass("active-menu").closest(".side-nav-item").addClass("active-menu-item");
+	}
+
+	setActiveSidebar() {
+		const route = frappe.get_route();
+		const baseRoute = route[0];
+		$(".side-nav-link").removeClass("active-menu");
+		$(".side-nav-item").removeClass("active-menu-item");
+		$(".menu-parent").removeClass("active");
+
+		$(".side-nav-link[data-page]").each(function () {
+			const linkPage = $(this).data("page");
+			if (!linkPage) return;
+
+			if (linkPage === baseRoute) {
+				$(this).addClass("active-menu");
+				const $item = $(this).closest(".side-nav-item");
+				$item.addClass("active-menu-item");
+				const $parent = $(this).closest(".menu-parent");
+				if ($parent.length) {
+					$parent.addClass("active");
+					$parent.closest(".sub-menu").each((idx, el) => {
+						const $ancestor = $(el).closest(".menu-parent");
+						if ($ancestor.length) {
+							$ancestor.addClass("active");
+						}
+					});
+				}
+			}
+		});
+
+		if (window.syncSupportSidebarArrows) {
+			window.syncSupportSidebarArrows();
+		}
 	}
 
 	// ---------- filters in the URL: a refreshed or shared link keeps them ----------
@@ -448,7 +482,8 @@ class OppDashboardV3 {
 		// what the report's own filter boxes cannot show
 		dash.fixed = [{ late: __("Past expected date"), soon: __("Closing in the next 45 days"), nocof: __("Won, no COF") }[kind]]
 			.concat(dash.customer.length > 2 ? this.n(dash.customer.length, "customer") : dash.customer.map((c) => this.labels[c] || (kind.startsWith("cust") ? title.replace(`, ${__("won")}`, "") : c))).filter(Boolean);
-		frappe.router.push_state(`/app/opp-insights?dash=${encodeURIComponent(JSON.stringify(dash))}`);
+		//frappe.router.push_state(`/app/opp-insights?dash=${encodeURIComponent(JSON.stringify(dash))}`);
+		window.open(`/app/opp-insights?dash=${encodeURIComponent(JSON.stringify(dash))}`, "_blank");
 	}
 
 }

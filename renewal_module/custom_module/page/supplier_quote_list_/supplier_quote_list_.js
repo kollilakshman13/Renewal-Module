@@ -5790,7 +5790,7 @@ class supplierquotelistpage {
 				type: "Call", id: c.id || c.name, title: c.subject || "Call", body: plain(c.description || ""),
 				when: c.start_date ? (c.start_date + (c.start_timing ? " " + c.start_timing : "")) : c.creation,
 				by: c.by || c.owner, status: st === "Scheduled" ? "Scheduled" : "Completed",
-				chips: [c.contact || c.name1, c.direction, st].filter(Boolean)
+				chips: [c.contact_name || c.contact || c.name1, c.direction, st].filter(Boolean)
 			});
 		});
 		apptsList.forEach((a) => {
@@ -6187,6 +6187,10 @@ class supplierquotelistpage {
 		const quick = (arr) => `<div class="qk">${arr.map(([l, d, tm]) => `<button data-qd="${frappe.datetime.add_days(today, d)}" data-qt="${tm}">${l}</button>`).join("")}</div>`;
 		const nextMon = ((8 - moment(today).isoWeekday()) % 7) || 7;
 
+		if (type === "Call") {
+			await new Promise((resolve) => frappe.require(["/assets/renewal_module/js/issue_themes/shared/call_contact_field.js"], resolve));
+		}
+
 		const BODY = {
 			Note: `<div><div class="sec">NOTE <span style="color:#be123c">*</span></div><textarea data-k="text" style="height:140px" placeholder="Write a note about this supplier quotation..."></textarea></div>`,
 			Call: `
@@ -6203,7 +6207,7 @@ class supplierquotelistpage {
 					<div><div class="sec">END DATE</div><input type="date" data-k="end_date" value="${today}"></div>
 					<div><div class="sec">END TIME</div><input type="time" data-k="end_time" value="${moment().add(15, "minutes").format("HH:mm")}"></div>
 				</div>
-				<div style="margin-top:8px"><div class="sec">SUPPLIER CONTACT</div><input data-k="contact" value="${esc(contactPerson || suppName)}" placeholder="Contact person / Supplier name"></div>
+				<div style="margin-top:8px"><div class="sec">SUPPLIER CONTACT</div><div data-contact-host></div></div>
 				<div style="margin-top:8px"><div class="sec">NOTES / SUMMARY</div><textarea data-k="body" placeholder="What was discussed with the vendor, discounts agreed…"></textarea></div>`,
 			Appointment: `
 				<div><div class="sec">SUBJECT <span style="color:#be123c">*</span></div><input data-k="text" placeholder="e.g. Supplier quotation review / Commercial discussion"></div>
@@ -6290,6 +6294,15 @@ class supplierquotelistpage {
 			if (type === "Task") as = me.userPicker($ov.find('[data-ms="as"]'), users, as, "Search & select users");
 		}
 
+		let callContact = null;
+		if (type === "Call") {
+			callContact = renewal_module.call_contact_field.create({
+				$host: $ov.find("[data-contact-host]"),
+				parties: [{ type: "Supplier", name: doc.supplier || doc.supplier_name }],
+			});
+			if (!isEdit) callContact.set(contactPerson);
+		}
+
 		// Pre-populate fields in Edit mode
 		if (isEdit) {
 			const acts = doc._activities || {};
@@ -6305,7 +6318,7 @@ class supplierquotelistpage {
 					if (c.start_timing) $ov.find('[data-k="time"]').val(c.start_timing);
 					if (c.end_date) $ov.find('[data-k="end_date"]').val(c.end_date);
 					if (c.end_timing) $ov.find('[data-k="end_time"]').val(c.end_timing);
-					if (c.contact) $ov.find('[data-k="contact"]').val(c.contact);
+					callContact.set(c.contact, c.contact_name);
 					if (c.status) {
 						$ov.find('[data-seg="callSt"] button').removeClass("on");
 						$ov.find(`[data-seg="callSt"] button[data-v="${c.status}"]`).addClass("on");
@@ -6377,6 +6390,8 @@ class supplierquotelistpage {
 						args: { name: doc.name, note: text, doc_id: docId }
 					});
 				} else if (type === "Call") {
+					const picked = await callContact.resolve();
+					if (!picked.ok) { $btn.prop("disabled", false); return; }
 					const startDate = val("date") || today;
 					const startTime = val("time") || moment().format("HH:mm");
 					const endDate = val("end_date") || startDate;
@@ -6393,7 +6408,7 @@ class supplierquotelistpage {
 							status: seg("callSt") || "Held",
 							direction: seg("dir") || "Outbound",
 							duration: 15,
-							contact: val("contact") || "",
+							contact: picked.value,
 							description: val("body") || "",
 							doc_id: docId
 						}

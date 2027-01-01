@@ -1087,6 +1087,10 @@ def has_perm(doc, ptype=None, user=None, debug=False):
         except Exception:
             pass
 
+    elif doc.doctype == "Call List":
+        from renewal_module.custom_module.page.call_list_v3.call_list_v3 import has_call_permission
+        return has_call_permission(doc, ptype or "read", user=user)
+
     # Dynamic check for linked and team access:
     try:
         if check_user_has_access(doc, user, ptype or "read"):
@@ -1162,6 +1166,10 @@ def pqc_supplier_quotation(user=None, doctype=None):
     except Exception:
         pass
     return query_conditions(user, "Supplier Quotation")
+
+def pqc_call_list(user=None, doctype=None):
+    from renewal_module.custom_module.page.call_list_v3.call_list_v3 import get_user_call_permission
+    return get_user_call_permission(user)
 
 def pqc_issue(user=None, doctype=None): return query_conditions(user, "Issue")
 def pqc_lead(user=None, doctype=None): return query_conditions(user, "Lead")

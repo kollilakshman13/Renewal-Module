@@ -7,11 +7,35 @@
     <div class="oi-summary" id="oi-summary"></div>
   </div>
 
+  <div class="oi-summary-cards" id="oi-summary-cards">
+    <div class="oi-card">
+      <div class="oi-card-label">Selling Amount</div>
+      <div class="oi-card-value oi-card-selling" id="oi-card-selling">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Buying Amount</div>
+      <div class="oi-card-value oi-card-buying" id="oi-card-buying">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">ORC Amount</div>
+      <div class="oi-card-value oi-card-orc" id="oi-card-orc">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Profit</div>
+      <div class="oi-card-value oi-card-margin" id="oi-card-margin">₹0</div>
+    </div>
+    <div class="oi-card">
+      <div class="oi-card-label">Net Profit</div>
+      <div class="oi-card-value oi-card-net-profit" id="oi-card-net-profit">₹0</div>
+    </div>
+  </div>
+
   <div class="oi-filter-bar">
     <div class="oi-filter-item">
       <label>Based On</label>
       <select id="oi-based-on" class="oi-select">
         <option value="expected">Expected Date</option>
+        <option value="closure" title="Won and lost items: Closure Date, or Expected Date when it is empty">Closure Date</option>
         <option value="creation">Creation Date</option>
       </select>
     </div>
@@ -125,29 +149,6 @@
 
     <button type="button" class="oi-clear-btn" id="oi-clear-filters" title="Clear all filters"><i class="ti ti-filter-off"></i></button>
 
-  </div>
-
-  <div class="oi-summary-cards" id="oi-summary-cards">
-    <div class="oi-card">
-      <div class="oi-card-label">Selling Amount</div>
-      <div class="oi-card-value oi-card-selling" id="oi-card-selling">₹0</div>
-    </div>
-    <div class="oi-card">
-      <div class="oi-card-label">Buying Amount</div>
-      <div class="oi-card-value oi-card-buying" id="oi-card-buying">₹0</div>
-    </div>
-    <div class="oi-card">
-      <div class="oi-card-label">ORC Amount</div>
-      <div class="oi-card-value oi-card-orc" id="oi-card-orc">₹0</div>
-    </div>
-    <div class="oi-card">
-      <div class="oi-card-label">Profit</div>
-      <div class="oi-card-value oi-card-margin" id="oi-card-margin">₹0</div>
-    </div>
-    <div class="oi-card">
-      <div class="oi-card-label">Net Profit</div>
-      <div class="oi-card-value oi-card-net-profit" id="oi-card-net-profit">₹0</div>
-    </div>
   </div>
 
   <div class="oi-tab-bar" id="oi-tab-bar">
